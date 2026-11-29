@@ -200,4 +200,23 @@ public static class LiveTests
         Check.Throws<InvalidDataException>(() => InstallationSecret.LoadOrCreate(path), "damaged file");
         Check.Equal(3, File.ReadAllBytes(path).Length, "left untouched");
     }
+
+    [Test("G2")]
+    public static async Task Read_log_records_outcomes_but_never_the_identity_command_or_its_digest()
+    {
+        using var dir = new TempDir();
+        var server = new FakeAdbServer();
+        server.Attach(DemoFleet.CreateBoxA(), "127.0.0.1:5555");
+        var secret = Secret("log");
+        var log = new ReadLog(dir.File("diag/read-log.txt"));
+        var found = await new LiveDiscovery(Client(server), secret, log).DiscoverAsync(CancellationToken.None);
+        Check.Equal(1, found.Sources.Count);
+        var text = File.ReadAllText(dir.File("diag/read-log.txt"));
+        Check.Contains("identity-digest", text);
+        Check.Contains("getprop ro.product.model", text);
+        Check.DoesNotContain(secret.SaltHex, text, "salt");
+        Check.DoesNotContain("android_id", text, "identity command text");
+        Check.Equal(16 * 1024 * 1024, LiveReadExecutor.LimitsFor(ReadRegistry.Build(new ReadRequest.DumpPackage("com.google.android.gms"))).MaxOutputBytes, "big dumps allowed");
+        Check.Equal(ShellLimits.ReadDefault, LiveReadExecutor.LimitsFor(ReadRegistry.Build(new ReadRequest.MemInfo())), "default elsewhere");
+    }
 }

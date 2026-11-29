@@ -54,7 +54,13 @@ public sealed class HealthPageViewModel : PageViewModel
             var (value, detail, tone) = Formatting.Thermal(s.Thermal.Value ?? "");
             Cards.Add(new("Thermal status", value, detail, "Observed", tone));
         }
-        else Cards.Add(new("Thermal status", "Not available", "This device does not expose a thermal service.", ObservationStatusText.Describe(s.Thermal.Status), Tone.Warning));
+        else Cards.Add(new("Thermal status", "Not available", s.Thermal.Status switch
+            {
+                ObservationStatus.Unsupported => "This device does not expose a thermal service.",
+                ObservationStatus.Denied => "The box refused this read.",
+                ObservationStatus.Stale => "The read did not finish. Try Rescan.",
+                _ => "The box answered in a format Doctor Dudu does not understand yet.",
+            }, ObservationStatusText.Describe(s.Thermal.Status), Tone.Warning));
 
         Cards.Add(new("Firmware", v.Device.Firmware.Short, v.Device.Firmware.BuildFingerprint, "Observed", Tone.Neutral));
         Cards.Add(new("Identity", $"Tier {v.Device.Tier}", v.IdentityExplanation, v.Device.Tier switch { IdentityTier.A => "Strong", IdentityTier.B => "Good", _ => "Read-only" }, v.Device.Tier == IdentityTier.C ? Tone.Warning : Tone.Neutral));

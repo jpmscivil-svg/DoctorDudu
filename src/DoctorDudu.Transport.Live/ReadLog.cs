@@ -1,0 +1,47 @@
+using System.Diagnostics;
+using System.Globalization;
+using System.Text;
+using DoctorDudu.Transport.Adb;
+
+namespace DoctorDudu.Transport.Live;
+
+/// <summary>
+/// A local diagnostics log of live reads (one line each): template, outcome, exit code, sizes, timing and,
+/// for reads that did not complete cleanly, the start of stderr/stdout. It lives in the user's local
+/// app-data folder, is cleared each session, and never records the identity read's text.
+/// </summary>
+public sealed class ReadLog
+{
+    private readonly string _path;
+    private readonly Lock _gate = new();
+
+    public ReadLog(string path)
+    {
+        _path = path;
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.WriteAllText(path, $"Doctor Dudu read log, session started {DateTimeOffset.Now:yyyy-MM-dd HH:mm:ss zzz}{Environment.NewLine}");
+    }
+
+    internal static long Start() => Stopwatch.GetTimestamp();
+
+    internal void Record(long transportId, ShellCommand command, ShellResult r, long started)
+    {
+        var ms = (long)Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+        var clean = r.Outcome == ShellOutcome.Exited && r.ExitCode == 0;
+        var sb = new StringBuilder();
+        sb.Append(CultureInfo.InvariantCulture, $"{DateTimeOffset.Now:HH:mm:ss} t{transportId} {command.TemplateId} ");
+        if (command.TemplateId != "identity-digest") sb.Append('[').Append(command.Text).Append("] ");
+        sb.Append(CultureInfo.InvariantCulture, $"{r.Outcome} exit={r.ExitCode?.ToString(CultureInfo.InvariantCulture) ?? "-"} out={r.Stdout.Length}B err={r.Stderr.Length}B {ms}ms");
+        if (r.Error is not null) sb.Append(" error=\"").Append(OneLine(r.Error, 200)).Append('"');
+        var showOutput = !clean || command.TemplateId == "thermal";
+        if (showOutput && r.Stderr.Length > 0) sb.Append(" stderr=\"").Append(OneLine(Encoding.UTF8.GetString(r.Stderr), 300)).Append('"');
+        if (showOutput && r.Stdout.Length > 0 && command.TemplateId != "identity-digest") sb.Append(" stdout=\"").Append(OneLine(Encoding.UTF8.GetString(r.Stdout, 0, Math.Min(r.Stdout.Length, 4000)), 600)).Append('"');
+        lock (_gate) File.AppendAllText(_path, sb.Append(Environment.NewLine).ToString());
+    }
+
+    private static string OneLine(string s, int max)
+    {
+        var t = s.Replace("\r", "", StringComparison.Ordinal).Replace("\n", " | ", StringComparison.Ordinal).Replace("\"", "'", StringComparison.Ordinal);
+        return t.Length <= max ? t : t[..max] + "...";
+    }
+}

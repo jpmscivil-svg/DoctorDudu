@@ -18,6 +18,9 @@ public sealed class MainViewModel : ObservableObject
     private string _status = "Starting...";
     private bool _busy;
 
+    /// <summary>Called after each successful scan (the desktop app keeps a local copy of live scans for diagnostics).</summary>
+    public Action<DeviceView>? Scanned { get; set; }
+
     public MainViewModel(Workspace workspace, IDeviceDiscovery? discovery = null)
     {
         _workspace = workspace;
@@ -31,7 +34,7 @@ public sealed class MainViewModel : ObservableObject
             new("investigate", "Investigate", ""),
             new("record", "Medical Record", ""),
         ];
-        Devices = new ObservableCollection<DeviceCardViewModel>(workspace.Sources.Select(s => new DeviceCardViewModel(s.DeviceId, s.Alias)));
+        Devices = new ObservableCollection<DeviceCardViewModel>(workspace.Sources.Select(s => new DeviceCardViewModel(s.DeviceId, s.Alias, s.IsSimulated)));
         SelectDeviceCommand = new RelayCommand<DeviceCardViewModel>(d => { if (d is not null) SelectedDevice = d; });
         RescanCommand = new RelayCommand(async () => await RescanAsync());
         FindDevicesCommand = new RelayCommand(async () => await FindDevicesAsync());
@@ -154,7 +157,7 @@ public sealed class MainViewModel : ObservableObject
         Devices.Clear();
         foreach (var s in result.Sources)
         {
-            var card = new DeviceCardViewModel(s.DeviceId, s.Alias);
+            var card = new DeviceCardViewModel(s.DeviceId, s.Alias, s.IsSimulated);
             if (_views.TryGetValue(s.DeviceId, out var v)) card.Update(v);
             Devices.Add(card);
         }
@@ -208,6 +211,7 @@ public sealed class MainViewModel : ObservableObject
             _views[_device.DeviceId] = view;
             _device.Update(view);
             Show(view);
+            Scanned?.Invoke(view);
             StatusText = $"{_device.Alias} read at {DateTime.Now:HH:mm}. No changes were made.";
         }
         catch (InvalidOperationException)

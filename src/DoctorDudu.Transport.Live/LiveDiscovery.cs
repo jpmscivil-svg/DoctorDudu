@@ -52,7 +52,7 @@ public sealed class InstallationSecret
 }
 
 /// <summary>Live mode: asks the local adb server which boxes are attached and builds a read-only source for each online one.</summary>
-public sealed class LiveDiscovery(AdbHostClient client, InstallationSecret secret) : IDeviceDiscovery
+public sealed class LiveDiscovery(AdbHostClient client, InstallationSecret secret, ReadLog? log = null) : IDeviceDiscovery
 {
     public bool IsLive => true;
 
@@ -97,7 +97,7 @@ public sealed class LiveDiscovery(AdbHostClient client, InstallationSecret secre
                 continue;
             }
 
-            var executor = new LiveReadExecutor(client, e.TransportId);
+            var executor = new LiveReadExecutor(client, e.TransportId, log);
             var digestOut = await executor.ExecuteAsync(ReadRegistry.Build(new ReadRequest.IdentityDigest(secret.SaltHex, Workspace.UserId)), ct).ConfigureAwait(false);
             var (status, digest) = digestOut.Usable ? IdentityDigestParser.Parse(digestOut.Stdout, secret.SaltHex, Workspace.UserId) : (IdentityDigestStatus.Unreadable, null);
 

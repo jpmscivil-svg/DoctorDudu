@@ -43,8 +43,13 @@ public partial class App : System.Windows.Application
             var folder = Path.Combine(root, "live");
             Directory.CreateDirectory(folder);
             var secret = InstallationSecret.LoadOrCreate(Path.Combine(folder, "installation-identity.key"));
+            var log = new ReadLog(Path.Combine(folder, "diagnostics", "read-log.txt"));
             _workspace = new Workspace([], Path.Combine(folder, "medical-record.db"), TimeProvider.System);
-            vm = new MainViewModel(_workspace, new LiveDiscovery(AdbHostClient.Loopback(), secret));
+            vm = new MainViewModel(_workspace, new LiveDiscovery(AdbHostClient.Loopback(), secret, log))
+            {
+                // A local copy of the latest scan per box, for diagnostics and building app knowledge. Never in the repository.
+                Scanned = view => LastScan.Save(Path.Combine(folder, "diagnostics"), view),
+            };
         }
 
         var window = new MainWindow { DataContext = vm };

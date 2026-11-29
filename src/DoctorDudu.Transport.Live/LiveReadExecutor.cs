@@ -8,16 +8,26 @@ namespace DoctorDudu.Transport.Live;
 /// Runs registered reads on one real device through the local adb server. Every command is re-checked
 /// against the read registry before it is sent; there is no other way in. One connection per read.
 /// </summary>
-public sealed class LiveReadExecutor(AdbHostClient client, long transportId) : IReadExecutor
+public sealed class LiveReadExecutor(AdbHostClient client, long transportId, ReadLog? log = null) : IReadExecutor
 {
     public long TransportId { get; } = transportId;
+
+    /// <summary>
+    /// Package dumps can be large on real boxes (Google Play services runs to megabytes), so that one
+    /// template gets a bigger output cap and longer time; everything else keeps the default.
+    /// </summary>
+    public static ShellLimits LimitsFor(ShellCommand command) => command.TemplateId == "dumpsys-package"
+        ? new ShellLimits(16 * 1024 * 1024, TimeSpan.FromSeconds(60))
+        : ShellLimits.ReadDefault;
 
     public async Task<ReadOutput> ExecuteAsync(ShellCommand command, CancellationToken ct)
     {
         ReadRegistry.Recognise(command);
         try
         {
-            var r = await client.ShellAsync(TransportId, command, ShellLimits.ReadDefault, ct).ConfigureAwait(false);
+            var started = ReadLog.Start();
+            var r = await client.ShellAsync(TransportId, command, LimitsFor(command), ct).ConfigureAwait(false);
+            log?.Record(TransportId, command, r, started);
             return new ReadOutput(r.Outcome, Encoding.UTF8.GetString(r.Stdout), Encoding.UTF8.GetString(r.Stderr), r.ExitCode, r.Error);
         }
         catch (Exception ex) when (ex is IOException or AdbProtocolException or System.Net.Sockets.SocketException)

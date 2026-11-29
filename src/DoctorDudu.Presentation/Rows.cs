@@ -9,7 +9,7 @@ namespace DoctorDudu.Presentation;
 /// <summary>Visual tone used by the view to pick colours and icons; never colour alone (text always present).</summary>
 public enum Tone { Neutral, Good, Caution, Warning, Info }
 
-public sealed class DeviceCardViewModel(Guid id, string alias) : ObservableObject
+public sealed class DeviceCardViewModel(Guid id, string alias, bool simulated = true) : ObservableObject
 {
     private string _model = "Not scanned yet";
     private string _firmware = "";
@@ -20,7 +20,7 @@ public sealed class DeviceCardViewModel(Guid id, string alias) : ObservableObjec
 
     public Guid DeviceId { get; } = id;
     public string Alias { get; } = alias;
-    public string ConnectionLabel { get; private set; } = "Simulated (demo)";
+    public string ConnectionLabel { get; private set; } = simulated ? "Simulated (demo)" : "Live · not read yet";
     public string Model { get => _model; private set => Set(ref _model, value); }
     public string Firmware { get => _firmware; private set => Set(ref _firmware, value); }
     public string IdentityLabel { get => _identity; private set => Set(ref _identity, value); }

@@ -24,7 +24,7 @@ public static class ObservationStatusText
         ObservationStatus.Absent => "Not present on the device",
         ObservationStatus.Unsupported => "Not supported by this device",
         ObservationStatus.Denied => "The device refused this read",
-        ObservationStatus.Stale => "Out of date - rescan needed",
+        ObservationStatus.Stale => "Read did not finish - try Rescan",
         ObservationStatus.Ambiguous => "Ambiguous - cannot tell absent from empty",
         ObservationStatus.ParseError => "Unreadable output",
         _ => "Unknown",
