@@ -111,14 +111,15 @@ public sealed class ChangeSender(ReadLog? log = null) : IChangeSender
 
     private static string Short(string s) => s.Length > 120 ? s[..120] : s;
 
-    public async Task<SendResult> FreeAppCachesAsync(IDeviceSource source, CancellationToken ct)
+    public async Task<SendResult> FreeAppCachesAsync(IDeviceSource source, string buildFingerprint, CancellationToken ct)
     {
         if (source is not LiveDeviceSource live || live.Client is null || live.SaltHex is null || live.DeviceDigestHex is null)
             return new(SendVerdict.NotSent, "this box has no confirmed identity");
+        if (string.IsNullOrEmpty(live.BootId)) return new(SendVerdict.NotSent, "this box does not show its boot id");
         ShellResult r;
         try
         {
-            r = await live.Client.ShellAsync(live.TransportId, ScreenCommand.FreeAppCaches(live.SaltHex, live.DeviceDigestHex), new ShellLimits(64 * 1024, TimeSpan.FromSeconds(120)), ct).ConfigureAwait(false);
+            r = await live.Client.ShellAsync(live.TransportId, ScreenCommand.FreeAppCaches(live.SaltHex, live.DeviceDigestHex, buildFingerprint, live.BootId), new ShellLimits(64 * 1024, TimeSpan.FromSeconds(120)), ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is IOException or System.Net.Sockets.SocketException or AdbProtocolException)
         {
@@ -135,11 +136,14 @@ public sealed class ChangeSender(ReadLog? log = null) : IChangeSender
         return new(SendVerdict.Uncertain, said.Length == 0 ? $"exit {r.ExitCode}" : "the box said " + (said.Length > 160 ? said[..160] : said));
     }
 
-    public async Task<SendResult> OpenScreenAsync(IDeviceSource source, DeviceScreen screen, CancellationToken ct, string? packageId = null)
+    public async Task<SendResult> OpenScreenAsync(IDeviceSource source, DeviceScreen screen, string buildFingerprint, CancellationToken ct, string? packageId = null)
     {
         if (source is not LiveDeviceSource live || live.Client is null || live.SaltHex is null || live.DeviceDigestHex is null)
             return new(SendVerdict.NotSent, "this box has no confirmed identity");
-        var command = ScreenCommand.Build(live.SaltHex, live.DeviceDigestHex, screen, 0, packageId);
+        if (string.IsNullOrEmpty(live.BootId)) return new(SendVerdict.NotSent, "this box does not show its boot id");
+        ShellCommand command;
+        try { command = ScreenCommand.Build(live.SaltHex, live.DeviceDigestHex, buildFingerprint, live.BootId, screen, 0, packageId); }
+        catch (ArgumentException ex) { return new(SendVerdict.NotSent, ex.Message); }
         ShellResult r;
         try
         {

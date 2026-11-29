@@ -399,9 +399,19 @@ public sealed class MainViewModel : ObservableObject
         finally { IsBusy = false; }
     }
 
+    /// <summary>Opening a screen on the TV is navigation, not a read: it can interrupt what is playing, so it is asked first (DD-092).</summary>
+    private bool ConfirmNavigation(string what) =>
+        !NavigationEnabled ? false
+        : ConfirmChange?.Invoke(new ChangeConfirmation($"Open {what} on the TV?",
+            $"This opens {what} on {_device?.Alias} and may interrupt whatever is playing. It changes no setting by itself.", false)) == true;
+
+    /// <summary>False in the strict read-only build: no screen is ever opened on a box or TV.</summary>
+    public bool NavigationEnabled { get; set; } = true;
+
     private async Task OpenOnTvAsync(AppRowViewModel row)
     {
         if (_device is null || IsBusy || !_views.TryGetValue(_device.DeviceId, out var view)) return;
+        if (!ConfirmNavigation(row.DisplayName + "'s page")) { StatusText = "Nothing was opened."; return; }
         IsBusy = true;
         StatusText = $"Opening {row.DisplayName} on the TV...";
         try { StatusText = await _workspace.OpenAppInfoAsync(view, row.PackageId, CancellationToken.None); }
@@ -429,6 +439,7 @@ public sealed class MainViewModel : ObservableObject
     private async Task CheckForUpdateAsync()
     {
         if (_device is null || !_views.TryGetValue(_device.DeviceId, out var view)) return;
+        if (!ConfirmNavigation("System update")) { StatusText = "Nothing was opened."; return; }
         IsBusy = true;
         StatusText = "Opening System update on the TV...";
         try { StatusText = await _workspace.OpenUpdateScreenAsync(view, CancellationToken.None); }
@@ -555,12 +566,14 @@ public sealed class MainViewModel : ObservableObject
     private async Task OpenLgSettingsAsync()
     {
         if (_lg is null || _device?.Address is not { } a) return;
+        if (!ConfirmNavigation("Settings")) { StatusText = "Nothing was opened."; return; }
         StatusText = await _lg.OpenSettingsAsync(a, CancellationToken.None);
     }
 
     private async Task OpenLgSoftwareUpdateAsync()
     {
         if (_lg is null || _device?.Address is not { } a) return;
+        if (!ConfirmNavigation("Software Update")) { StatusText = "Nothing was opened."; return; }
         StatusText = await _lg.OpenSoftwareUpdateAsync(a, CancellationToken.None);
     }
 

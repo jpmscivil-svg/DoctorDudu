@@ -195,6 +195,7 @@ public static class LgTvTests
         {
             LgTvsChanged = l => saved = l,
             LgPrivacyChanged = (a, d) => privacy = (a, d),
+            ConfirmChange = _ => true, // "Open Settings on the TV?" (navigation is asked first, DD-092)
         };
         await vm.InitializeAsync();
         Check.True(vm.Sections.Any(x => x.Key == "network"), "a box shows its own sections");

@@ -61,6 +61,8 @@ public static class WriteTests
     }
 
     private static string Hex(string seed) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(seed)));
+    private const string Fp = "doctordudu/ddbox/ddbox:9/PI.DEMO.A/0001:user/release-keys";
+    private const string BootId = "5b1f0c2e-0d4a-4c9e-9f00-0123456789ab";
 
     [Test("G3")]
     public static void Guarded_command_is_one_exact_template_and_rejects_injection()
@@ -477,7 +479,7 @@ public static class WriteTests
         using var rig = await Rig.StartAsync();
         var before = rig.Server.Transport(rig.TransportId).Device;
         var msg = await rig.Ws.OpenUpdateScreenAsync(rig.View, CancellationToken.None);
-        Check.Contains("System update is open on the TV", msg);
+        Check.Contains("accepted the request to open System update", msg);
         Check.Equal(1, rig.Server.ScreenCommands.Count);
         Check.Contains("am start --user 0 -a android.settings.SYSTEM_UPDATE_SETTINGS", rig.Server.ScreenCommands[0]);
         Check.Equal(0, rig.Server.ChangeCommands.Count, "no change command");
@@ -499,7 +501,7 @@ public static class WriteTests
     [Test("G3")]
     public static void Screen_command_is_one_exact_template()
     {
-        var cmd = ScreenCommand.Build(Hex("s"), Hex("d"), DeviceScreen.SystemUpdate);
+        var cmd = ScreenCommand.Build(Hex("s"), Hex("d"), Fp, BootId, DeviceScreen.SystemUpdate);
         Check.True(ScreenCommand.Matches(cmd.Text));
         Check.False(GuardedCommand.Matches(cmd.Text), "not a change");
         Check.False(ShellCommand.IsAcceptable(cmd.Text), "not a read");
@@ -566,15 +568,15 @@ public static class WriteTests
         })
             Check.False(GuardedCommand.Matches(bad), bad);
 
-        var caches = ScreenCommand.FreeAppCaches(Hex("s"), Hex("d"));
+        var caches = ScreenCommand.FreeAppCaches(Hex("s"), Hex("d"), Fp, BootId);
         Check.Contains("then pm trim-caches 1000G; else", caches.Text);
         Check.False(ScreenCommand.MatchesFreeCaches(caches.Text.Replace("trim-caches 1000G", "clear com.demo.player", StringComparison.Ordinal)));
         Check.False(GuardedCommand.Matches(caches.Text) || ScreenCommand.Matches(caches.Text) || ShellCommand.IsAcceptable(caches.Text), "its own template only");
 
-        var info = ScreenCommand.Build(Hex("s"), Hex("d"), DeviceScreen.AppInfo, 0, "com.demo.player");
+        var info = ScreenCommand.Build(Hex("s"), Hex("d"), Fp, BootId, DeviceScreen.AppInfo, 0, "com.demo.player");
         Check.Contains("am start --user 0 -a android.settings.APPLICATION_DETAILS_SETTINGS -d package:com.demo.player;", info.Text);
-        Check.Throws<ArgumentException>(() => ScreenCommand.Build(Hex("s"), Hex("d"), DeviceScreen.AppInfo, 0, "com.demo;reboot"));
-        Check.Throws<ArgumentException>(() => ScreenCommand.Build(Hex("s"), Hex("d"), DeviceScreen.SystemUpdate, 0, "com.demo.player"));
+        Check.Throws<ArgumentException>(() => ScreenCommand.Build(Hex("s"), Hex("d"), Fp, BootId, DeviceScreen.AppInfo, 0, "com.demo;reboot"));
+        Check.Throws<ArgumentException>(() => ScreenCommand.Build(Hex("s"), Hex("d"), Fp, BootId, DeviceScreen.SystemUpdate, 0, "com.demo.player"));
     }
 
     [Test("G3")]

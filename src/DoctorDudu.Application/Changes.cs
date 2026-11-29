@@ -67,11 +67,11 @@ public interface IChangeSender
     Task<SendResult> SendAsync(IDeviceSource source, ChangeOrder order, CancellationToken ct);
 
     /// <summary>Opens one fixed settings screen on the TV (it changes nothing). Implemented by the write module.</summary>
-    Task<SendResult> OpenScreenAsync(IDeviceSource source, DeviceScreen screen, CancellationToken ct, string? packageId = null) =>
+    Task<SendResult> OpenScreenAsync(IDeviceSource source, DeviceScreen screen, string buildFingerprint, CancellationToken ct, string? packageId = null) =>
         Task.FromResult(new SendResult(SendVerdict.NotSent, "not supported"));
 
     /// <summary>Asks Android to delete every app's cache (temporary files apps rebuild). Implemented by the write module.</summary>
-    Task<SendResult> FreeAppCachesAsync(IDeviceSource source, CancellationToken ct) =>
+    Task<SendResult> FreeAppCachesAsync(IDeviceSource source, string buildFingerprint, CancellationToken ct) =>
         Task.FromResult(new SendResult(SendVerdict.NotSent, "not supported"));
 }
 
@@ -94,20 +94,31 @@ public sealed partial class Workspace
     /// Opens the box's own System update screen, so the owner can check with the remote. Doctor Dudu never installs
     /// firmware; Xiaomi's updater decides what is offered. Falls back to the About screen if the box has no direct link.
     /// </summary>
-    public async Task<string> OpenUpdateScreenAsync(DeviceView view, CancellationToken ct)
+    public Task<string> OpenUpdateScreenAsync(DeviceView view, CancellationToken ct) => Locked(view, () => OpenUpdateScreenCoreAsync(view, ct), ct);
+
+    /// <summary>Navigation, cache and changes never overlap on one box (DD-092).</summary>
+    private async Task<string> Locked(DeviceView view, Func<Task<string>> run, CancellationToken ct)
+    {
+        var gate = _deviceLocks.GetOrAdd(view.Device.DeviceId, _ => new SemaphoreSlim(1, 1));
+        if (!await gate.WaitAsync(0, ct).ConfigureAwait(false)) return "Something else is running on this box. Nothing was sent.";
+        try { return await run().ConfigureAwait(false); }
+        finally { gate.Release(); }
+    }
+
+    private async Task<string> OpenUpdateScreenCoreAsync(DeviceView view, CancellationToken ct)
     {
         var source = _sources.SingleOrDefault(s => s.DeviceId == view.Device.DeviceId);
         if (source is null) return "This box is not connected.";
         if (source.IsSimulated) return "Demo: on a real box this opens System update on the TV.";
         if (_changes is null) return "Opening screens on the box is not available in this build.";
         if (TargetFor(view.Device) != ChangeTarget.Live) return "Doctor Dudu cannot confirm which box this is, so it will not send anything to it.";
-        var r = await _changes.OpenScreenAsync(source, DeviceScreen.SystemUpdate, ct).ConfigureAwait(false);
-        if (r.Verdict == SendVerdict.Applied) return "System update is open on the TV. Use the remote to check; Xiaomi decides what is offered.";
+        var r = await _changes.OpenScreenAsync(source, DeviceScreen.SystemUpdate, view.Device.Firmware.BuildFingerprint, ct).ConfigureAwait(false);
+        if (r.Verdict == SendVerdict.Applied) return "The box accepted the request to open System update (look at the TV). Use the remote to check; Xiaomi decides what is offered.";
         if (r.Verdict == SendVerdict.RefusedByBox) return "Nothing was opened: the box did not match the one Doctor Dudu scanned. Rescan and try again.";
         // Only when the box positively said it has no such screen; after an uncertain result nothing else is sent (DD-071).
         if (r.Verdict != SendVerdict.NotSent || r.Detail != ScreenUnsupported)
             return "Doctor Dudu could not confirm the update screen opened (" + r.Detail + "). Look at the TV; nothing else was sent. On the box: Settings > Device Preferences > About > System update.";
-        var about = await _changes.OpenScreenAsync(source, DeviceScreen.About, ct).ConfigureAwait(false);
+        var about = await _changes.OpenScreenAsync(source, DeviceScreen.About, view.Device.Firmware.BuildFingerprint, ct).ConfigureAwait(false);
         return about.Verdict == SendVerdict.Applied
             ? "About is open on the TV. Choose System update there with the remote."
             : "The TV did not open the update screen (" + r.Detail + "). On the box: Settings > Device Preferences > About > System update.";
@@ -372,17 +383,19 @@ public sealed partial class Workspace
     }
 
     /// <summary>Opens one app's info screen on the TV, where the remote can clear its cache. Changes nothing by itself.</summary>
-    public async Task<string> OpenAppInfoAsync(DeviceView view, string packageId, CancellationToken ct)
+    public Task<string> OpenAppInfoAsync(DeviceView view, string packageId, CancellationToken ct) => Locked(view, () => OpenAppInfoCoreAsync(view, packageId, ct), ct);
+
+    private async Task<string> OpenAppInfoCoreAsync(DeviceView view, string packageId, CancellationToken ct)
     {
         var source = _sources.SingleOrDefault(s => s.DeviceId == view.Device.DeviceId);
         if (source is null) return "This box is not connected.";
         if (source.IsSimulated) return "Demo: on a real box this opens the app's page on the TV, where you can clear its cache.";
         if (_changes is null || TargetFor(view.Device) != ChangeTarget.Live) return "Doctor Dudu cannot confirm which box this is, so it will not send anything to it.";
         if (!PackageId.IsValid(packageId)) return "Invalid app id.";
-        var r = await _changes.OpenScreenAsync(source, DeviceScreen.AppInfo, ct, packageId).ConfigureAwait(false);
+        var r = await _changes.OpenScreenAsync(source, DeviceScreen.AppInfo, view.Device.Firmware.BuildFingerprint, ct, packageId).ConfigureAwait(false);
         return r.Verdict switch
         {
-            SendVerdict.Applied => "The app's page is open on the TV. Choose Clear cache with the remote (not Clear data, which signs you out).",
+            SendVerdict.Applied => "The box accepted the request to open the app's page (look at the TV). Choose Clear cache with the remote (not Clear data, which signs you out).",
             SendVerdict.RefusedByBox => "Nothing was opened: the box did not match the one Doctor Dudu scanned. Rescan and try again.",
             _ => $"The TV did not open the app's page ({r.Detail}). On the box: Settings > Apps > the app > Clear cache.",
         };
@@ -392,7 +405,9 @@ public sealed partial class Workspace
     /// Frees every app's cache (temporary files apps rebuild; never app data or sign-ins). Measures free space
     /// before and after, and logs the result on the medical record.
     /// </summary>
-    public async Task<string> FreeAppCachesAsync(DeviceView view, CancellationToken ct)
+    public Task<string> FreeAppCachesAsync(DeviceView view, CancellationToken ct) => Locked(view, () => FreeAppCachesCoreAsync(view, ct), ct);
+
+    private async Task<string> FreeAppCachesCoreAsync(DeviceView view, CancellationToken ct)
     {
         var source = _sources.SingleOrDefault(s => s.DeviceId == view.Device.DeviceId);
         if (source is null) return "This box is not connected.";
@@ -408,7 +423,7 @@ public sealed partial class Workspace
         var before = await inspector.ReadFreeKbAsync(ct).ConfigureAwait(false);
         // Intent first, so a crash after sending still leaves a record (DD-070).
         _store.RecordMaintenance(view.Device.DeviceId, "Requested: ask Android to trim app caches (platform dependent).");
-        var r = await _changes.FreeAppCachesAsync(source, ct).ConfigureAwait(false);
+        var r = await _changes.FreeAppCachesAsync(source, fingerprint!, ct).ConfigureAwait(false);
         if (r.Verdict is SendVerdict.RefusedByBox or SendVerdict.NotSent)
             return r.Verdict == SendVerdict.RefusedByBox ? "Nothing was done: the box did not match the one Doctor Dudu scanned. Rescan and try again." : $"Nothing was done: {r.Detail}.";
         var after = await inspector.ReadFreeKbAsync(ct).ConfigureAwait(false);

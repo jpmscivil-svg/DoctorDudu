@@ -121,6 +121,10 @@ public partial class App : System.Windows.Application
         {
             vm.InvestigatePage.OnlineChanged = on => Settings.SaveOnlineResearch(Path.Combine(root, "live", "settings.json"), on);
             vm.SaveForPhone = PhoneFolders.Save;
+#if READ_ONLY
+            // Strict read-only build: no screen is opened on any box or TV (DD-092).
+            vm.NavigationEnabled = false;
+#endif
             vm.ReconnectAddresses = Settings.LoadAdbAddresses(Path.Combine(root, "live", "settings.json"));
             vm.AddressAdded = a => Settings.AddAdbAddress(Path.Combine(root, "live", "settings.json"), a);
             vm.LgTvsChanged = list => Settings.SaveLgTvAddresses(Path.Combine(root, "live", "settings.json"), list);

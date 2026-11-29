@@ -189,12 +189,13 @@ public sealed class FakeAdbServer
             {
                 lock (_gate) ScreenCommands.Add(text);
                 await server.WriteAsync(Encoding.ASCII.GetBytes("OKAY"));
-                var m = System.Text.RegularExpressions.Regex.Match(text, @"salt=(?<salt>[0-9a-f]{64})\|.*""(?<digest>[0-9a-f]{64})"" \]; then am start --user 0 -a (?<act>[A-Za-z._]+)(?: -d package:[A-Za-z0-9_.]+)?;");
+                var m = System.Text.RegularExpressions.Regex.Match(text, @"salt=(?<salt>[0-9a-f]{64})\|.*""(?<digest>[0-9a-f]{64})"" \] && \[ ""\$\(getprop ro\.build\.fingerprint\)"" = ""(?<fp>[^""]+)"" \] && \[ ""\$\(cat /proc/sys/kernel/random/boot_id\)"" = ""(?<boot>[^""]+)"" \]; then am start --user 0 -a (?<act>[A-Za-z._]+)(?: -d package:[A-Za-z0-9_.]+)?;");
                 var d = transport.Device;
                 var digest = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(
                     ShellCommand.IdentityPreimage(m.Groups["salt"].Value, 0, SyntheticOutput.SyntheticAndroidId(d)))));
                 var act = m.Groups["act"].Value;
-                var reply = digest != m.Groups["digest"].Value ? new ReadOutput(ShellOutcome.Exited, "DD_GUARD_MISMATCH\n", "", 3, null)
+                var reply = digest != m.Groups["digest"].Value || d.Fingerprint != m.Groups["fp"].Value || d.BootId != m.Groups["boot"].Value
+                    ? new ReadOutput(ShellOutcome.Exited, "DD_GUARD_MISMATCH\n", "", 3, null)
                     : ScreenHandled(act) ? new ReadOutput(ShellOutcome.Exited, $"Starting: Intent {{ act={act} }}\n", "", 0, null)
                     : new ReadOutput(ShellOutcome.Exited, $"Starting: Intent {{ act={act} }}\n", $"Error: Activity not started, unable to resolve Intent {{ act={act} flg=0x10000000 }}\n", 1, null);
                 await WriteShellAsync(server, reply);

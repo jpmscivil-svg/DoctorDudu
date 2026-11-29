@@ -19,16 +19,17 @@ public static partial class ScreenCommand
         _ => throw new ArgumentOutOfRangeException(nameof(screen)),
     };
 
-    public static ShellCommand Build(string saltHex, string deviceDigestHex, DeviceScreen screen, int userId = 0, string? packageId = null)
+    public static ShellCommand Build(string saltHex, string deviceDigestHex, string buildFingerprint, string bootId, DeviceScreen screen, int userId = 0, string? packageId = null)
     {
         if (!Hex64(saltHex) || !Hex64(deviceDigestHex)) throw new ArgumentException("Bad identity values.");
+        if (!FpShape().IsMatch(buildFingerprint) || !BootShape().IsMatch(bootId)) throw new ArgumentException("Bad firmware or boot values.");
         if ((screen == DeviceScreen.AppInfo) != (packageId is not null)) throw new ArgumentException("An app screen needs an app, and only it.", nameof(packageId));
         if (packageId is not null) Domain.PackageId.Require(packageId);
         if (userId is < 0 or > 1000) throw new ArgumentOutOfRangeException(nameof(userId));
         var u = userId.ToString(System.Globalization.CultureInfo.InvariantCulture);
         var text =
             $"d=$(printf %s \"{ShellCommand.IdentityPrefix}|user={u}|salt={saltHex}|id=$(settings get --user {u} secure android_id)\" | sha256sum); " +
-            $"if [ \"${{d%% *}}\" = \"{deviceDigestHex}\" ]; then am start --user {u} -a {IntentAction(screen)}{(packageId is null ? "" : " -d package:" + packageId)}; else echo {GuardedCommand.RefusedMarker}; exit 3; fi";
+            $"if [ \"${{d%% *}}\" = \"{deviceDigestHex}\" ]{Session(buildFingerprint, bootId)}; then am start --user {u} -a {IntentAction(screen)}{(packageId is null ? "" : " -d package:" + packageId)}; else echo {GuardedCommand.RefusedMarker}; exit 3; fi";
         return ShellCommand.FromVerifiedTemplate("open-screen", text, t => Pattern().IsMatch(t));
     }
 
@@ -44,27 +45,40 @@ public static partial class ScreenCommand
     /// apps rebuild; never app data). Asking for far more space than exists means every cache is cleared.
     /// Runs only if the identity digest matches. Prints nothing on success.
     /// </summary>
-    public static ShellCommand FreeAppCaches(string saltHex, string deviceDigestHex, int userId = 0)
+    public static ShellCommand FreeAppCaches(string saltHex, string deviceDigestHex, string buildFingerprint, string bootId, int userId = 0)
     {
         if (!Hex64(saltHex) || !Hex64(deviceDigestHex)) throw new ArgumentException("Bad identity values.");
+        if (!FpShape().IsMatch(buildFingerprint) || !BootShape().IsMatch(bootId)) throw new ArgumentException("Bad firmware or boot values.");
         var u = userId.ToString(System.Globalization.CultureInfo.InvariantCulture);
         var text =
             $"d=$(printf %s \"{ShellCommand.IdentityPrefix}|user={u}|salt={saltHex}|id=$(settings get --user {u} secure android_id)\" | sha256sum); " +
-            $"if [ \"${{d%% *}}\" = \"{deviceDigestHex}\" ]; then pm trim-caches 1000G; else echo {GuardedCommand.RefusedMarker}; exit 3; fi";
+            $"if [ \"${{d%% *}}\" = \"{deviceDigestHex}\" ]{Session(buildFingerprint, bootId)}; then pm trim-caches 1000G; else echo {GuardedCommand.RefusedMarker}; exit 3; fi";
         return ShellCommand.FromVerifiedTemplate("free-caches", text, t => CachePattern().IsMatch(t));
     }
 
     public static bool MatchesFreeCaches(string text) => CachePattern().IsMatch(text);
 
+    /// <summary>The same firmware and the same boot as the scan (DD-071/092): no screen opens on a box that changed.</summary>
+    private static string Session(string fp, string boot) =>
+        $" && [ \"$(getprop ro.build.fingerprint)\" = \"{fp}\" ] && [ \"$(cat /proc/sys/kernel/random/boot_id)\" = \"{boot}\" ]";
+
+    private const string SessionRegex = @" && \[ ""\$\(getprop ro\.build\.fingerprint\)"" = ""[A-Za-z0-9._/:-]{1,160}"" \] && \[ ""\$\(cat /proc/sys/kernel/random/boot_id\)"" = ""[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"" \]";
+
+    [GeneratedRegex(@"\A[A-Za-z0-9._/:-]{1,160}\z", RegexOptions.CultureInvariant)]
+    private static partial Regex FpShape();
+
+    [GeneratedRegex(@"\A[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\z", RegexOptions.CultureInvariant)]
+    private static partial Regex BootShape();
+
     [GeneratedRegex(@"\Ad=\$\(printf %s ""DoctorDudu/identity/v2\|user=(?<u>0|[1-9][0-9]{0,3})\|salt=[0-9a-f]{64}\|id=\$\(settings get --user \k<u> secure android_id\)"" \| sha256sum\); " +
-                    @"if \[ ""\$\{d%% \*\}"" = ""[0-9a-f]{64}"" \]; then pm trim-caches 1000G; else echo DD_GUARD_MISMATCH; exit 3; fi\z",
+                    @"if \[ ""\$\{d%% \*\}"" = ""[0-9a-f]{64}"" \]" + SessionRegex + @"; then pm trim-caches 1000G; else echo DD_GUARD_MISMATCH; exit 3; fi\z",
         RegexOptions.CultureInvariant)]
     private static partial Regex CachePattern();
 
     private static bool Hex64(string s) => s is { Length: 64 } && s.All(c => c is (>= '0' and <= '9') or (>= 'a' and <= 'f'));
 
     [GeneratedRegex(@"\Ad=\$\(printf %s ""DoctorDudu/identity/v2\|user=(?<u>0|[1-9][0-9]{0,3})\|salt=[0-9a-f]{64}\|id=\$\(settings get --user \k<u> secure android_id\)"" \| sha256sum\); " +
-                    @"if \[ ""\$\{d%% \*\}"" = ""[0-9a-f]{64}"" \]; then am start --user \k<u> -a android\.settings\.(?:SYSTEM_UPDATE_SETTINGS|DEVICE_INFO_SETTINGS|APPLICATION_DETAILS_SETTINGS -d package:[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z0-9_]+)+); else echo DD_GUARD_MISMATCH; exit 3; fi\z",
+                    @"if \[ ""\$\{d%% \*\}"" = ""[0-9a-f]{64}"" \]" + SessionRegex + @"; then am start --user \k<u> -a android\.settings\.(?:SYSTEM_UPDATE_SETTINGS|DEVICE_INFO_SETTINGS|APPLICATION_DETAILS_SETTINGS -d package:[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z0-9_]+)+); else echo DD_GUARD_MISMATCH; exit 3; fi\z",
         RegexOptions.CultureInvariant)]
     private static partial Regex Pattern();
 }
