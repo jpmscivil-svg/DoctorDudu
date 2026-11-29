@@ -73,9 +73,10 @@ public static class LgTvTests
                                 Reply("response", new JsonObject
                                 {
                                     ["apps"] = new JsonArray(
-                                        new JsonObject { ["id"] = "netflix", ["title"] = "Netflix", ["systemApp"] = true, ["removable"] = false, ["visible"] = true },
-                                        new JsonObject { ["id"] = "com.example.game", ["title"] = "Some game", ["systemApp"] = false, ["removable"] = true, ["visible"] = true },
-                                        new JsonObject { ["id"] = "lgchannels", ["title"] = "LG Channels", ["systemApp"] = true, ["removable"] = true, ["visible"] = true },
+                                        new JsonObject { ["id"] = "netflix", ["title"] = "Netflix", ["systemApp"] = false, ["removable"] = true, ["visible"] = true, ["vendor"] = "LG" },
+                                        new JsonObject { ["id"] = "com.miniclip.eightballpool", ["title"] = "8 Ball Pool", ["systemApp"] = false, ["removable"] = true, ["visible"] = true, ["vendor"] = "someone@example.com" },
+                                        new JsonObject { ["id"] = "com.webos.app.adhdmi1", ["title"] = "Ad Overlay App", ["systemApp"] = true, ["removable"] = false, ["visible"] = false },
+                                        new JsonObject { ["id"] = "com.webos.app.discovery", ["title"] = "Apps", ["systemApp"] = true, ["removable"] = false, ["visible"] = true },
                                         new JsonObject { ["id"] = "bad id;x", ["title"] = "x" }),
                                     ["returnValue"] = true,
                                 });
@@ -119,7 +120,8 @@ public static class LgTvTests
         Check.Equal("OLED55C1PUB", report.Model);
         Check.Equal("6.3.0", report.WebOsVersion);
         Check.True(report.Firmware is null && report.Problems.Count == 1, "firmware refused without LG's signed manifest is reported, not guessed");
-        Check.Equal(3, report.Apps.Count, "invalid ids dropped");
+        Check.Equal(4, report.Apps.Count, "invalid ids dropped");
+        Check.True(report.Apps.Single(a => a.Id == "netflix").Vendor == "LG" && report.Apps.Single(a => a.Id == "com.miniclip.eightballpool").Vendor is null, "company names kept, contact emails not");
         Check.Equal("netflix", report.ForegroundApp);
         Check.True(steps.Any(s => s.Contains("Accept", StringComparison.Ordinal)), "owner told to accept on the TV");
         Check.Equal("synthetic-client-key-1", pairings.All[Lan()].ClientKey);
@@ -152,20 +154,82 @@ public static class LgTvTests
     }
 
     [Test("LG")]
-    public static async Task The_lg_page_explains_apps_and_privacy_settings_and_opens_settings()
+    public static void Every_lg_app_gets_a_view_from_what_the_tv_reports()
+    {
+        LgVerdict V(string id, string title, bool system, bool removable, bool visible = true) => LgAdvisor.Advise(new LgApp(id, title, "1", system, removable, visible)).Verdict;
+        Check.Equal(LgVerdict.AdPart, V("com.webos.app.adhdmi2", "Ad Overlay App", true, false, false));
+        Check.Equal(LgVerdict.AdPart, V("com.webos.app.overlaycontainerhdmi3", "Container App for Commercial Overlay App", true, false, false));
+        Check.Equal(LgVerdict.AdPart, V("com.webos.app.fooddeliveryhdmi1", "Container App for Food Delivery Overlay App", true, false, false));
+        Check.Equal(LgVerdict.AdPart, V("com.webos.app.videoads", "Container App for video ads App", true, false, false));
+        Check.Equal(LgVerdict.AdPart, V("com.webos.app.lgchannels", "LG Channels", true, false));
+        Check.Equal(LgVerdict.PartOfWebOs, V("com.webos.app.discovery", "Apps", true, false));
+        Check.Equal(LgVerdict.PartOfWebOs, V("com.webos.app.hdmi1", "HDMI1", true, false, false), "an input is not an ad part");
+        Check.Equal(LgVerdict.PartOfWebOs, V("com.webos.app.adaptivesound", "Adaptive Sound", true, false, false), "a word starting with 'ad' is not an ad");
+        Check.Equal(LgVerdict.UninstallCandidate, V("com.lgshop.app35", "Shop Time", false, true));
+        Check.Equal(LgVerdict.UninstallCandidate, V("com.miniclip.eightballpool", "8 Ball Pool", false, true));
+        Check.Equal(LgVerdict.YourCall, V("bbc.iplayer.3.0", "BBC iPlayer", false, true));
+        Check.Equal(LgVerdict.YourCall, V("com.unknown.app", "Something", false, true));
+        var ad = LgAdvisor.Advise(new LgApp("com.webos.app.adhdmi1", "Ad Overlay App", null, true, false, false));
+        Check.Contains("over what comes in from your boxes on HDMI", ad.Why);
+        Check.Contains("calls it \"Ad Overlay App\"", ad.Why, "the basis is the TV's own name");
+    }
+
+    [Test("LG")]
+    public static async Task An_lg_tv_is_a_device_and_the_sidebar_adapts_to_it()
     {
         var tv = new FakeTv();
-        var page = new LgTvPageViewModel(new WebOsConnector(tv, new MemoryPairings()), Lan());
-        page.ReadCommand.Execute(null);
-        for (var i = 0; i < 50 && !page.HasReport; i++) await Task.Delay(20);
-        Check.True(page.HasReport, page.Status);
-        Check.True(page.Apps.Single(a => a.Id == "lgchannels").Kind.Contains("lets you remove", StringComparison.Ordinal));
-        Check.True(page.Apps.Single(a => a.Id == "netflix").Kind.Contains("does not let", StringComparison.Ordinal));
-        Check.True(page.Privacy.Any(p => p.Setting == "Live Plus") && page.Privacy.All(p => p.Sources.Length > 0), "sourced privacy steps");
-        page.OpenSettingsCommand.Execute(null);
-        for (var i = 0; i < 50 && !page.Status.Contains("Settings is open", StringComparison.Ordinal); i++) await Task.Delay(20);
-        Check.Contains("Settings is open", page.Status);
+        var sources = Simulation.DemoFleet.CreateSources(TimeProvider.System, out _);
+        using var dir = new TempDir();
+        using var ws = new Workspace(sources, dir.File("lg.db"), TimeProvider.System);
+        IReadOnlyList<string>? saved = null;
+        (string, IReadOnlyList<string>)? privacy = null;
+        var vm = new MainViewModel(ws, null, new WebOsConnector(tv, new MemoryPairings()))
+        {
+            LgTvsChanged = l => saved = l,
+            LgPrivacyChanged = (a, d) => privacy = (a, d),
+        };
+        await vm.InitializeAsync();
+        Check.True(vm.Sections.Any(x => x.Key == "network"), "a box shows its own sections");
+
+        vm.LgAddress = Lan();
+        await vm.AddLgTvAsync();
+        for (var i = 0; i < 100 && vm.SelectedDevice?.LastScan.Length is null or 0; i++) await Task.Delay(20);
+        Check.True(vm.SelectedDevice is { IsLgTv: true }, "the TV is a device");
+        Check.Equal("LG OLED55C1PUB", vm.DeviceHeader);
+        Check.True(vm.Devices.Count(d => d.IsLgTv) == 1 && saved?.SequenceEqual([Lan()]) == true, "remembered");
+        Check.True(vm.Sections.Select(x => x.Key).SequenceEqual(["devices", "health", "lgapps", "privacy"]), "LG sidebar: " + string.Join(",", vm.Sections.Select(x => x.Key)));
+        Check.True(vm.CurrentPage == vm.HealthPage, "lands on Health");
+        Check.True(vm.HealthPage.Cards.Any(c => c.Title == "Advertising parts" && c.Value == "1"), "advert parts counted");
+        Check.True(vm.HealthPage.Cards.Any(c => c.Title == "Privacy settings" && c.Value == "0 of 5 done"));
+
+        // Health > Apps opens the LG app with Doctor Dudu's view.
+        vm.HealthPage.SelectedCard = vm.HealthPage.Cards.Single(c => c.Title == "Apps");
+        var pool = vm.HealthPage.Detail!.Extra.Single();
+        Check.Equal("8 Ball Pool", pool.Label);
+        pool.Open!.Execute(null);
+        Check.True(vm.CurrentPage == vm.LgAppsPage && vm.LgAppsPage.SelectedRow?.Advice.Verdict == LgVerdict.UninstallCandidate);
+        Check.Contains("hold OK", vm.LgAppsPage.SelectedRow!.Advice.WhatToDo);
+
+        // Privacy: ticks are kept per TV and feed Health.
+        vm.SelectedSection = vm.Sections.Single(x => x.Key == "privacy");
+        vm.LgPrivacyPage.Steps.Single(x => x.Setting == "Live Plus").ToggleCommand!.Execute(null);
+        Check.Equal("1 of 5 done", vm.LgPrivacyPage.Progress);
+        Check.True(privacy is { } p && p.Item1 == Lan() && p.Item2.SequenceEqual(["Live Plus"]), "remembered for this TV");
+        Check.True(vm.HealthPage.Cards.Any(c => c.Title == "Privacy settings" && c.Value == "1 of 5 done"), "Health follows");
+        vm.LgPrivacyPage.OpenSettingsCommand!.Execute(null);
+        for (var i = 0; i < 50 && !vm.StatusText.Contains("Settings is open", StringComparison.Ordinal); i++) await Task.Delay(20);
         Check.Contains("\"id\":\"com.palm.app.settings\"", tv.Received.Last());
+
+        // Software Update opens on the TV, and nothing else can be launched.
+        vm.HealthPage.SelectedCard = vm.HealthPage.Cards.Single(c => c.Title == "Software");
+        vm.HealthPage.Detail!.ActionCommand!.Execute(null);
+        for (var i = 0; i < 50 && !vm.StatusText.Contains("Software Update is open", StringComparison.Ordinal); i++) await Task.Delay(20);
+        Check.Contains("\"id\":\"com.webos.app.softwareupdate\"", tv.Received.Last());
+        Check.Throws<ArgumentException>(() => WebOsProtocol.Request("x", WebOsProtocol.Launch, "com.webos.app.factorywin"));
+
+        // Back to a box: its sections return.
+        vm.SelectedDevice = vm.Devices.First(d => !d.IsLgTv);
+        Check.True(vm.Sections.Any(x => x.Key == "network") && !vm.Sections.Any(x => x.Key == "privacy"), "box sidebar");
     }
 
     private sealed class SyncProgress(Action<string> a) : IProgress<string>

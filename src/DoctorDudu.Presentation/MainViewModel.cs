@@ -24,8 +24,12 @@ public sealed class MainViewModel : ObservableObject
     /// <summary>Called after each successful scan (the desktop app keeps a local copy of live scans for diagnostics).</summary>
     public Action<DeviceView>? Scanned { get; set; }
 
-    public MainViewModel(Workspace workspace, IDeviceDiscovery? discovery = null, ILgTvConnector? lgTvs = null, string? lastLgAddress = null)
+    public MainViewModel(Workspace workspace, IDeviceDiscovery? discovery = null, ILgTvConnector? lgTvs = null,
+        IEnumerable<string>? lgTvAddresses = null, IReadOnlyDictionary<string, IReadOnlyList<string>>? lgPrivacyDone = null)
     {
+        _lg = lgTvs;
+        foreach (var a in lgTvAddresses ?? []) if (!_lgCards.Any(c => c.Address == a)) _lgCards.Add(DeviceCardViewModel.ForLgTv(a));
+        foreach (var kv in lgPrivacyDone ?? new Dictionary<string, IReadOnlyList<string>>()) _lgPrivacy[kv.Key] = kv.Value.ToList();
         _workspace = workspace;
         _discovery = discovery ?? new FixedDiscovery(workspace.Sources);
         Sections =
@@ -34,35 +38,45 @@ public sealed class MainViewModel : ObservableObject
             new("health", "Health", ""),
             new("apps", "Apps & Services", ""),
             new("network", "Network", "\uE968"),
-            new("lgtv", "LG TVs", "\uE7F4"),
             new("config", "Configurations", ""),
             new("investigate", "Investigate", ""),
             new("record", "Medical Record", ""),
         ];
-        Devices = new ObservableCollection<DeviceCardViewModel>(workspace.Sources.Select(s => new DeviceCardViewModel(s.DeviceId, s.Alias, s.IsSimulated)));
+        _boxSections = Sections.ToList();
+        _lgSections =
+        [
+            _boxSections.First(x => x.Key == "devices"),
+            _boxSections.First(x => x.Key == "health"),
+            new("lgapps", "Apps", _boxSections.First(x => x.Key == "apps").Glyph),
+            new("privacy", "Privacy", "\uE72E"),
+        ];
+        Devices = new ObservableCollection<DeviceCardViewModel>(workspace.Sources.Select(s => new DeviceCardViewModel(s.DeviceId, s.Alias, s.IsSimulated)).Concat(_lgCards));
+        AddLgTvCommand = new RelayCommand(async () => await AddLgTvAsync());
         SelectDeviceCommand = new RelayCommand<DeviceCardViewModel>(d => { if (d is not null) SelectedDevice = d; });
         RescanCommand = new RelayCommand(async () => await RescanAsync());
         FindDevicesCommand = new RelayCommand(async () => await FindDevicesAsync());
         ConnectCommand = new RelayCommand(async () => await ConnectAsync());
         DevicesPage = new DevicesPageViewModel(this);
         HealthPage = new HealthPageViewModel();
-        LgTvPage = new LgTvPageViewModel(lgTvs, lastLgAddress);
+        LgAppsPage = new LgAppsPageViewModel();
+        LgPrivacyPage = new LgPrivacyPageViewModel { OpenSettingsCommand = new RelayCommand(async () => await OpenLgSettingsAsync()) };
+        LgPrivacyPage.DoneChanged = done =>
+        {
+            if (_device?.Address is not { } addr) return;
+            _lgPrivacy[addr] = done.ToList();
+            LgPrivacyChanged?.Invoke(addr, done);
+            if (_lgReports.TryGetValue(addr, out var rep)) ShowLg(rep, keepPage: true);
+        };
         NetworkPage = new NetworkPageViewModel(workspace) { RefreshCommand = new RelayCommand(async () => await RefreshNetworkAsync()) };
         AppsPage = new AppsPageViewModel(Decide, row => _ = InvestigateAsync(row), (row, action) => _ = ChangeAsync(row, action));
         AppsPage.InvestigateAllCommand = new RelayCommand(async () => await InvestigateAllAsync());
         HealthPage.CheckForUpdate = CheckForUpdateAsync;
         HealthPage.FreeCaches = FreeCachesAsync;
         AppsPage.OpenOnTv = row => _ = OpenOnTvAsync(row);
-        NetworkPage.OpenApp = id =>
-        {
-            SelectedSection = Sections.First(x => x.Key == "apps");
-            AppsPage.ShowApp(id);
-        };
-        HealthPage.OpenApp = id =>
-        {
-            SelectedSection = Sections.First(x => x.Key == "apps");
-            AppsPage.ShowApp(id);
-        };
+        NetworkPage.OpenApp = OpenApp;
+        HealthPage.OpenApp = OpenApp;
+        HealthPage.OpenLgSoftwareUpdate = OpenLgSoftwareUpdateAsync;
+        HealthPage.OpenLgPrivacy = () => SelectedSection = Sections.First(x => x.Key == "privacy");
         SettingsPage = new SettingsPageViewModel();
         InvestigatePage = new InvestigatePageViewModel(workspace);
         RecordPage = new RecordPageViewModel();
@@ -98,7 +112,8 @@ public sealed class MainViewModel : ObservableObject
     public DevicesPageViewModel DevicesPage { get; }
     public HealthPageViewModel HealthPage { get; }
     public NetworkPageViewModel NetworkPage { get; }
-    public LgTvPageViewModel LgTvPage { get; }
+    public LgAppsPageViewModel LgAppsPage { get; }
+    public LgPrivacyPageViewModel LgPrivacyPage { get; }
     public AppsPageViewModel AppsPage { get; }
     public SettingsPageViewModel SettingsPage { get; }
     public InvestigatePageViewModel InvestigatePage { get; }
@@ -115,7 +130,8 @@ public sealed class MainViewModel : ObservableObject
                 "devices" => DevicesPage,
                 "health" => HealthPage,
                 "network" => NetworkPage,
-                "lgtv" => LgTvPage,
+                "lgapps" => LgAppsPage,
+                "privacy" => LgPrivacyPage,
                 "config" => SettingsPage,
                 "investigate" => InvestigatePage,
                 "record" => RecordPage,
@@ -135,12 +151,19 @@ public sealed class MainViewModel : ObservableObject
             foreach (var d in Devices) d.IsSelected = d == value;
             OnPropertyChanged(nameof(DeviceHeader));
             OnPropertyChanged(nameof(DeviceSubheader));
+            UseSectionsFor(value.Kind);
+            if (value.IsLgTv)
+            {
+                if (_lgReports.TryGetValue(value.Address!, out var r)) ShowLg(r);
+                else _ = RescanAsync();
+                return;
+            }
             if (_views.TryGetValue(value.DeviceId, out var v)) Show(v);
             else _ = RescanAsync();
         }
     }
 
-    public string DeviceHeader => _device?.Alias ?? "No device";
+    public string DeviceHeader => _device?.AliasText ?? "No device";
     public string DeviceSubheader => _device is null ? "" : $"{_device.Model} · {_device.Firmware} · {_device.IdentityLabel} · {_device.ConnectionLabel}";
 
     public string StatusText { get => _status; private set => Set(ref _status, value); }
@@ -187,6 +210,7 @@ public sealed class MainViewModel : ObservableObject
             if (_views.TryGetValue(s.DeviceId, out var v)) card.Update(v);
             Devices.Add(card);
         }
+        foreach (var lg in _lgCards) Devices.Add(lg);
         Waiting.Clear();
         foreach (var w in result.Waiting) Waiting.Add(w);
         DiscoveryProblem = result.Problem ?? "";
@@ -194,9 +218,10 @@ public sealed class MainViewModel : ObservableObject
         OnPropertyChanged(nameof(HasWaiting));
 
         // Status first: selecting a device starts its scan, which then reports its own progress.
-        StatusText = result.Problem ?? (Devices.Count == 0
+        var boxes = Devices.Count(d => !d.IsLgTv);
+        StatusText = result.Problem ?? (boxes == 0
             ? (Waiting.Count > 0 ? "A box is waiting for approval on the TV." : "No box found yet. Type its IP address on the Devices page.")
-            : $"Found {Devices.Count} box{(Devices.Count == 1 ? "" : "es")}.");
+            : $"Found {boxes} box{(boxes == 1 ? "" : "es")}.");
         _device = null;
         var pick = Devices.FirstOrDefault(d => d.DeviceId == previous) ?? Devices.FirstOrDefault();
         if (pick is not null) SelectedDevice = pick;
@@ -230,6 +255,7 @@ public sealed class MainViewModel : ObservableObject
     public async Task RescanAsync()
     {
         if (_device is null || IsBusy) return;
+        if (_device.IsLgTv) { await ReadLgAsync(_device); return; }
         IsBusy = true;
         StatusText = IsLive ? $"Reading {_device.Alias}... a real box can take a minute. Nothing is changed." : $"Reading {_device.Alias} (simulated)...";
         try
@@ -303,6 +329,122 @@ public sealed class MainViewModel : ObservableObject
         StatusText = "Opening System update on the TV...";
         try { StatusText = await _workspace.OpenUpdateScreenAsync(view, CancellationToken.None); }
         finally { IsBusy = false; }
+    }
+
+    // ---------------- LG TVs ----------------
+
+    private readonly ILgTvConnector? _lg;
+    private readonly List<DeviceCardViewModel> _lgCards = [];
+    private readonly Dictionary<string, LgTvReport> _lgReports = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, List<string>> _lgPrivacy = new(StringComparer.Ordinal);
+    private readonly List<SectionItem> _boxSections;
+    private readonly List<SectionItem> _lgSections;
+    private string _lgAddress = "";
+    private string _lgAddResult = "";
+
+    /// <summary>Called when the list of LG TVs changes (the desktop app remembers the addresses).</summary>
+    public Action<IReadOnlyList<string>>? LgTvsChanged { get; set; }
+    /// <summary>Called when the owner ticks a privacy step (the desktop app remembers it per TV address).</summary>
+    public Action<string, IReadOnlyList<string>>? LgPrivacyChanged { get; set; }
+
+    public RelayCommand AddLgTvCommand { get; }
+    public bool CanAddLgTv => _lg is not null;
+    public string LgAddress { get => _lgAddress; set => Set(ref _lgAddress, value ?? ""); }
+    public string LgAddResult { get => _lgAddResult; private set => Set(ref _lgAddResult, value); }
+
+    /// <summary>The sidebar shows only what the selected kind of device has.</summary>
+    private void UseSectionsFor(DeviceKind kind)
+    {
+        var wanted = kind == DeviceKind.LgTv ? _lgSections : _boxSections;
+        if (Sections.SequenceEqual(wanted)) return;
+        var key = _section?.Key;
+        Sections.Clear();
+        foreach (var x in wanted) Sections.Add(x);
+        var mapped = key switch { "apps" when kind == DeviceKind.LgTv => "lgapps", "lgapps" when kind != DeviceKind.LgTv => "apps", _ => key };
+        _section = null!;
+        SelectedSection = Sections.FirstOrDefault(x => x.Key == mapped) ?? Sections.First(x => x.Key == "health");
+    }
+
+    private void OpenApp(string id)
+    {
+        if (_device?.IsLgTv == true)
+        {
+            SelectedSection = Sections.First(x => x.Key == "lgapps");
+            LgAppsPage.ShowApp(id);
+            return;
+        }
+        SelectedSection = Sections.First(x => x.Key == "apps");
+        AppsPage.ShowApp(id);
+    }
+
+    public async Task AddLgTvAsync()
+    {
+        if (_lg is null || IsBusy) return;
+        var address = LgAddress.Trim();
+        if (address.Length == 0) return;
+        var card = _lgCards.FirstOrDefault(c => c.Address == address);
+        if (card is null)
+        {
+            card = DeviceCardViewModel.ForLgTv(address);
+            _lgCards.Add(card);
+            Devices.Add(card);
+            OnPropertyChanged(nameof(HasDevices));
+        }
+        LgAddResult = "Reading the TV... if it asks, choose Accept with the remote.";
+        SelectedDevice = card;
+        SelectedSection = Sections.First(x => x.Key == "health");
+        if (_lgReports.ContainsKey(address)) await ReadLgAsync(card);
+    }
+
+    private async Task ReadLgAsync(DeviceCardViewModel card)
+    {
+        if (_lg is null || card.Address is not { } address) return;
+        IsBusy = true;
+        try
+        {
+            var progress = new Progress<string>(m => StatusText = m);
+            var report = await _lg.ReadAsync(address, progress, CancellationToken.None);
+            _lgReports[address] = report;
+            card.UpdateLg(report);
+            LgTvsChanged?.Invoke(_lgCards.Select(c => c.Address!).ToList());
+            if (_device == card) ShowLg(report);
+            OnPropertyChanged(nameof(DeviceHeader));
+            OnPropertyChanged(nameof(DeviceSubheader));
+            StatusText = $"{card.AliasText} read at {report.ReadAt.ToLocalTime():HH:mm}. Nothing on the TV was changed.";
+            LgAddResult = "";
+        }
+        catch (LgTvConnectionException ex)
+        {
+            StatusText = ex.Message;
+            LgAddResult = ex.Message;
+            if (_device == card) SelectedSection = Sections.First(x => x.Key == "devices");
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    private void ShowLg(LgTvReport report, bool keepPage = false)
+    {
+        var advice = LgAdvisor.AdviseAll(report.Apps);
+        var done = _lgPrivacy.TryGetValue(report.Address, out var d) ? d : [];
+        var steps = LgPrivacy.Steps().Count;
+        HealthPage.LoadLg(report, advice, done.Count(x => LgPrivacy.Steps().Any(s => s.Setting == x)), steps);
+        LgAppsPage.Load(advice);
+        if (!keepPage) LgPrivacyPage.Load(done, advice.Count(a => a.Verdict == LgVerdict.AdPart));
+    }
+
+    private async Task OpenLgSettingsAsync()
+    {
+        if (_lg is null || _device?.Address is not { } a) return;
+        StatusText = await _lg.OpenSettingsAsync(a, CancellationToken.None);
+    }
+
+    private async Task OpenLgSoftwareUpdateAsync()
+    {
+        if (_lg is null || _device?.Address is not { } a) return;
+        StatusText = await _lg.OpenSoftwareUpdateAsync(a, CancellationToken.None);
     }
 
     private void Show(DeviceView view, string? keepSelection = null)

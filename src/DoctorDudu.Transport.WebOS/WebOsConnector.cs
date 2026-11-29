@@ -96,13 +96,17 @@ public sealed class WebOsConnector(IWebOsChannelFactory channels, IWebOsPairingS
             ch.Encrypted, problems, DateTimeOffset.Now);
     }
 
-    public async Task<string> OpenSettingsAsync(string address, CancellationToken ct)
+    public Task<string> OpenSoftwareUpdateAsync(string address, CancellationToken ct) => OpenAppAsync(address, WebOsProtocol.SoftwareUpdateAppId, "Software Update", ct);
+
+    public Task<string> OpenSettingsAsync(string address, CancellationToken ct) => OpenAppAsync(address, WebOsProtocol.SettingsAppId, "Settings", ct);
+
+    private async Task<string> OpenAppAsync(string address, string appId, string name, CancellationToken ct)
     {
         if (!WebOsProtocol.IsHomeNetworkAddress(address, out _)) return "Not a home-network address.";
         if (pairings.Load(address) is null) return "Read the TV first, so it can be paired.";
         try
         {
-            return await OpenSettingsCoreAsync(address, ct).ConfigureAwait(false);
+            return await OpenAppCoreAsync(address, appId, name, ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is IOException or WebSocketException or InvalidOperationException or System.Net.Sockets.SocketException)
         {
@@ -110,14 +114,14 @@ public sealed class WebOsConnector(IWebOsChannelFactory channels, IWebOsPairingS
         }
     }
 
-    private async Task<string> OpenSettingsCoreAsync(string address, CancellationToken ct)
+    private async Task<string> OpenAppCoreAsync(string address, string appId, string name, CancellationToken ct)
     {
         await using var ch = await OpenAsync(address, ct).ConfigureAwait(false);
         await RegisterAsync(ch, address, "dd1", null, ct).ConfigureAwait(false);
-        var r = await AskAsync(ch, "dd2", id => WebOsProtocol.Request(id, WebOsProtocol.Launch), ReplyTimeout, ct, quiet: true).ConfigureAwait(false);
+        var r = await AskAsync(ch, "dd2", id => WebOsProtocol.Request(id, WebOsProtocol.Launch, appId), ReplyTimeout, ct, quiet: true).ConfigureAwait(false);
         return r?["type"]?.GetValue<string>() == "response" && WebOsParsers.Bool(r["payload"], "returnValue")
-            ? "Settings is open on the TV."
-            : "The TV did not open Settings" + (WebOsParsers.Str(r, "error") is { } e ? $" ({e})." : ".") + " Use the Settings button on the remote.";
+            ? $"{name} is open on the TV."
+            : $"The TV did not open {name}" + (WebOsParsers.Str(r, "error") is { } e ? $" ({e})." : ".") + " Use the Settings button on the remote.";
     }
 
     private async Task<IWebOsChannel> OpenAsync(string address, CancellationToken ct)

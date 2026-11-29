@@ -54,6 +54,7 @@ public static partial class XamlStaticTests
             .Concat(typeof(Evidence.Fetch.AllowedSource).GetProperties().Select(p => p.Name))
             .Concat(typeof(Application.WaitingDevice).GetProperties().Select(p => p.Name))
             .Concat(typeof(Evidence.Fetch.ResearchSourceResult).GetProperties().Select(p => p.Name))
+            .Concat(typeof(Application.LgAppAdvice).GetProperties().Select(p => p.Name))
             .Concat(["DataContext", "Tag"])
             .ToHashSet(StringComparer.Ordinal);
         foreach (var f in XamlFiles())

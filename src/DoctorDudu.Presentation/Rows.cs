@@ -9,8 +9,40 @@ namespace DoctorDudu.Presentation;
 /// <summary>Visual tone used by the view to pick colours and icons; never colour alone (text always present).</summary>
 public enum Tone { Neutral, Good, Caution, Warning, Info }
 
+public enum DeviceKind { AndroidBox, LgTv }
+
 public sealed class DeviceCardViewModel(Guid id, string alias, bool simulated = true) : ObservableObject
 {
+    /// <summary>An LG TV card, keyed by its home-network address (no TV identifier is kept).</summary>
+    public static DeviceCardViewModel ForLgTv(string address) =>
+        new(new Guid(System.Security.Cryptography.MD5.HashData(System.Text.Encoding.UTF8.GetBytes("DoctorDudu/lgtv|" + address))), "LG TV", false)
+        {
+            Kind = DeviceKind.LgTv,
+            Address = address,
+        };
+
+    public DeviceKind Kind { get; private init; } = DeviceKind.AndroidBox;
+    public string? Address { get; private init; }
+    public bool IsLgTv => Kind == DeviceKind.LgTv;
+    /// <summary>Segoe Fluent icon: a TV for LG, a box for Android.</summary>
+    public string Glyph => IsLgTv ? "\uE7F4" : "\uE7F8";
+
+    public void UpdateLg(LgTvReport r)
+    {
+        AliasText = r.Model is { } m ? "LG " + m.Split('.')[0] : "LG TV";
+        Model = r.Model is { } mm ? "LG " + mm : "LG TV";
+        Firmware = r.WebOsVersion is { } w ? "webOS " + w : "webOS";
+        IdentityLabel = "LG TV · " + r.Address;
+        IdentityDetail = "Read over LG's own remote-app connection; the TV asked once to allow it.";
+        ConnectionLabel = r.Encrypted ? "Live · home network" : "Live · older TV";
+        LastScan = "Read " + r.ReadAt.ToLocalTime().ToString("HH:mm", CultureInfo.InvariantCulture);
+        OnPropertyChanged(nameof(ConnectionLabel));
+    }
+
+    private string? _aliasText;
+    /// <summary>Display name: the model once read, for an LG TV.</summary>
+    public string AliasText { get => _aliasText ?? Alias; private set { _aliasText = value; OnPropertyChanged(); } }
+
     private string _model = "Not scanned yet";
     private string _firmware = "";
     private string _identity = "";
@@ -21,6 +53,7 @@ public sealed class DeviceCardViewModel(Guid id, string alias, bool simulated = 
     public Guid DeviceId { get; } = id;
     public string Alias { get; } = alias;
     public string ConnectionLabel { get; private set; } = simulated ? "Simulated (demo)" : "Live · not read yet";
+
     public string Model { get => _model; private set => Set(ref _model, value); }
     public string Firmware { get => _firmware; private set => Set(ref _firmware, value); }
     public string IdentityLabel { get => _identity; private set => Set(ref _identity, value); }

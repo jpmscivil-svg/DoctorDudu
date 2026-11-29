@@ -72,7 +72,8 @@ public partial class App : System.Windows.Application
             _workspace.NameLookup.Enabled = Settings.LoadNameLookup(settingsFile);
             var lg = new WebOsConnector(new WebSocketChannelFactory(), new FilePairingStore(Path.Combine(folder, "lg-tv-pairings.json")),
                 (name, json) => SaveDiagnostic(diagnostics, name, json));
-            vm = new MainViewModel(_workspace, new LiveDiscovery(AdbHostClient.Loopback(), secret, log), lg, Settings.LoadLgTvAddress(settingsFile))
+            vm = new MainViewModel(_workspace, new LiveDiscovery(AdbHostClient.Loopback(), secret, log), lg,
+                Settings.LoadLgTvAddresses(settingsFile), Settings.LoadLgPrivacyDone(settingsFile))
             {
                 // A local copy of the latest scan per box, for diagnostics and building app knowledge. Never in the repository.
                 Scanned = view => LastScan.Save(diagnostics, view),
@@ -85,7 +86,8 @@ public partial class App : System.Windows.Application
         if (!demo)
         {
             vm.InvestigatePage.OnlineChanged = on => Settings.SaveOnlineResearch(Path.Combine(root, "live", "settings.json"), on);
-            vm.LgTvPage.AddressChanged = a => Settings.SaveLgTvAddress(Path.Combine(root, "live", "settings.json"), a);
+            vm.LgTvsChanged = list => Settings.SaveLgTvAddresses(Path.Combine(root, "live", "settings.json"), list);
+            vm.LgPrivacyChanged = (address, done) => Settings.SaveLgPrivacyDone(Path.Combine(root, "live", "settings.json"), address, done);
             vm.NetworkPage.NamesChanged = on => Settings.SaveNameLookup(Path.Combine(root, "live", "settings.json"), on);
         }
         var window = new MainWindow { DataContext = vm };

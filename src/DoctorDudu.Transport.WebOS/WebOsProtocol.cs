@@ -18,6 +18,10 @@ public static class WebOsProtocol
     public const string ForegroundApp = "ssap://com.webos.applicationManager/getForegroundAppInfo";
     public const string Launch = "ssap://system.launcher/launch";
     public const string SettingsAppId = "com.palm.app.settings";
+    public const string SoftwareUpdateAppId = "com.webos.app.softwareupdate";
+
+    /// <summary>The only apps Doctor Dudu may open on the TV: Settings and Software Update, for the owner to use with the remote.</summary>
+    public static readonly IReadOnlySet<string> Launchable = new HashSet<string>(StringComparer.Ordinal) { SettingsAppId, SoftwareUpdateAppId };
 
     /// <summary>The only requests Doctor Dudu may send, with the only payload each may carry.</summary>
     public static readonly IReadOnlyDictionary<string, string> Allowed = new Dictionary<string, string>(StringComparer.Ordinal)
@@ -55,9 +59,14 @@ public static class WebOsProtocol
         return new JsonObject { ["id"] = id, ["type"] = "register", ["payload"] = payload }.ToJsonString();
     }
 
-    public static string Request(string id, string uri)
+    public static string Request(string id, string uri, string? launchAppId = null)
     {
         if (!Allowed.TryGetValue(uri, out var payload)) throw new ArgumentException("Not an allowed LG request: " + uri, nameof(uri));
+        if (launchAppId is not null)
+        {
+            if (uri != Launch || !Launchable.Contains(launchAppId)) throw new ArgumentException("Not an app Doctor Dudu may open: " + launchAppId, nameof(launchAppId));
+            payload = "{\"id\":\"" + launchAppId + "\"}";
+        }
         return new JsonObject { ["id"] = id, ["type"] = "request", ["uri"] = uri, ["payload"] = JsonNode.Parse(payload) }.ToJsonString();
     }
 
@@ -118,7 +127,10 @@ public static class WebOsParsers
         foreach (var a in arr)
         {
             if (Str(a, "id") is not { } id || id.Length > 120 || !id.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '_' or '-')) continue;
-            list.Add(new Application.LgApp(id, Str(a, "title") ?? id, Str(a, "version"), Bool(a, "systemApp"), Bool(a, "removable"), a?["visible"] is null || Bool(a, "visible")));
+            list.Add(new Application.LgApp(id, Str(a, "title") ?? id, Str(a, "version"), Bool(a, "systemApp"), Bool(a, "removable"), a?["visible"] is null || Bool(a, "visible"))
+            {
+                Vendor = Str(a, "vendor") is { } v && !v.Contains('@') ? v : null, // keep company names, not contact emails
+            });
         }
         return list.OrderBy(a => a.IsSystem).ThenBy(a => a.Title, StringComparer.OrdinalIgnoreCase).ToList();
     }

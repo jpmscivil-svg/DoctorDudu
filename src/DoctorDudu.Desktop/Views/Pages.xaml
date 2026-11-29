@@ -221,8 +221,8 @@
                       <TextBlock Text="{Binding ConnectionLabel}" Style="{StaticResource BadgeText}" Foreground="{StaticResource CautionBrush}" TextTrimming="CharacterEllipsis" />
                     </Border>
                     <StackPanel Orientation="Horizontal">
-                      <TextBlock Text="&#xE7F4;" Style="{StaticResource Icon}" FontSize="22" Foreground="{StaticResource AccentBrush}" Margin="0,0,10,0" />
-                      <TextBlock Text="{Binding Alias}" Style="{StaticResource H2}" VerticalAlignment="Center" />
+                      <TextBlock Text="{Binding Glyph}" Style="{StaticResource Icon}" FontSize="22" Foreground="{StaticResource AccentBrush}" Margin="0,0,10,0" />
+                      <TextBlock Text="{Binding AliasText}" Style="{StaticResource H2}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxWidth="190" />
                     </StackPanel>
                   </DockPanel>
                   <TextBlock Text="{Binding Model}" Style="{StaticResource Body}" Margin="0,14,0,0" />
@@ -240,7 +240,7 @@
         </ItemsControl>
         <Border Style="{StaticResource Card}" Width="360" Margin="0,0,16,16" BorderBrush="{StaticResource StrokeBrush}" Background="Transparent">
           <StackPanel>
-            <TextBlock Text="Add a box" Style="{StaticResource H2}" />
+            <TextBlock Text="Add an Android box" Style="{StaticResource H2}" />
             <TextBlock Text="{Binding AddDeviceReason}" Style="{StaticResource Muted}" Margin="0,10,0,0" />
             <StackPanel Visibility="{Binding IsLive, Converter={StaticResource Visible}}" Margin="0,14,0,0">
               <TextBox Style="{StaticResource SearchBox}" Tag="Box IP address (box Settings &gt; Network)" Text="{Binding Main.ConnectAddress, UpdateSourceTrigger=PropertyChanged}"
@@ -255,6 +255,18 @@
             </StackPanel>
             <Button Content="Add device" IsEnabled="False" Margin="0,14,0,0" HorizontalAlignment="Left" Style="{StaticResource SecondaryButton}"
                     Visibility="{Binding IsLive, Converter={StaticResource Hidden}}" ToolTip="{Binding AddDeviceReason}" ToolTipService.ShowOnDisabled="True" />
+          </StackPanel>
+        </Border>
+        <Border Style="{StaticResource Card}" Width="360" Margin="0,0,16,16" BorderBrush="{StaticResource StrokeBrush}" Background="Transparent"
+                Visibility="{Binding Main.CanAddLgTv, Converter={StaticResource Visible}}">
+          <StackPanel>
+            <TextBlock Text="Add an LG TV" Style="{StaticResource H2}" />
+            <TextBlock Text="Type the TV's IP address (Settings &gt; Network on the TV). The first time, the TV asks you to accept Doctor Dudu with the remote." Style="{StaticResource Muted}" Margin="0,10,0,0" />
+            <TextBox Style="{StaticResource SearchBox}" Tag="TV IP address" Text="{Binding Main.LgAddress, UpdateSourceTrigger=PropertyChanged}" Margin="0,14,0,0"
+                     AutomationProperties.Name="LG TV IP address" />
+            <Button Content="Add TV" Command="{Binding Main.AddLgTvCommand}" Style="{StaticResource PrimaryButton}" HorizontalAlignment="Left" Margin="0,10,0,0"
+                    AutomationProperties.Name="Add the LG TV" />
+            <TextBlock Text="{Binding Main.LgAddResult}" Style="{StaticResource Caption}" Margin="0,8,0,0" Visibility="{Binding Main.LgAddResult, Converter={StaticResource Visible}}" />
           </StackPanel>
         </Border>
         <ItemsControl ItemsSource="{Binding Main.Waiting}">
@@ -497,93 +509,118 @@
     </Grid>
   </DataTemplate>
 
-  <!-- ===================== LG TVs ===================== -->
-  <DataTemplate DataType="{x:Type p:LgTvPageViewModel}">
+  <!-- ===================== LG TV: Apps ===================== -->
+  <DataTemplate DataType="{x:Type p:LgAppsPageViewModel}">
     <Grid>
       <Grid.ColumnDefinitions>
         <ColumnDefinition Width="*" MinWidth="380" />
         <ColumnDefinition Width="18" />
-        <ColumnDefinition Width="480" />
+        <ColumnDefinition Width="440" />
       </Grid.ColumnDefinitions>
       <DockPanel>
-        <Border DockPanel.Dock="Top" Style="{StaticResource Card}" Margin="0,0,0,12">
-          <StackPanel>
-            <DockPanel>
-              <Button DockPanel.Dock="Right" Content="Read the TV" Command="{Binding ReadCommand}" Style="{StaticResource PrimaryButton}" Margin="10,0,0,0"
-                      AutomationProperties.Name="Connect to the LG TV and read it" />
-              <TextBox Text="{Binding Address, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource SearchBox}" AutomationProperties.Name="LG TV IP address"
-                       ToolTip="The TV's IP address, from Settings > Network on the TV" />
-            </DockPanel>
-            <TextBlock Text="{Binding Status}" Style="{StaticResource Caption}" Margin="0,8,0,0" Visibility="{Binding Status, Converter={StaticResource Visible}}" />
-            <TextBlock Text="The first time, the TV asks whether to allow Doctor Dudu: choose Accept with the remote. If nothing connects, switch on LG Connect Apps (or TV On With Mobile) in the TV's settings."
-                       Style="{StaticResource Caption}" Margin="0,6,0,0" />
-          </StackPanel>
-        </Border>
-        <Border Style="{StaticResource Card}" Padding="6" Visibility="{Binding HasReport, Converter={StaticResource Visible}}">
-          <DockPanel>
-            <TextBlock DockPanel.Dock="Top" Text="{Binding AppsHeading}" Style="{StaticResource SectionLabel}" Margin="10,4,10,6" />
-            <ListBox ItemsSource="{Binding Apps}" Style="{StaticResource PlainList}" ItemContainerStyle="{StaticResource RowItem}" AutomationProperties.Name="Apps on the LG TV">
-              <ListBox.ItemTemplate>
-                <DataTemplate>
-                  <Grid AutomationProperties.Name="{Binding Title}">
-                    <Grid.ColumnDefinitions>
-                      <ColumnDefinition Width="*" />
-                      <ColumnDefinition Width="Auto" />
-                    </Grid.ColumnDefinitions>
-                    <StackPanel Margin="0,0,12,0">
-                      <TextBlock Text="{Binding Title}" Style="{StaticResource H3}" TextTrimming="CharacterEllipsis" />
-                      <TextBlock Text="{Binding Id}" Style="{StaticResource Mono}" Margin="0,2,0,0" />
-                      <TextBlock Text="{Binding Kind}" Style="{StaticResource Caption}" Margin="0,5,0,0" Foreground="{Binding KindTone, Converter={StaticResource ToneBrush}}" />
-                    </StackPanel>
-                    <TextBlock Grid.Column="1" Text="{Binding Version}" Style="{StaticResource Caption}" VerticalAlignment="Center" />
-                  </Grid>
-                </DataTemplate>
-              </ListBox.ItemTemplate>
-            </ListBox>
-          </DockPanel>
+        <TextBox DockPanel.Dock="Top" Style="{StaticResource SearchBox}" Tag="Search by name or app id" Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}"
+                 AutomationProperties.Name="Search LG apps" Margin="0,0,0,10" />
+        <ListBox DockPanel.Dock="Top" ItemsSource="{Binding Filters}" SelectedItem="{Binding SelectedFilter}" Style="{StaticResource PlainList}"
+                 ItemContainerStyle="{StaticResource ChipItem}" AutomationProperties.Name="Filters" Margin="0,0,0,10" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+          <ListBox.ItemsPanel>
+            <ItemsPanelTemplate>
+              <WrapPanel />
+            </ItemsPanelTemplate>
+          </ListBox.ItemsPanel>
+          <ListBox.ItemTemplate>
+            <DataTemplate>
+              <StackPanel Orientation="Horizontal" AutomationProperties.Name="{Binding Label}">
+                <TextBlock Text="{Binding Label}" Style="{StaticResource Caption}" Foreground="{StaticResource TextBrush}" />
+                <TextBlock Text="{Binding Count}" Style="{StaticResource Caption}" Margin="7,0,0,0" />
+              </StackPanel>
+            </DataTemplate>
+          </ListBox.ItemTemplate>
+        </ListBox>
+        <TextBlock DockPanel.Dock="Top" Text="{Binding EmptyText}" Style="{StaticResource Muted}" Margin="4,8"
+                   Visibility="{Binding EmptyText, Converter={StaticResource Visible}}" />
+        <Border Style="{StaticResource Card}" Padding="6">
+          <ListBox ItemsSource="{Binding Rows}" SelectedItem="{Binding SelectedRow}" Style="{StaticResource PlainList}" d:ListBehavior.ScrollSelectedIntoView="True"
+                   ItemContainerStyle="{StaticResource RowItem}" AutomationProperties.Name="LG apps">
+            <ListBox.ItemTemplate>
+              <DataTemplate>
+                <Grid AutomationProperties.Name="{Binding Title}">
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                  </Grid.ColumnDefinitions>
+                  <StackPanel Margin="0,0,12,0">
+                    <TextBlock Text="{Binding Title}" Style="{StaticResource H3}" TextTrimming="CharacterEllipsis" />
+                    <TextBlock Text="{Binding Id}" Style="{StaticResource Mono}" Margin="0,2,0,0" />
+                    <TextBlock Text="{Binding Origin}" Style="{StaticResource Caption}" Margin="0,6,0,0" />
+                  </StackPanel>
+                  <Border Grid.Column="1" VerticalAlignment="Center" Style="{StaticResource Badge}"
+                          Background="{Binding VerdictTone, Converter={StaticResource ToneBrush}, ConverterParameter=bg}">
+                    <TextBlock Text="{Binding VerdictText}" Style="{StaticResource BadgeText}" Foreground="{Binding VerdictTone, Converter={StaticResource ToneBrush}}" />
+                  </Border>
+                </Grid>
+              </DataTemplate>
+            </ListBox.ItemTemplate>
+          </ListBox>
         </Border>
       </DockPanel>
 
       <Border Grid.Column="2" Style="{StaticResource Card}">
-        <ScrollViewer VerticalScrollBarVisibility="Auto">
-          <StackPanel Margin="0,0,6,0">
-            <StackPanel Visibility="{Binding HasReport, Converter={StaticResource Visible}}">
-              <TextBlock Text="This TV" Style="{StaticResource H2}" />
-              <ItemsControl ItemsSource="{Binding Facts}" Margin="0,10,0,0">
-                <ItemsControl.ItemTemplate>
-                  <DataTemplate>
-                    <DockPanel Margin="0,0,0,8">
-                      <TextBlock DockPanel.Dock="Right" Text="{Binding Value}" Style="{StaticResource Body}" FontWeight="SemiBold" TextWrapping="Wrap" MaxWidth="280" TextAlignment="Right" />
-                      <TextBlock Text="{Binding Label}" Style="{StaticResource Muted}" />
-                    </DockPanel>
-                  </DataTemplate>
-                </ItemsControl.ItemTemplate>
-              </ItemsControl>
-              <TextBlock Text="{Binding Problems}" Style="{StaticResource Caption}" Foreground="{StaticResource CautionBrush}" Visibility="{Binding Problems, Converter={StaticResource Visible}}" />
+        <Grid>
+          <TextBlock Text="Select an app to see what it is and what Doctor Dudu suggests." Style="{StaticResource Muted}" TextAlignment="Center" VerticalAlignment="Center" Margin="24"
+                     Visibility="{Binding HasDetail, Converter={StaticResource Hidden}}" />
+          <ScrollViewer VerticalScrollBarVisibility="Auto" Visibility="{Binding HasDetail, Converter={StaticResource Visible}}">
+            <StackPanel DataContext="{Binding SelectedRow}" Margin="0,0,6,0">
+              <TextBlock Text="{Binding Title}" Style="{StaticResource H2}" />
+              <TextBlock Text="{Binding Id}" Style="{StaticResource Mono}" Margin="0,3,0,0" />
+              <TextBlock Text="{Binding Origin}" Style="{StaticResource Caption}" Margin="0,6,0,0" />
+              <TextBlock Text="DOCTOR DUDU'S VIEW" Style="{StaticResource SectionLabel}" />
+              <Border Style="{StaticResource Badge}" HorizontalAlignment="Left" Background="{Binding VerdictTone, Converter={StaticResource ToneBrush}, ConverterParameter=bg}">
+                <TextBlock Text="{Binding Advice.Headline}" Style="{StaticResource BadgeText}" Foreground="{Binding VerdictTone, Converter={StaticResource ToneBrush}}" />
+              </Border>
+              <TextBlock Text="WHY" Style="{StaticResource SectionLabel}" />
+              <TextBlock Text="{Binding Advice.Why}" Style="{StaticResource Body}" />
+              <TextBlock Text="WHAT TO DO" Style="{StaticResource SectionLabel}" />
+              <TextBlock Text="{Binding Advice.WhatToDo}" Style="{StaticResource Body}" />
             </StackPanel>
-
-            <TextBlock Text="PRIVACY: SWITCH THESE OFF" Style="{StaticResource SectionLabel}" />
-            <TextBlock Text="{Binding PrivacyIntro}" Style="{StaticResource Caption}" Margin="0,0,0,8" />
-            <Button Content="Open Settings on the TV" Command="{Binding OpenSettingsCommand}" Style="{StaticResource SecondaryButton}" HorizontalAlignment="Left" Margin="0,0,0,10"
-                    AutomationProperties.Name="Open the Settings app on the TV" />
-            <ItemsControl ItemsSource="{Binding Privacy}">
-              <ItemsControl.ItemTemplate>
-                <DataTemplate>
-                  <Border Background="{StaticResource Surface2Brush}" CornerRadius="8" Padding="12,10" Margin="0,0,0,6">
-                    <StackPanel>
-                      <TextBlock Text="{Binding Setting}" Style="{StaticResource H3}" />
-                      <TextBlock Text="{Binding What}" Style="{StaticResource Body}" FontSize="13" Margin="0,4,0,0" />
-                      <TextBlock Text="{Binding Where}" Style="{StaticResource Mono}" Margin="0,6,0,0" TextWrapping="Wrap" />
-                      <TextBlock Text="{Binding Sources}" Style="{StaticResource Caption}" Margin="0,4,0,0" />
-                    </StackPanel>
-                  </Border>
-                </DataTemplate>
-              </ItemsControl.ItemTemplate>
-            </ItemsControl>
-          </StackPanel>
-        </ScrollViewer>
+          </ScrollViewer>
+        </Grid>
       </Border>
     </Grid>
+  </DataTemplate>
+
+  <!-- ===================== LG TV: Privacy ===================== -->
+  <DataTemplate DataType="{x:Type p:LgPrivacyPageViewModel}">
+    <ScrollViewer VerticalScrollBarVisibility="Auto">
+      <StackPanel MaxWidth="900" HorizontalAlignment="Left">
+        <DockPanel Margin="0,0,0,10">
+          <Button DockPanel.Dock="Right" Content="Open Settings on the TV" Command="{Binding OpenSettingsCommand}" Style="{StaticResource PrimaryButton}"
+                  AutomationProperties.Name="Open the Settings app on the TV" />
+          <TextBlock Text="{Binding Progress}" Style="{StaticResource H2}" VerticalAlignment="Center" />
+        </DockPanel>
+        <TextBlock Text="{Binding AdPartsText}" Style="{StaticResource Body}" Foreground="{StaticResource CautionBrush}" Margin="0,0,0,12"
+                   Visibility="{Binding AdPartsText, Converter={StaticResource Visible}}" />
+        <ItemsControl ItemsSource="{Binding Steps}">
+          <ItemsControl.ItemTemplate>
+            <DataTemplate>
+              <Border Style="{StaticResource Card}" Margin="0,0,0,10">
+                <DockPanel>
+                  <Button DockPanel.Dock="Right" Content="{Binding DoneText}" Command="{Binding ToggleCommand}" Style="{StaticResource SecondaryButton}" VerticalAlignment="Top"
+                          Margin="12,0,0,0" AutomationProperties.Name="Mark this step done or not done" />
+                  <StackPanel>
+                    <TextBlock Text="{Binding Setting}" Style="{StaticResource H3}" />
+                    <TextBlock Text="{Binding What}" Style="{StaticResource Body}" Margin="0,4,0,0" />
+                    <TextBlock Text="{Binding Where}" Style="{StaticResource Mono}" Margin="0,6,0,0" TextWrapping="Wrap" />
+                    <TextBlock Text="{Binding Sources}" Style="{StaticResource Caption}" Margin="0,4,0,0" />
+                  </StackPanel>
+                </DockPanel>
+              </Border>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+        <TextBlock Style="{StaticResource Caption}" Margin="0,6,0,0" TextWrapping="Wrap"
+                   Text="Doctor Dudu cannot read or change these settings: LG only lets its own apps do that. Ticks are kept on this PC for this TV. Menu names move between webOS versions; check again after big software updates." />
+      </StackPanel>
+    </ScrollViewer>
   </DataTemplate>
 
   <!-- ===================== Configurations ===================== -->

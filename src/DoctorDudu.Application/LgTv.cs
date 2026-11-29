@@ -1,7 +1,11 @@
 namespace DoctorDudu.Application;
 
 /// <summary>One app on an LG webOS TV, as the TV lists it.</summary>
-public sealed record LgApp(string Id, string Title, string? Version, bool IsSystem, bool Removable, bool Visible);
+public sealed record LgApp(string Id, string Title, string? Version, bool IsSystem, bool Removable, bool Visible)
+{
+    /// <summary>Who published it, as the TV lists it (the store's vendor field).</summary>
+    public string? Vendor { get; init; }
+}
 
 /// <summary>What Doctor Dudu read from an LG TV. Read only: nothing on the TV is changed.</summary>
 public sealed record LgTvReport(
@@ -24,6 +28,9 @@ public interface ILgTvConnector
 
     /// <summary>Opens the Settings app on the TV for the owner to use with the remote. Changes nothing by itself.</summary>
     Task<string> OpenSettingsAsync(string address, CancellationToken ct);
+
+    /// <summary>Opens Software Update on the TV, so the owner can check with the remote. Changes nothing by itself.</summary>
+    Task<string> OpenSoftwareUpdateAsync(string address, CancellationToken ct) => Task.FromResult("Not available.");
 }
 
 /// <summary>The TV could not be reached, refused, or did not finish pairing. The message is for the owner.</summary>

@@ -216,7 +216,102 @@ public sealed class HealthPageViewModel : PageViewModel
                 Facts = [new("Durability", storageStatus), new("History", "Append-only: past entries cannot be edited")],
             });
 
+        _selected = null;
         SelectedCard = keep is null ? null : Cards.FirstOrDefault(c => c.Title == keep);
+        if (_selected is null) Detail = null;
+    }
+
+    /// <summary>Opens Software Update on the TV (LG; set by the main view model).</summary>
+    public Func<Task>? OpenLgSoftwareUpdate { get; set; }
+    /// <summary>Goes to the Privacy page (LG; set by the main view model).</summary>
+    public Action? OpenLgPrivacy { get; set; }
+
+    /// <summary>Health for an LG TV: what the TV reports, and Doctor Dudu's view of it.</summary>
+    public void LoadLg(LgTvReport r, IReadOnlyList<LgAppAdvice> advice, int privacyDone, int privacyTotal)
+    {
+        var keep = _selected?.Title;
+        Cards.Clear();
+        _details.Clear();
+        void Add(HealthCard card, Func<HealthDetail> detail) { Cards.Add(card); _details[card.Title] = detail; }
+        DetailRow AppRow(LgAppAdvice a) => new(a.App.Title, a.App.IsSystem ? "built in" : "store app", a.App.Id, -1,
+            OpenApp is null ? null : new RelayCommand(() => OpenApp(a.App.Id)));
+
+        Add(new("Software", r.WebOsVersion is { } w ? "webOS " + w : "-", r.Firmware is { } f ? "Firmware " + f : "Firmware: the TV only tells LG's own app", "Observed", Tone.Neutral),
+            () => new HealthDetail
+            {
+                Title = "Software",
+                Summary = $"The TV runs webOS {r.WebOsVersion ?? "(not given)"}. LG decides when an update is offered; Check for update opens the TV's own Software Update screen so you can see.",
+                Facts = [new("Model", r.Model ?? "not given"), new("webOS", r.WebOsVersion ?? "not given"),
+                    new("Firmware", r.Firmware ?? "not given (LG only tells its own app)"), new("Country setting", r.Country ?? "not given")],
+                ActionText = "Check for update on the TV",
+                ActionCommand = OpenLgSoftwareUpdate is null ? null : new RelayCommand(async () => await OpenLgSoftwareUpdate()),
+                Footnote = "Doctor Dudu never installs anything on the TV.",
+            });
+
+        var uninstall = advice.Where(a => a.Verdict == LgVerdict.UninstallCandidate).ToList();
+        var yours = advice.Where(a => a.Verdict == LgVerdict.YourCall).ToList();
+        var onHome = advice.Count(a => a.OnHomeScreen);
+        Add(new("Apps", $"{onHome} on the home screen", uninstall.Count == 0 ? "Nothing to uninstall." : $"{uninstall.Count} LG extras to uninstall unless you use them.",
+                uninstall.Count == 0 ? "Clean" : $"{uninstall.Count} to review", uninstall.Count == 0 ? Tone.Good : Tone.Caution),
+            () => new HealthDetail
+            {
+                Title = "Apps",
+                Summary = $"{onHome} apps are on the home screen. {uninstall.Count} are LG or partner extras Doctor Dudu suggests uninstalling unless you use them; {yours.Count} are services to keep only if you watch them on this TV. Uninstalling is done on the TV: highlight the app, hold OK, choose Delete.",
+                ExtraHeading = "UNINSTALL UNLESS YOU USE THEM",
+                Extra = uninstall.Select(AppRow).ToList(),
+                ListHeading = "KEEP IF YOU WATCH THEM ON THIS TV",
+                List = yours.Select(AppRow).ToList(),
+                Footnote = "Click an app to see Doctor Dudu's view of it.",
+            });
+
+        var ads = advice.Where(a => a.Verdict == LgVerdict.AdPart).ToList();
+        Add(new("Advertising parts", ads.Count.ToString(System.Globalization.CultureInfo.InvariantCulture), "Built-in parts that show adverts or promoted content. LG keeps them.",
+                ads.Count == 0 ? "None found" : "Switch off in Privacy", ads.Count == 0 ? Tone.Good : Tone.Warning),
+            () => new HealthDetail
+            {
+                Title = "Advertising parts",
+                Summary = ads.Count == 0 ? "No advertising parts found." :
+                    $"The TV has {ads.Count} built-in parts that show adverts or promoted content, several of them over what comes in on HDMI from your boxes. LG does not let them be removed. The Privacy steps switch most of them off; blocking LG's advert servers on your network stops the rest.",
+                ActionText = "Go to Privacy",
+                ActionCommand = OpenLgPrivacy is null ? null : new RelayCommand(OpenLgPrivacy),
+                ExtraHeading = "WHAT THE TV CALLS THEM",
+                Extra = ads.Select(a => new DetailRow(a.App.Title, a.App.Visible ? "on the home screen" : "hidden", a.App.Id, -1,
+                    OpenApp is null ? null : new RelayCommand(() => OpenApp(a.App.Id)))).ToList(),
+                Footnote = "Named from the titles the TV itself gives these parts.",
+            });
+
+        Add(new("Privacy settings", $"{privacyDone} of {privacyTotal} done", privacyDone == privacyTotal ? "All the viewing-data settings are switched off." : "Settings that send what you watch to LG and advertisers.",
+                privacyDone == privacyTotal ? "Done" : "To do", privacyDone == privacyTotal ? Tone.Good : Tone.Caution),
+            () => new HealthDetail
+            {
+                Title = "Privacy settings",
+                Summary = privacyDone == privacyTotal ? "You have marked every step done. Check again after big software updates: LG sometimes resets or adds settings."
+                    : $"{privacyTotal - privacyDone} of the {privacyTotal} privacy steps are still to do. Doctor Dudu cannot read these settings, so it goes by what you tick.",
+                ActionText = "Go to Privacy",
+                ActionCommand = OpenLgPrivacy is null ? null : new RelayCommand(OpenLgPrivacy),
+            });
+
+        Add(new("Connection", r.Encrypted ? "Encrypted" : "Unencrypted", r.Encrypted ? "TV certificate pinned on first pairing." : "Older TV: plain connection on your home network.", "Live", Tone.Good),
+            () => new HealthDetail
+            {
+                Title = "Connection",
+                Summary = "Doctor Dudu talks to the TV over LG's own remote-app connection, on your home network only. It reads; the only things it can do are open Settings or Software Update for you.",
+                Facts = [new("Address", r.Address), new("Encryption", r.Encrypted ? "Yes, TV certificate pinned" : "No (older TV)"), new("Read at", r.ReadAt.ToLocalTime().ToString("HH:mm", System.Globalization.CultureInfo.InvariantCulture))],
+            });
+
+        if (r.ForegroundApp is { } fg)
+        {
+            var title = advice.FirstOrDefault(a => a.App.Id == fg)?.App.Title ?? fg;
+            Add(new("On screen now", title, "What the TV was showing when Doctor Dudu read it.", "Observed", Tone.Neutral),
+                () => new HealthDetail { Title = "On screen now", Summary = $"{title} ({fg}) was on screen at {r.ReadAt.ToLocalTime():HH:mm}." });
+        }
+        if (r.Problems.Count > 0)
+            Add(new("Not readable", r.Problems.Count.ToString(System.Globalization.CultureInfo.InvariantCulture), "Some details the TV would not give.", "Partial", Tone.Caution),
+                () => new HealthDetail { Title = "Not readable", Summary = string.Join(" ", r.Problems) });
+
+        _selected = null;
+        SelectedCard = keep is null ? null : Cards.FirstOrDefault(c => c.Title == keep);
+        if (_selected is null) Detail = null;
     }
 
     private static HealthDetail StorageDetail(StorageSnapshot st, StorageBreakdown? b, Func<string, string> label,
