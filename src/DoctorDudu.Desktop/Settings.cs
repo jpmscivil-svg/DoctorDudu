@@ -66,6 +66,15 @@ internal static class Settings
             map[serialKey] = identity?.ToString("D");
             Save(path, f with { AdbEnrolled = map });
         }
+
+        public string? KeyFor(Guid identity, string except) =>
+            Load(path).AdbEnrolled?.FirstOrDefault(kv => kv.Value == identity.ToString("D") && kv.Key != except).Key;
+
+        public void Remove(string serialKey)
+        {
+            var f = Load(path);
+            if (f.AdbEnrolled is { } map && map.Remove(serialKey)) Save(path, f with { AdbEnrolled = map });
+        }
     }
 
     /// <summary>Box addresses the owner typed, reconnected when Doctor Dudu starts (its own adb server starts empty).</summary>

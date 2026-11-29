@@ -167,6 +167,32 @@ public static class LiveTests
         Check.Contains("different box", after.Waiting.Single().Reason);
     }
 
+    [Test("DD-085")]
+    public static async Task A_known_identity_at_a_new_address_is_never_merged_without_the_owner()
+    {
+        var server = new FakeAdbServer();
+        var enrolment = new MemoryEnrolment();
+        var box = DemoFleet.CreateBoxA();
+        var t1 = server.Attach(box, V4(192, 168, 1, 20) + ":5555");
+        var discovery = new LiveDiscovery(Client(server), Secret("move"), enrolment);
+        discovery.Enrol((await discovery.DiscoverAsync(CancellationToken.None)).Waiting.Single().EnrolKey!);
+        var first = await discovery.DiscoverAsync(CancellationToken.None);
+        Check.Equal(1, first.Sources.Count);
+        // The box (or a clone of its identity) now answers at another address, which the owner added.
+        server.GoOffline(t1);
+        server.Attach(box, V4(192, 168, 1, 21) + ":5555");
+        var listed = await discovery.DiscoverAsync(CancellationToken.None);
+        var newKey = listed.Waiting.Single(w => w.EnrolKey is not null).EnrolKey!;
+        discovery.Enrol(newKey); // the owner added the new address
+        var moved = await discovery.DiscoverAsync(CancellationToken.None);
+        Check.Equal(0, moved.Sources.Count, "not read, not merged, until the owner confirms it is the same box");
+        Check.True(moved.Waiting.Any(w => w.IsMove), "asked: same box, moved?");
+        discovery.Enrol(moved.Waiting.Single(w => w.IsMove).EnrolKey!);
+        var after = await discovery.DiscoverAsync(CancellationToken.None);
+        Check.Equal(first.Sources.Single().DeviceId, after.Sources.Single().DeviceId, "after confirmation the record moves with it");
+        Check.Equal(1, enrolment.All.Count, "the old address is forgotten");
+    }
+
     [Test("DD-066")]
     public static async Task Two_boxes_with_the_same_identity_never_share_a_record_or_allow_changes()
     {

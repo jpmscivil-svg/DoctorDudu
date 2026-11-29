@@ -8,7 +8,9 @@ public sealed record WaitingDevice(string Label, string Reason)
     /// <summary>Set when a different box answered where an enrolled one was: adding it replaces the old one.</summary>
     public bool IsReplacement { get; init; }
     public bool CanAdd => EnrolKey is not null;
-    public string AddText => IsReplacement ? "Trust this box instead" : "Add this box";
+    /// <summary>A box already added elsewhere answering at a new address (DD-085).</summary>
+    public bool IsMove { get; init; }
+    public string AddText => IsMove ? "Same box, it moved" : IsReplacement ? "Trust this box instead" : "Add this box";
 }
 
 public sealed record DiscoveryResult(IReadOnlyList<IDeviceSource> Sources, IReadOnlyList<WaitingDevice> Waiting, string? Problem);

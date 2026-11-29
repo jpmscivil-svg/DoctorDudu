@@ -99,6 +99,9 @@ public interface IEnrolment
 {
     bool TryGet(string serialKey, out Guid? identity);
     void Set(string serialKey, Guid? identity);
+    /// <summary>The other address key this identity was first seen at, if any (DD-085).</summary>
+    string? KeyFor(Guid identity, string except) => null;
+    void Remove(string serialKey) { }
 }
 
 /// <summary>In-memory enrolment (tests; the desktop app persists the same data in its settings).</summary>
@@ -120,6 +123,10 @@ public sealed class MemoryEnrolment : IEnrolment
     }
 
     public void Set(string serialKey, Guid? identity) => _map[serialKey] = identity;
+
+    public string? KeyFor(Guid identity, string except) => _map.FirstOrDefault(kv => kv.Value == identity && kv.Key != except).Key;
+
+    public void Remove(string serialKey) => _map.Remove(serialKey);
 }
 
 /// <summary>
@@ -132,7 +139,19 @@ public sealed class LiveDiscovery(AdbHostClient client, InstallationSecret secre
 
     private string SerialKey(string serial) => Convert.ToHexStringLower(secret.Fingerprint(Encoding.UTF8.GetBytes("DoctorDudu/adb-serial|" + serial)).AsSpan(0, 16));
 
-    public void Enrol(string enrolKey) => enrolment.Set(enrolKey, null);
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, (Guid Identity, string OldKey)> _moves = new(StringComparer.Ordinal);
+
+    /// <summary>The owner added a box, or confirmed a known box moved to a new address (its record moves with it).</summary>
+    public void Enrol(string enrolKey)
+    {
+        if (_moves.TryRemove(enrolKey, out var move))
+        {
+            enrolment.Set(enrolKey, move.Identity);
+            enrolment.Remove(move.OldKey);
+            return;
+        }
+        enrolment.Set(enrolKey, null);
+    }
 
     private static string Detail(Exception ex) => ex.GetType().Name + ": " + (ex.Message.Length > 160 ? ex.Message[..160] : ex.Message);
 
@@ -177,6 +196,7 @@ public sealed class LiveDiscovery(AdbHostClient client, InstallationSecret secre
 
         var sources = new List<LiveDeviceSource>();
         var waiting = new List<WaitingDevice>();
+        var online = entries.Where(x => x.Online).Select(x => SerialKey(x.Serial)).ToHashSet(StringComparer.Ordinal);
         foreach (var e in entries)
         {
             var label = e.Model?.Replace('_', ' ') ?? "Android device";
@@ -223,7 +243,20 @@ public sealed class LiveDiscovery(AdbHostClient client, InstallationSecret secre
                     { EnrolKey = serialKey, IsReplacement = true });
                     continue;
                 }
-                if (enrolledIdentity is null) enrolment.Set(serialKey, id);
+                if (enrolledIdentity is null)
+                {
+                    // Known identity at a new address: a moved box (DHCP), or a different box with a cloned identity.
+                    // Never merged silently: the owner confirms, or it stays unread (DD-085).
+                    // (If the old address is online right now too, these are simultaneous twins: handled as duplicates below.)
+                    if (enrolment.KeyFor(id, serialKey) is { } oldKey && !online.Contains(oldKey))
+                    {
+                        _moves[serialKey] = (id, oldKey);
+                        waiting.Add(new WaitingDevice(label, "A box you added before is answering at a new address. Confirm only if you moved it or its address changed; two different boxes must never share a record.")
+                        { EnrolKey = serialKey, IsMove = true });
+                        continue;
+                    }
+                    enrolment.Set(serialKey, id);
+                }
             }
             else
             {
