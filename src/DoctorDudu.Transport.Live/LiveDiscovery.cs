@@ -132,6 +132,8 @@ public sealed class LiveDiscovery(AdbHostClient client, InstallationSecret secre
 
     public void Enrol(string enrolKey) => enrolment.Set(enrolKey, null);
 
+    private static string Detail(Exception ex) => ex.GetType().Name + ": " + (ex.Message.Length > 160 ? ex.Message[..160] : ex.Message);
+
     public async Task<string> ConnectAsync(string address, CancellationToken ct)
     {
         // Typing the address is the owner adding this box.
@@ -147,7 +149,10 @@ public sealed class LiveDiscovery(AdbHostClient client, InstallationSecret secre
         }
         catch (Exception ex) when (ex is IOException or System.Net.Sockets.SocketException or AdbProtocolException or OperationCanceledException)
         {
-            return "Can't reach adb on this PC. Start Doctor Dudu with \"Run Doctor Dudu.cmd\", which starts adb first.";
+            log?.Note("CONNECT failed: " + Detail(ex));
+            return ex is OperationCanceledException
+                ? "The box did not answer in time. Check it is switched on, on the same network, and that network debugging is on (Settings > Device Preferences > Developer options)."
+                : "Could not connect (" + Detail(ex) + "). If this keeps happening, close Doctor Dudu and run \"Run Doctor Dudu.cmd\" again.";
         }
     }
 
@@ -164,7 +169,8 @@ public sealed class LiveDiscovery(AdbHostClient client, InstallationSecret secre
         }
         catch (Exception ex) when (ex is IOException or System.Net.Sockets.SocketException or AdbProtocolException or OperationCanceledException)
         {
-            return new DiscoveryResult([], [], "Can't reach adb on this PC. Start Doctor Dudu with \"Run Doctor Dudu.cmd\", which starts adb first.");
+            log?.Note("LIST failed: " + Detail(ex));
+            return new DiscoveryResult([], [], "Can't reach adb on this PC (" + Detail(ex) + "). Start Doctor Dudu with \"Run Doctor Dudu.cmd\", which starts adb first.");
         }
 
         var sources = new List<LiveDeviceSource>();
