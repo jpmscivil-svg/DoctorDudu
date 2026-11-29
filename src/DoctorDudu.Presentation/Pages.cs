@@ -266,13 +266,13 @@ public sealed class HealthPageViewModel : PageViewModel
             });
 
         var ads = advice.Where(a => a.Verdict == LgVerdict.AdPart).ToList();
-        Add(new("Advertising parts", ads.Count.ToString(System.Globalization.CultureInfo.InvariantCulture), "Built-in parts that show adverts or promoted content. LG keeps them.",
+        Add(new("Possible advertising parts", ads.Count.ToString(System.Globalization.CultureInfo.InvariantCulture), "Parts that look advertising-related by their names. Suspected, not confirmed.",
                 ads.Count == 0 ? "None found" : "Switch off in Privacy", ads.Count == 0 ? Tone.Good : Tone.Warning),
             () => new HealthDetail
             {
                 Title = "Advertising parts",
                 Summary = ads.Count == 0 ? "No advertising parts found." :
-                    $"The TV has {ads.Count} built-in parts that show adverts or promoted content, several of them over what comes in on HDMI from your boxes. LG does not let them be removed. The Privacy steps switch most of them off; blocking LG's advert servers on your network stops the rest.",
+                    $"The TV has {ads.Count} parts that look advertising-related, judged by their names or Doctor Dudu's short list; Doctor Dudu has not watched them show adverts. The Privacy steps switch off what LG lets you switch off; some adverts may remain.",
                 ActionText = "Go to Privacy",
                 ActionCommand = OpenLgPrivacy is null ? null : new RelayCommand(OpenLgPrivacy),
                 ExtraHeading = "WHAT THE TV CALLS THEM",

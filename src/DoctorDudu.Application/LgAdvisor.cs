@@ -9,7 +9,7 @@ public enum LgVerdict
     UninstallCandidate,
     /// <summary>A streaming service or other app: keep it only if you use it on this TV.</summary>
     YourCall,
-    /// <summary>Shows ads or promoted content. LG does not let it be removed; settings switch most of it off.</summary>
+    /// <summary>Probably advertising-related (by Doctor Dudu's list or by its name). Settings may switch some of it off.</summary>
     AdPart,
     /// <summary>Part of webOS that the TV needs, or that does no harm. LG keeps it.</summary>
     PartOfWebOs,
@@ -67,10 +67,11 @@ public static partial class LgAdvisor
     public static LgAppAdvice Advise(LgApp app)
     {
         if (Known.TryGetValue(app.Id, out var k))
-            return k.Verdict == LgVerdict.AdPart ? Ad(app, k.What) : Part(app, k.What);
+            return k.Verdict == LgVerdict.AdPart ? Ad(app, k.What + " (Doctor Dudu's list.)") : Part(app, k.What);
         if (app.IsSystem && AdTitle().IsMatch(app.Title + " " + app.Id))
-            return Ad(app, $"The TV itself calls it \"{app.Title}\".");
-        if (app.Removable || !app.IsSystem)
+            return Ad(app, $"The TV calls it \"{app.Title}\", so it looks advertising-related, judged by its name only.");
+        // Removal is offered only where the TV itself says the app can be removed (DD-079).
+        if (app.Removable)
         {
             if (Extras.TryGetValue(app.Id, out var extra))
                 return new(app, LgVerdict.UninstallCandidate, "Uninstall unless you use it",
@@ -94,10 +95,10 @@ public static partial class LgAdvisor
 
     private const string Remove = "On the TV, go to the home screen, highlight the app, press and hold OK, then choose Delete (the bin icon).";
 
-    private static LgAppAdvice Ad(LgApp app, string what) => new(app, LgVerdict.AdPart, "Advertising: switch it off in Privacy",
-        what + " It shows adverts or promoted content" + (app.Id.Contains("hdmi", StringComparison.Ordinal) ? ", including over what comes in from your boxes on HDMI" : "")
-        + ". LG does not let it be removed.",
-        "Follow the Privacy steps (Live Plus, advertising, home promotion, user agreements): they stop most of this. Blocking LG's advert servers on your network stops the rest.");
+    private static LgAppAdvice Ad(LgApp app, string what) => new(app, LgVerdict.AdPart, "Probably advertising-related",
+        what + " Doctor Dudu has not seen it show adverts; this is a suspicion, not a finding."
+        + (app.Removable ? "" : " The TV reports it cannot be removed."),
+        "The Privacy steps (Live Plus, advertising, home promotion, user agreements) switch off what LG lets you switch off. Some adverts may remain; Doctor Dudu cannot promise to stop them all.");
 
     private static LgAppAdvice Part(LgApp app, string what) => new(app, LgVerdict.PartOfWebOs, "Part of the TV: LG keeps it",
         what, "Nothing to do.");

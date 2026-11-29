@@ -182,7 +182,7 @@ public sealed class LgPrivacyPageViewModel : PageViewModel
             };
             Steps.Add(s);
         }
-        AdPartsText = adParts == 0 ? "" : $"This TV has {adParts} built-in advertising parts that LG does not let anyone remove. These settings switch most of them off.";
+        AdPartsText = adParts == 0 ? "" : $"This TV has {adParts} parts that look advertising-related (judged by name or Doctor Dudu's list, not by watching them). These settings switch off what LG lets you switch off.";
         OnPropertyChanged(nameof(Progress));
         OnPropertyChanged(nameof(AdPartsText));
     }

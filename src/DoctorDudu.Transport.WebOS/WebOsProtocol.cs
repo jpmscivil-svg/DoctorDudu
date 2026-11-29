@@ -113,21 +113,21 @@ public static class WebOsProtocol
 /// <summary>Turns SSAP replies into Doctor Dudu's report fields.</summary>
 public static class WebOsParsers
 {
-    public static string? Str(JsonNode? p, string key) => p?[key] is JsonValue v && v.TryGetValue<string>(out var s) && s.Length > 0 && s.Length < 200 ? s : null;
+    public static string? Str(JsonNode? p, string key) => p is JsonObject o && o[key] is JsonValue v && v.TryGetValue<string>(out var s) && s.Length > 0 && s.Length < 200 ? s : null;
 
-    public static bool Bool(JsonNode? p, string key) => p?[key] is JsonValue v && v.TryGetValue<bool>(out var b) && b;
+    public static bool Bool(JsonNode? p, string key) => p is JsonObject o && o[key] is JsonValue v && v.TryGetValue<bool>(out var b) && b;
 
     /// <summary>getCurrentSWInformation: "major_ver" "05" + "minor_ver" "40.25" gives firmware 05.40.25.</summary>
     public static string? Firmware(JsonNode? p) => Str(p, "major_ver") is { } major && Str(p, "minor_ver") is { } minor ? $"{major}.{minor}" : null;
 
     public static IReadOnlyList<Application.LgApp> Apps(JsonNode? p)
     {
-        if (p?["apps"] is not JsonArray arr) return [];
+        if (p is not JsonObject o || o["apps"] is not JsonArray arr) return [];
         var list = new List<Application.LgApp>();
         foreach (var a in arr)
         {
             if (Str(a, "id") is not { } id || id.Length > 120 || !id.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '_' or '-')) continue;
-            list.Add(new Application.LgApp(id, Str(a, "title") ?? id, Str(a, "version"), Bool(a, "systemApp"), Bool(a, "removable"), a?["visible"] is null || Bool(a, "visible"))
+            list.Add(new Application.LgApp(id, Str(a, "title") ?? id, Str(a, "version"), Bool(a, "systemApp"), Bool(a, "removable"), (a is JsonObject ao && ao["visible"] is null) || Bool(a, "visible"))
             {
                 Vendor = Str(a, "vendor") is { } v && !v.Contains('@') ? v : null, // keep company names, not contact emails
             });

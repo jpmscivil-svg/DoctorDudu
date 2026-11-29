@@ -13,6 +13,8 @@ namespace DoctorDudu.Transport.WebOS;
 public interface IWebOsChannel : IAsyncDisposable
 {
     bool Encrypted { get; }
+    /// <summary>SHA-256 of the TV's TLS certificate on an encrypted connection; null on plain ws.</summary>
+    string? CertificateSha256 { get; }
     Task SendAsync(string message, CancellationToken ct);
     /// <summary>The next message, or null when the TV closed the connection.</summary>
     Task<string?> ReceiveAsync(CancellationToken ct);
@@ -75,7 +77,7 @@ public sealed class WebOsConnector(IWebOsChannelFactory channels, IWebOsPairingS
 
         // Newer firmware answers system info only before registering.
         JsonNode? system = await AskAsync(ch, Id(), id => WebOsProtocol.Request(id, WebOsProtocol.SystemInfo), TimeSpan.FromSeconds(4), ct, quiet: true).ConfigureAwait(false);
-        if (system?["type"]?.GetValue<string>() != "response") system = null;
+        if (Type(system) != "response") system = null;
         Raw("system-info-before-pairing", system);
 
         await RegisterAsync(ch, address, Id(), progress, ct).ConfigureAwait(false);
@@ -103,23 +105,29 @@ public sealed class WebOsConnector(IWebOsChannelFactory channels, IWebOsPairingS
     private async Task<string> OpenAppAsync(string address, string appId, string name, CancellationToken ct)
     {
         if (!WebOsProtocol.IsHomeNetworkAddress(address, out _)) return "Not a home-network address.";
-        if (pairings.Load(address) is null) return "Read the TV first, so it can be paired.";
         try
         {
+            // Only a TV already paired with a pinned certificate: a launch never pairs, and never goes to an unverified TV (DD-073).
+            if (pairings.Load(address) is not { CertificateSha256: not null }) return "Read the TV first, so Doctor Dudu knows it is your TV.";
             return await OpenAppCoreAsync(address, appId, name, ct).ConfigureAwait(false);
+        }
+        catch (LgTvConnectionException ex)
+        {
+            return ex.Message;
         }
         catch (Exception ex) when (ex is IOException or WebSocketException or InvalidOperationException or System.Net.Sockets.SocketException)
         {
-            return "The connection to the TV dropped. Try again.";
+            return "The connection to the TV dropped. Nothing else was sent. Look at the TV.";
         }
     }
 
     private async Task<string> OpenAppCoreAsync(string address, string appId, string name, CancellationToken ct)
     {
         await using var ch = await OpenAsync(address, ct).ConfigureAwait(false);
-        await RegisterAsync(ch, address, "dd1", null, ct).ConfigureAwait(false);
+        await RegisterAsync(ch, address, "dd1", null, ct, allowPrompt: false).ConfigureAwait(false);
         var r = await AskAsync(ch, "dd2", id => WebOsProtocol.Request(id, WebOsProtocol.Launch, appId), ReplyTimeout, ct, quiet: true).ConfigureAwait(false);
-        return r?["type"]?.GetValue<string>() == "response" && WebOsParsers.Bool(r["payload"], "returnValue")
+        if (r is null) return $"Doctor Dudu could not confirm whether {name} opened. Look at the TV; nothing else was sent.";
+        return Type(r) == "response" && WebOsParsers.Bool(r["payload"], "returnValue")
             ? $"{name} is open on the TV."
             : $"The TV did not open {name}" + (WebOsParsers.Str(r, "error") is { } e ? $" ({e})." : ".") + " Use the Settings button on the remote.";
     }
@@ -140,7 +148,7 @@ public sealed class WebOsConnector(IWebOsChannelFactory channels, IWebOsPairingS
         }
     }
 
-    private async Task RegisterAsync(IWebOsChannel ch, string address, string id, IProgress<string>? progress, CancellationToken ct)
+    private async Task RegisterAsync(IWebOsChannel ch, string address, string id, IProgress<string>? progress, CancellationToken ct, bool allowPrompt = true)
     {
         var known = pairings.Load(address);
         await ch.SendAsync(WebOsProtocol.Register(id, known?.ClientKey), ct).ConfigureAwait(false);
@@ -149,6 +157,8 @@ public sealed class WebOsConnector(IWebOsChannelFactory channels, IWebOsPairingS
         var reply = first;
         if (Type(first) == "response" && WebOsParsers.Str(first["payload"], "pairingType") == "PROMPT")
         {
+            if (!allowPrompt)
+                throw new LgTvConnectionException("The TV asked to pair again, so Doctor Dudu did not open anything. Choose Decline on the TV, then use Read TV.");
             progress?.Report("Look at the TV: it is asking whether to allow Doctor Dudu. Choose Accept (or Allow) with the remote.");
             reply = await WaitAsync(ch, id, PairingTimeout, ct).ConfigureAwait(false)
                 ?? throw new LgTvConnectionException("No answer on the TV within 90 seconds. Try again and choose Accept on the TV.");
@@ -157,7 +167,7 @@ public sealed class WebOsConnector(IWebOsChannelFactory channels, IWebOsPairingS
             throw new LgTvConnectionException("The TV refused the connection" + (WebOsParsers.Str(reply, "error") is { } e ? $" ({e})." : ".") + " If you chose Decline, try again and choose Accept.");
         if (Type(reply) != "registered" || WebOsParsers.Str(reply["payload"], "client-key") is not { } key)
             throw new LgTvConnectionException("The TV did not complete pairing.");
-        var pin = ch is WebSocketChannel ws ? ws.CertificateSha256 : known?.CertificateSha256;
+        var pin = ch.CertificateSha256 ?? known?.CertificateSha256;
         if (known is null || known.ClientKey != key || known.CertificateSha256 != pin) pairings.Save(address, new WebOsPairing(key, pin));
     }
 
@@ -196,7 +206,9 @@ public sealed class WebOsConnector(IWebOsChannelFactory channels, IWebOsPairingS
                 JsonNode? node;
                 try { node = JsonNode.Parse(text); }
                 catch (JsonException) { continue; }
-                _trace.Add($"{DateTimeOffset.Now:HH:mm:ss} waiting {id}: got type={node?["type"]} id={node?["id"]}");
+                // Only JSON objects are messages; arrays or bare values are skipped, never indexed (DD-074).
+                if (node is not JsonObject) continue;
+                if (_trace.Count < MaxTrace) _trace.Add($"{DateTimeOffset.Now:HH:mm:ss} waiting {id}: got type={Type(node)} id={(node["id"] is JsonValue iv && iv.TryGetValue<string>(out var ids) ? ids : "-")}");
                 if (node?["id"] is JsonValue v && v.TryGetValue<string>(out var got) && got == id) return node;
                 // The TV answers "hello" without echoing the id.
                 if (expectHello && Type(node) == "hello") return node;
@@ -208,7 +220,9 @@ public sealed class WebOsConnector(IWebOsChannelFactory channels, IWebOsPairingS
         }
     }
 
-    private static string? Type(JsonNode? n) => n?["type"] is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
+    private const int MaxTrace = 200;
+
+    private static string? Type(JsonNode? n) => n is JsonObject o && o["type"] is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
 
     private void Raw(string name, JsonNode? node)
     {
@@ -220,7 +234,14 @@ public sealed class WebOsConnector(IWebOsChannelFactory channels, IWebOsPairingS
 public sealed class WebSocketChannel : IWebOsChannel
 {
     private readonly ClientWebSocket _ws;
-    private readonly System.Threading.Channels.Channel<string?> _inbox = System.Threading.Channels.Channel.CreateUnbounded<string?>();
+    /// <summary>At most this many unread messages wait; a TV that floods simply waits for Doctor Dudu (DD-074).</summary>
+    public const int InboxLimit = 256;
+    /// <summary>Total bytes one connection may deliver before Doctor Dudu closes it.</summary>
+    public const long SessionByteLimit = 32L * 1024 * 1024;
+
+    private readonly System.Threading.Channels.Channel<string?> _inbox = System.Threading.Channels.Channel.CreateBounded<string?>(
+        new System.Threading.Channels.BoundedChannelOptions(InboxLimit) { FullMode = System.Threading.Channels.BoundedChannelFullMode.Wait, SingleReader = true, SingleWriter = true });
+    private long _received;
     private readonly CancellationTokenSource _stop = new();
     private readonly Task _reader;
 
@@ -279,9 +300,10 @@ public sealed class WebSocketChannel : IWebOsChannel
                     r = await _ws.ReceiveAsync(buffer, _stop.Token).ConfigureAwait(false);
                     if (r.MessageType == WebSocketMessageType.Close) return;
                     ms.Write(buffer, 0, r.Count);
-                    if (ms.Length > 4 * 1024 * 1024) return;
+                    _received += r.Count;
+                    if (ms.Length > 4 * 1024 * 1024 || _received > SessionByteLimit) return;
                 } while (!r.EndOfMessage);
-                await _inbox.Writer.WriteAsync(Encoding.UTF8.GetString(ms.ToArray())).ConfigureAwait(false);
+                await _inbox.Writer.WriteAsync(Encoding.UTF8.GetString(ms.ToArray()), _stop.Token).ConfigureAwait(false);
             }
         }
         catch (Exception ex) when (ex is WebSocketException or OperationCanceledException or IOException or ObjectDisposedException)
@@ -329,8 +351,11 @@ public sealed class WebSocketChannel : IWebOsChannel
 
 public sealed class TvCertificateChangedException(string message) : Exception(message);
 
-/// <summary>wss://TV:3001 first. Plain ws://TV:3000 only for a TV never paired over wss (older webOS).</summary>
-public sealed class WebSocketChannelFactory : IWebOsChannelFactory
+/// <summary>
+/// wss://TV:3001 only. Plain ws://TV:3000 (older webOS, readable by anyone on the network) is used only for an
+/// address the owner has explicitly allowed it for (DD-073); never as a silent fallback.
+/// </summary>
+public sealed class WebSocketChannelFactory(Func<string, bool>? plainAllowed = null) : IWebOsChannelFactory
 {
     public async Task<IWebOsChannel> OpenAsync(string address, string? pinnedCertificate, CancellationToken ct)
     {
@@ -338,7 +363,7 @@ public sealed class WebSocketChannelFactory : IWebOsChannelFactory
         {
             return await WebSocketChannel.ConnectAsync(new Uri($"wss://{address}:3001"), pinnedCertificate, ct).ConfigureAwait(false);
         }
-        catch (Exception ex) when (pinnedCertificate is null && ex is WebSocketException or IOException or System.Net.Sockets.SocketException)
+        catch (Exception ex) when (pinnedCertificate is null && plainAllowed?.Invoke(address) == true && ex is WebSocketException or IOException or System.Net.Sockets.SocketException)
         {
             return await WebSocketChannel.ConnectAsync(new Uri($"ws://{address}:3000"), null, ct).ConfigureAwait(false);
         }
@@ -362,19 +387,30 @@ public sealed class FilePairingStore(string path) : IWebOsPairingStore
             var all = Read();
             all[address] = pairing;
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            File.WriteAllText(path, JsonSerializer.Serialize(all));
+            // Written beside the old file, then swapped in, so a crash never leaves half a file (DD-073).
+            var temp = path + ".new";
+            File.WriteAllText(temp, JsonSerializer.Serialize(all));
+            File.Move(temp, path, overwrite: true);
         }
     }
 
+    /// <summary>
+    /// A damaged pairing file is never read as "no pairings": that would accept any TV at the address and lose
+    /// the certificate pins (DD-073). Doctor Dudu stops and tells the owner instead.
+    /// </summary>
     private Dictionary<string, WebOsPairing> Read()
     {
+        if (!File.Exists(path)) return [];
         try
         {
-            return File.Exists(path) ? JsonSerializer.Deserialize<Dictionary<string, WebOsPairing>>(File.ReadAllText(path)) ?? [] : [];
+            return JsonSerializer.Deserialize<Dictionary<string, WebOsPairing>>(File.ReadAllText(path))
+                ?? throw new LgTvConnectionException(Damaged);
         }
         catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException)
         {
-            return [];
+            throw new LgTvConnectionException(Damaged);
         }
     }
+
+    private const string Damaged = "Doctor Dudu's LG pairing file is damaged, so it will not connect to any LG TV (it could not tell your TVs from others). Close Doctor Dudu and rename lg-tv-pairings.json in its live folder to pair again.";
 }

@@ -28,6 +28,7 @@ public static class LgTvTests
             private readonly Channel<string> _out = Channel.CreateUnbounded<string>();
             private bool _registered;
             public bool Encrypted => true;
+            public string? CertificateSha256 => new string('c', 64);
 
             public Task SendAsync(string message, CancellationToken ct)
             {
@@ -173,7 +174,11 @@ public static class LgTvTests
             LgAdvisor.AdviseAll([new LgApp("com.miniclip.eightballpool", "<b>8 Ball</b>", "1", false, true, true)]), []);
         Check.False(html.Contains("<b>8 Ball</b>", StringComparison.Ordinal) || html.Contains("OLED<script>", StringComparison.Ordinal), "text from the TV is escaped");
         var ad = LgAdvisor.Advise(new LgApp("com.webos.app.adhdmi1", "Ad Overlay App", null, true, false, false));
-        Check.Contains("over what comes in from your boxes on HDMI", ad.Why);
+        Check.Contains("judged by its name only", ad.Why);
+        Check.Contains("not a finding", ad.Why, "a suspicion, never a confirmed advert (DD-079)");
+        Check.DoesNotContain("stops the rest", ad.WhatToDo, "no promise to block everything");
+        // Not removable by the TV's own report: never told to delete it, even if it is not a system app.
+        Check.Equal(LgVerdict.PartOfWebOs, LgAdvisor.Advise(new LgApp("com.other.thing", "Thing", null, false, false, true)).Verdict);
         Check.Contains("calls it \"Ad Overlay App\"", ad.Why, "the basis is the TV's own name");
     }
 
@@ -202,7 +207,7 @@ public static class LgTvTests
         Check.True(vm.Devices.Count(d => d.IsLgTv) == 1 && saved?.SequenceEqual([Lan()]) == true, "remembered");
         Check.True(vm.Sections.Select(x => x.Key).SequenceEqual(["devices", "health", "lgapps", "privacy"]), "LG sidebar: " + string.Join(",", vm.Sections.Select(x => x.Key)));
         Check.True(vm.CurrentPage == vm.HealthPage, "lands on Health");
-        Check.True(vm.HealthPage.Cards.Any(c => c.Title == "Advertising parts" && c.Value == "1"), "advert parts counted");
+        Check.True(vm.HealthPage.Cards.Any(c => c.Title == "Possible advertising parts" && c.Value == "1"), "advert parts counted");
         Check.True(vm.HealthPage.Cards.Any(c => c.Title == "Privacy settings" && c.Value == "0 of 5 done"));
 
         // Health > Apps opens the LG app with Doctor Dudu's view.
@@ -285,7 +290,7 @@ public static class LgTvTests
         Check.True(box.Model.Contains("DD-Box", StringComparison.Ordinal) || box.Model.Contains("Doctor", StringComparison.Ordinal), "box card has the box: " + box.Model);
         Check.Equal("LG OLED55C1PUB", tv.Model, "TV card has the TV, not the box");
         Check.True(vm.SelectedDevice == tv && vm.CurrentPage == vm.HealthPage && vm.Sections.Any(x => x.Key == "privacy"), "the TV's own area is showing");
-        Check.True(vm.HealthPage.Cards.Any(c => c.Title == "Advertising parts"), "TV health, not box health");
+        Check.True(vm.HealthPage.Cards.Any(c => c.Title == "Possible advertising parts"), "TV health, not box health");
     }
 
     private sealed class SyncProgress(Action<string> a) : IProgress<string>
