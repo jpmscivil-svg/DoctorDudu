@@ -279,16 +279,23 @@
 
   <!-- ===================== Health ===================== -->
   <DataTemplate DataType="{x:Type p:HealthPageViewModel}">
-    <ScrollViewer VerticalScrollBarVisibility="Auto">
-      <ItemsControl ItemsSource="{Binding Cards}">
-        <ItemsControl.ItemsPanel>
+    <Grid>
+      <Grid.ColumnDefinitions>
+        <ColumnDefinition Width="*" MinWidth="360" />
+        <ColumnDefinition Width="18" />
+        <ColumnDefinition Width="460" />
+      </Grid.ColumnDefinitions>
+      <ListBox ItemsSource="{Binding Cards}" SelectedItem="{Binding SelectedCard}" Style="{StaticResource PlainList}"
+               ItemContainerStyle="{StaticResource CardItem}" AutomationProperties.Name="Health cards"
+               ScrollViewer.VerticalScrollBarVisibility="Auto">
+        <ListBox.ItemsPanel>
           <ItemsPanelTemplate>
             <WrapPanel />
           </ItemsPanelTemplate>
-        </ItemsControl.ItemsPanel>
-        <ItemsControl.ItemTemplate>
+        </ListBox.ItemsPanel>
+        <ListBox.ItemTemplate>
           <DataTemplate>
-            <Border Style="{StaticResource Card}" Width="320" MinHeight="150" Margin="0,0,16,16">
+            <Border Style="{StaticResource Card}" Width="290" MinHeight="150" Margin="0" AutomationProperties.Name="{Binding Title}">
               <StackPanel>
                 <Grid>
                   <Grid.ColumnDefinitions>
@@ -305,9 +312,76 @@
               </StackPanel>
             </Border>
           </DataTemplate>
-        </ItemsControl.ItemTemplate>
-      </ItemsControl>
-    </ScrollViewer>
+        </ListBox.ItemTemplate>
+      </ListBox>
+
+      <Border Grid.Column="2" Style="{StaticResource Card}">
+        <Grid>
+          <TextBlock Text="Click a card to see the details behind it." Style="{StaticResource Muted}" TextAlignment="Center" VerticalAlignment="Center"
+                     Visibility="{Binding HasDetail, Converter={StaticResource Hidden}}" />
+          <ScrollViewer VerticalScrollBarVisibility="Auto" Visibility="{Binding HasDetail, Converter={StaticResource Visible}}">
+            <StackPanel DataContext="{Binding Detail}" Margin="0,0,6,0">
+              <TextBlock Text="{Binding Title}" Style="{StaticResource H2}" />
+              <TextBlock Text="{Binding Summary}" Style="{StaticResource Body}" Margin="0,8,0,0" Foreground="{Binding SummaryTone, Converter={StaticResource ToneBrush}}" />
+
+              <ItemsControl ItemsSource="{Binding Facts}" Margin="0,12,0,0">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate>
+                    <StackPanel Margin="0,0,0,10">
+                      <DockPanel>
+                        <TextBlock DockPanel.Dock="Right" Text="{Binding Value}" Style="{StaticResource Body}" FontWeight="SemiBold" TextWrapping="Wrap" MaxWidth="260" TextAlignment="Right" />
+                        <TextBlock Text="{Binding Label}" Style="{StaticResource Muted}" />
+                      </DockPanel>
+                      <ProgressBar Value="{Binding Percent}" Maximum="100" Height="5" Margin="0,5,0,0" Background="{StaticResource Surface2Brush}"
+                                   Foreground="{StaticResource AccentBrush}" BorderThickness="0" Visibility="{Binding HasBar, Converter={StaticResource Visible}}" />
+                      <TextBlock Text="{Binding Note}" Style="{StaticResource Caption}" Margin="0,3,0,0" Visibility="{Binding HasNote, Converter={StaticResource Visible}}" />
+                    </StackPanel>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+
+              <StackPanel Visibility="{Binding HasList, Converter={StaticResource Visible}}">
+                <TextBlock Text="{Binding ListHeading}" Style="{StaticResource SectionLabel}" />
+                <ItemsControl ItemsSource="{Binding List}">
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                      <StackPanel Margin="0,0,0,9">
+                        <DockPanel>
+                          <TextBlock DockPanel.Dock="Right" Text="{Binding Value}" Style="{StaticResource Body}" FontSize="13" FontWeight="SemiBold" />
+                          <TextBlock Text="{Binding Label}" Style="{StaticResource Body}" FontSize="13" TextTrimming="CharacterEllipsis" Margin="0,0,10,0" />
+                        </DockPanel>
+                        <ProgressBar Value="{Binding Percent}" Maximum="100" Height="4" Margin="0,4,0,0" Background="{StaticResource Surface2Brush}"
+                                     Foreground="{StaticResource InfoBrush}" BorderThickness="0" Visibility="{Binding HasBar, Converter={StaticResource Visible}}" />
+                        <TextBlock Text="{Binding Note}" Style="{StaticResource Mono}" Margin="0,3,0,0" TextTrimming="CharacterEllipsis"
+                                   Visibility="{Binding HasNote, Converter={StaticResource Visible}}" />
+                      </StackPanel>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+              </StackPanel>
+
+              <StackPanel Visibility="{Binding HasNotes, Converter={StaticResource Visible}}">
+                <TextBlock Text="WHAT SOURCES SAY" Style="{StaticResource SectionLabel}" />
+                <ItemsControl ItemsSource="{Binding Notes}">
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                      <Border Background="{StaticResource Surface2Brush}" CornerRadius="8" Padding="12,10" Margin="0,0,0,6">
+                        <StackPanel>
+                          <TextBlock Text="{Binding Text}" Style="{StaticResource Body}" FontSize="13" />
+                          <TextBlock Text="{Binding Source}" Style="{StaticResource Caption}" Margin="0,4,0,0" />
+                        </StackPanel>
+                      </Border>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+              </StackPanel>
+
+              <TextBlock Text="{Binding Footnote}" Style="{StaticResource Caption}" Margin="0,10,0,0" />
+            </StackPanel>
+          </ScrollViewer>
+        </Grid>
+      </Border>
+    </Grid>
   </DataTemplate>
 
   <!-- ===================== Configurations ===================== -->

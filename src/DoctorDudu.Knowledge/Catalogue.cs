@@ -32,6 +32,11 @@ public sealed class Catalogue
 
     public CatalogueEntry? Find(string packageId) => _entries.GetValueOrDefault(packageId);
 
+    private Dictionary<string, DeviceProfile> _devices = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>The profile for a box model (e.g. "MIBOX4"), if Doctor Dudu has one.</summary>
+    public DeviceProfile? FindDevice(string? model) => model is null ? null : _devices.GetValueOrDefault(model);
+
     /// <summary>The synthetic G1 seed, used only for the simulated demo boxes.</summary>
     public static Catalogue LoadEmbeddedSeed() => LoadEmbedded("DoctorDudu.Knowledge.catalogue.g1.json");
 
@@ -50,7 +55,12 @@ public sealed class Catalogue
         var options = new JsonSerializerOptions { PropertyNameCaseInsensitive = false, ReadCommentHandling = JsonCommentHandling.Disallow };
         options.Converters.Add(new JsonStringEnumConverter());
         var file = JsonSerializer.Deserialize<CatalogueFile>(json, options) ?? throw new InvalidDataException("Empty catalogue.");
-        return new Catalogue(file.CatalogueVersion, file.Notice, file.Entries.Select(ToEntry));
+        var catalogue = new Catalogue(file.CatalogueVersion, file.Notice, file.Entries.Select(ToEntry));
+        foreach (var dev in file.Devices ?? [])
+            catalogue._devices[dev.Model] = new DeviceProfile(dev.Model, dev.Name,
+                dev.NewestKnown is { } n ? new FirmwareRelease(n.Name, n.Android, n.SecurityPatch, n.Fingerprint) : null,
+                (dev.FirmwareNotes ?? []).Select(Note).ToList(), (dev.ConnectionNotes ?? []).Select(Note).ToList());
+        return catalogue;
     }
 
     private void ValidateEdges()
@@ -76,7 +86,29 @@ public sealed class Catalogue
     private sealed record CatalogueFile(
         [property: JsonPropertyName("catalogueVersion")] string CatalogueVersion,
         [property: JsonPropertyName("notice")] string Notice,
-        [property: JsonPropertyName("entries")] List<EntryDto> Entries);
+        [property: JsonPropertyName("entries")] List<EntryDto> Entries,
+        [property: JsonPropertyName("devices")] List<DeviceDto>? Devices = null);
+
+    private sealed record DeviceDto(
+        [property: JsonPropertyName("model")] string Model,
+        [property: JsonPropertyName("name")] string Name,
+        [property: JsonPropertyName("newestKnown")] ReleaseDto? NewestKnown,
+        [property: JsonPropertyName("firmwareNotes")] List<NoteDto>? FirmwareNotes,
+        [property: JsonPropertyName("connectionNotes")] List<NoteDto>? ConnectionNotes);
+
+    private sealed record ReleaseDto(
+        [property: JsonPropertyName("name")] string Name,
+        [property: JsonPropertyName("android")] string Android,
+        [property: JsonPropertyName("securityPatch")] string SecurityPatch,
+        [property: JsonPropertyName("fingerprint")] string Fingerprint);
+
+    private sealed record NoteDto(
+        [property: JsonPropertyName("text")] string Text,
+        [property: JsonPropertyName("source")] string Source,
+        [property: JsonPropertyName("url")] string? Url,
+        [property: JsonPropertyName("licence")] string Licence);
+
+    private static DeviceNote Note(NoteDto n) => new(n.Text, n.Source, n.Url, n.Licence);
 
     private sealed record EntryDto(
         [property: JsonPropertyName("packageId")] string PackageId,

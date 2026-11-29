@@ -234,7 +234,7 @@ public sealed class MainViewModel : ObservableObject
     {
         OnPropertyChanged(nameof(DeviceSubheader));
         var d = _workspace.StorageDurability;
-        HealthPage.Load(view, $"Journal mode {d.JournalMode.ToUpperInvariant()}, synchronous FULL, foreign keys on - checked when opened.");
+        HealthPage.Load(view, $"Journal mode {d.JournalMode.ToUpperInvariant()}, synchronous FULL, foreign keys on - checked when opened.", _workspace.Catalogue);
         AppsPage.Load(view, keepSelection);
         SettingsPage.Load(view);
         RecordPage.Load(_workspace.Timeline(view.Device.DeviceId));

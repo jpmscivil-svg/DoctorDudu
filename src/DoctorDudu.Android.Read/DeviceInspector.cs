@@ -20,7 +20,14 @@ public sealed record DeviceSnapshot(
     Observation<MemorySnapshot> Memory,
     Observation<StorageSnapshot> Storage,
     Observation<string> Thermal,
-    int UserId);
+    int UserId)
+{
+    public Observation<string>? SecurityPatch { get; init; }
+    public Observation<string>? BuildDateUtc { get; init; }
+    public Observation<string>? DisplayId { get; init; }
+    public Observation<StorageBreakdown>? StorageBreakdown { get; init; }
+    public Observation<IReadOnlyList<ProcessMemory>>? MemoryByProcess { get; init; }
+}
 
 /// <summary>Collects a read-only snapshot through the registry. Works with any IReadExecutor.</summary>
 public sealed class DeviceInspector(IReadExecutor executor, TimeProvider clock)
@@ -91,8 +98,29 @@ public sealed class DeviceInspector(IReadExecutor executor, TimeProvider clock)
             ? Observation<string>.Of("thermal", FirstStatusLine(thermalOut.Stdout), "dumpsys thermalservice", now)
             : Observation<string>.Missing("thermal", thermalOut.Usable ? ObservationStatus.Unsupported : StatusFor(thermalOut), "dumpsys thermalservice", now);
 
+        var patch = await Prop("ro.build.version.security_patch");
+        var buildDate = await Prop("ro.build.date.utc");
+        var displayId = await Prop("ro.build.display.id");
+
+        var diskOut = await Run(new ReadRequest.DiskStats(), ct);
+        var breakdown = diskOut.Usable && DiskStatsParser.Parse(diskOut.Stdout) is { } b
+            ? Observation<StorageBreakdown>.Of("storage-breakdown", b, "dumpsys diskstats", now, "bytes")
+            : Observation<StorageBreakdown>.Missing("storage-breakdown", diskOut.Usable ? ObservationStatus.Unsupported : StatusFor(diskOut), "dumpsys diskstats", now);
+
+        var procOut = await Run(new ReadRequest.MemoryByProcess(), ct);
+        var procs = procOut.Usable && MemoryByProcessParser.Parse(procOut.Stdout) is { } pl
+            ? Observation<IReadOnlyList<ProcessMemory>>.Of("memory-by-process", pl, "dumpsys meminfo", now, "kB")
+            : Observation<IReadOnlyList<ProcessMemory>>.Missing("memory-by-process", procOut.Usable ? ObservationStatus.ParseError : StatusFor(procOut), "dumpsys meminfo", now);
+
         return new DeviceSnapshot(now, manufacturer, model, fingerprint, release, sdk, serialPlaceholder,
-            rows, settings, mem, storage, thermal, userId);
+            rows, settings, mem, storage, thermal, userId)
+        {
+            SecurityPatch = patch,
+            BuildDateUtc = buildDate,
+            DisplayId = displayId,
+            StorageBreakdown = breakdown,
+            MemoryByProcess = procs,
+        };
     }
 
     /// <summary>Reads one app's current state (used right before and right after a change).</summary>

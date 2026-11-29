@@ -129,6 +129,25 @@ public sealed record TimelineRow(string When, string Kind, string Summary, Tone 
 
 public static class Formatting
 {
+    public static string Bytes(long bytes) => bytes >= 1024L * 1024 * 1024
+        ? (bytes / 1024d / 1024d / 1024d).ToString("0.0", CultureInfo.InvariantCulture) + " GB"
+        : bytes >= 1024 * 1024 ? (bytes / 1024d / 1024d).ToString("0", CultureInfo.InvariantCulture) + " MB"
+        : (bytes / 1024d).ToString("0", CultureInfo.InvariantCulture) + " KB";
+
+    /// <summary>"5 years 4 months" from a yyyy-MM-dd date.</summary>
+    public static string Age(string isoDate, DateTimeOffset now)
+    {
+        if (!DateTime.TryParseExact(isoDate, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var d)) return "unknown age";
+        var months = (now.Year - d.Year) * 12 + now.Month - d.Month;
+        if (months < 1) return "less than a month";
+        var (y, m) = (months / 12, months % 12);
+        return y == 0 ? $"{m} month{(m == 1 ? "" : "s")}" : m == 0 ? $"{y} year{(y == 1 ? "" : "s")}" : $"{y} year{(y == 1 ? "" : "s")} {m} month{(m == 1 ? "" : "s")}";
+    }
+
+    public static string? UnixDate(string? seconds) =>
+        long.TryParse(seconds, NumberStyles.None, CultureInfo.InvariantCulture, out var s) && s > 0
+            ? DateTimeOffset.FromUnixTimeSeconds(s).ToString("d MMMM yyyy", CultureInfo.InvariantCulture) : null;
+
     public static string Kb(long kb) => kb >= 1024 * 1024
         ? (kb / 1024d / 1024d).ToString("0.0", CultureInfo.InvariantCulture) + " GB"
         : (kb / 1024d).ToString("0", CultureInfo.InvariantCulture) + " MB";

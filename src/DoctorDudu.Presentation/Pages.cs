@@ -3,6 +3,7 @@ using DoctorDudu.Advisory;
 using DoctorDudu.Application;
 using DoctorDudu.Domain;
 using DoctorDudu.Evidence.Fetch;
+using DoctorDudu.Android.Read;
 
 namespace DoctorDudu.Presentation;
 
@@ -27,50 +28,221 @@ public sealed class DevicesPageViewModel(MainViewModel main) : PageViewModel
     public MainViewModel Main => main;
 }
 
+public sealed record DetailRow(string Label, string Value, string Note = "", double Percent = -1)
+{
+    public bool HasBar => Percent >= 0;
+    public bool HasNote => Note.Length > 0;
+}
+
+public sealed record DetailNote(string Text, string Source);
+
+/// <summary>What opens on the right when a Health card is clicked.</summary>
+public sealed class HealthDetail
+{
+    public string Title { get; init; } = "";
+    public string Summary { get; init; } = "";
+    public Tone SummaryTone { get; init; } = Tone.Neutral;
+    public string ListHeading { get; init; } = "";
+    public IReadOnlyList<DetailRow> Facts { get; init; } = [];
+    public IReadOnlyList<DetailRow> List { get; init; } = [];
+    public IReadOnlyList<DetailNote> Notes { get; init; } = [];
+    public string Footnote { get; init; } = "";
+    public bool HasList => List.Count > 0;
+    public bool HasNotes => Notes.Count > 0;
+}
+
 public sealed class HealthPageViewModel : PageViewModel
 {
+    private readonly Dictionary<string, Func<HealthDetail>> _details = new(StringComparer.Ordinal);
+    private HealthCard? _selected;
+    private HealthDetail? _detail;
+
     public override string Title => "Health";
-    public override string Subtitle => "Facts read from the device, each with its status. There is no overall health score.";
+    public override string Subtitle => "Facts read from the box, each with its status. Click a card for details. There is no overall health score.";
     public ObservableCollection<HealthCard> Cards { get; } = [];
 
-    public void Load(DeviceView v, string storageStatus)
+    public HealthCard? SelectedCard
     {
-        Cards.Clear();
-        var s = v.Snapshot;
-        if (s.Memory.Value is { } m)
-            Cards.Add(new("Memory available", Formatting.Kb(m.AvailableKb), $"of {Formatting.Kb(m.TotalKb)}. Available memory is not a speed score: Android keeps apps cached on purpose.", "Observed", Tone.Neutral));
-        else
-            Cards.Add(new("Memory available", "-", "", ObservationStatusText.Describe(s.Memory.Status), Tone.Warning));
+        get => _selected;
+        set
+        {
+            if (!Set(ref _selected, value)) return;
+            Detail = value is not null && _details.TryGetValue(value.Title, out var make) ? make() : null;
+        }
+    }
 
+    public HealthDetail? Detail { get => _detail; private set { Set(ref _detail, value); OnPropertyChanged(nameof(HasDetail)); } }
+    public bool HasDetail => _detail is not null;
+
+    public void Load(DeviceView v, string storageStatus, Knowledge.Catalogue? catalogue = null)
+    {
+        var keep = _selected?.Title;
+        Cards.Clear();
+        _details.Clear();
+        var s = v.Snapshot;
+        var profile = catalogue?.FindDevice(v.Device.Model);
+        var labels = v.Apps.ToDictionary(a => a.PackageId, a => a.DisplayName, StringComparer.Ordinal);
+        string Label(string id) => labels.TryGetValue(id, out var l) && l != id ? l : id;
+
+        void Add(HealthCard card, Func<HealthDetail> detail) { Cards.Add(card); _details[card.Title] = detail; }
+
+        // ---- Memory ----
+        if (s.Memory.Value is { } m)
+            Add(new("Memory available", Formatting.Kb(m.AvailableKb), $"of {Formatting.Kb(m.TotalKb)}. Available memory is not a speed score: Android keeps apps cached on purpose.", "Observed", Tone.Neutral),
+                () => new HealthDetail
+                {
+                    Title = "Memory",
+                    Summary = $"{Formatting.Kb(m.AvailableKb)} of {Formatting.Kb(m.TotalKb)} is available. Android fills spare memory with recently used apps on purpose, so a low number is normal and not a problem by itself.",
+                    Facts = [new("Total memory", Formatting.Kb(m.TotalKb)), new("Available now", Formatting.Kb(m.AvailableKb), "", m.TotalKb == 0 ? -1 : 100.0 * (m.TotalKb - m.AvailableKb) / m.TotalKb)],
+                    ListHeading = "USING THE MOST MEMORY RIGHT NOW",
+                    List = s.MemoryByProcess?.Value?.Select(p => new DetailRow(Label(p.Name.Split(':')[0]), Formatting.Kb(p.Kb), p.Name)).ToList() ?? [],
+                    Footnote = s.MemoryByProcess?.Value is null ? "Per-app memory could not be read on this box." : "From the box's own memory report (dumpsys meminfo). Figures change from minute to minute.",
+                });
+        else
+            Add(new("Memory available", "-", "", ObservationStatusText.Describe(s.Memory.Status), Tone.Warning), () => new HealthDetail { Title = "Memory", Summary = "Memory could not be read on this scan." });
+
+        // ---- Storage ----
         if (s.Storage.Value is { } st)
         {
             var pct = st.SizeKb == 0 ? 0 : st.UsedKb * 100 / st.SizeKb;
-            Cards.Add(new("App storage free", Formatting.Kb(st.AvailableKb), $"of {Formatting.Kb(st.SizeKb)} ({pct}% used)", "Observed", pct >= 85 ? Tone.Caution : Tone.Neutral));
+            Add(new("App storage free", Formatting.Kb(st.AvailableKb), $"of {Formatting.Kb(st.SizeKb)} ({pct}% used)", "Observed", pct >= 85 ? Tone.Caution : Tone.Neutral),
+                () => StorageDetail(st, s.StorageBreakdown?.Value, Label));
         }
-        else Cards.Add(new("App storage free", "-", "", ObservationStatusText.Describe(s.Storage.Status), Tone.Warning));
+        else Add(new("App storage free", "-", "", ObservationStatusText.Describe(s.Storage.Status), Tone.Warning), () => new HealthDetail { Title = "Storage", Summary = "Storage could not be read on this scan." });
 
+        // ---- Thermal ----
         if (s.Thermal.Status == ObservationStatus.Observed)
         {
             var (value, detail, tone) = Formatting.Thermal(s.Thermal.Value ?? "");
-            Cards.Add(new("Thermal status", value, detail, "Observed", tone));
+            Add(new("Thermal status", value, detail, "Observed", tone), () => new HealthDetail { Title = "Temperature", Summary = detail + " Android reports a status level, not degrees." });
         }
-        else Cards.Add(new("Thermal status", "Not available", s.Thermal.Status switch
+        else
+        {
+            var why = s.Thermal.Status switch
             {
-                ObservationStatus.Unsupported => "This device does not expose a thermal service.",
+                ObservationStatus.Unsupported => "This box does not report its temperature.",
                 ObservationStatus.Denied => "The box refused this read.",
                 ObservationStatus.Stale => "The read did not finish. Try Rescan.",
                 _ => "The box answered in a format Doctor Dudu does not understand yet.",
-            }, ObservationStatusText.Describe(s.Thermal.Status), Tone.Warning));
+            };
+            Add(new("Thermal status", "Not available", why, ObservationStatusText.Describe(s.Thermal.Status), Tone.Warning),
+                () => new HealthDetail { Title = "Temperature", Summary = why + " Many Android 9 boxes have no temperature service for apps to read; this is normal, not a fault." });
+        }
 
-        Cards.Add(new("Firmware", v.Device.Firmware.Short, v.Device.Firmware.BuildFingerprint, "Observed", Tone.Neutral));
-        Cards.Add(new("Identity", $"Tier {v.Device.Tier}", v.IdentityExplanation, v.Device.Tier switch { IdentityTier.A => "Strong", IdentityTier.B => "Good", _ => "Read-only" }, v.Device.Tier == IdentityTier.C ? Tone.Warning : Tone.Neutral));
+        // ---- Firmware ----
+        var patch = s.SecurityPatch?.Value;
+        var newer = profile?.NewestKnown is { } nk && patch is not null && string.CompareOrdinal(patch, nk.SecurityPatch) < 0 ? nk : null;
+        var fwStatus = profile?.NewestKnown is null ? "Observed" : newer is not null ? "Update exists" : "Newest known";
+        Add(new("Firmware", v.Device.Firmware.Short, patch is null ? v.Device.Firmware.BuildFingerprint : $"Security patch {patch} ({Formatting.Age(patch, DateTimeOffset.Now)} old)",
+                fwStatus, newer is not null ? Tone.Caution : Tone.Neutral),
+            () => FirmwareDetail(v, s, profile, newer));
+
+        // ---- Identity ----
+        Add(new("Identity", $"Tier {v.Device.Tier}", v.IdentityExplanation, v.Device.Tier switch { IdentityTier.A => "Strong", IdentityTier.B => "Good", _ => "Read-only" }, v.Device.Tier == IdentityTier.C ? Tone.Warning : Tone.Neutral),
+            () => new HealthDetail
+            {
+                Title = "Identity",
+                Summary = v.IdentityExplanation,
+                Facts =
+                [
+                    new("Tier A", "A unique fingerprint and a real serial number: the box can be changed."),
+                    new("Tier B", "A unique fingerprint, but a shared placeholder serial: the box can still be changed."),
+                    new("Tier C", "No reliable identity: Doctor Dudu will read the box but never change it."),
+                ],
+                Footnote = "The box hashes its own Android ID with a secret from this PC; only that hash is used. The ID itself never leaves the box.",
+            });
+
+        // ---- Scan coverage ----
         var clean = s.Packages.Count(p => p.Status == ObservationStatus.Observed);
-        Cards.Add(new("Scan coverage", $"{clean} of {s.Packages.Count} packages", "Packages that could not be read cleanly are shown with their status, never guessed.",
-            clean == s.Packages.Count ? "Complete" : "Partial", clean == s.Packages.Count ? Tone.Good : Tone.Caution));
-        Cards.Add(v.Device.IsSimulated
-            ? new("Connection", "Simulated", "Demo data. Nothing here comes from a real box.", "Demo", Tone.Info)
-            : new("Connection", v.Device.Connection == ConnectionKind.Usb ? "USB" : "Network", "Doctor Dudu reads this box, and changes it only when you confirm.", "Live", Tone.Good));
-        Cards.Add(new("Medical record storage", "Durable", storageStatus, "Verified", Tone.Good));
+        Add(new("Scan coverage", $"{clean} of {s.Packages.Count} packages", "Packages that could not be read cleanly are shown with their status, never guessed.",
+                clean == s.Packages.Count ? "Complete" : "Partial", clean == s.Packages.Count ? Tone.Good : Tone.Caution),
+            () => new HealthDetail
+            {
+                Title = "Scan coverage",
+                Summary = clean == s.Packages.Count ? "Every app was read cleanly." : $"{s.Packages.Count - clean} app(s) could not be read cleanly. They are shown with their status and never guessed.",
+                Facts = [new("Apps read cleanly", $"{clean} of {s.Packages.Count}"), new("Scanned", s.TakenAt.ToLocalTime().ToString("d MMM yyyy, HH:mm", System.Globalization.CultureInfo.InvariantCulture))],
+                ListHeading = clean == s.Packages.Count ? "" : "NOT READ CLEANLY",
+                List = s.Packages.Where(p => p.Status != ObservationStatus.Observed).Select(p => new DetailRow(Label(p.PackageId), ObservationStatusText.Describe(p.Status), p.Problem ?? "")).ToList(),
+            });
+
+        // ---- Connection ----
+        Add(v.Device.IsSimulated
+                ? new("Connection", "Simulated", "Demo data. Nothing here comes from a real box.", "Demo", Tone.Info)
+                : new("Connection", v.Device.Connection == ConnectionKind.Usb ? "USB" : "Network", "Doctor Dudu reads this box, and changes it only when you confirm.", "Live", Tone.Good),
+            () => new HealthDetail
+            {
+                Title = "Connection",
+                Summary = v.Device.IsSimulated ? "A simulated demo box." : $"Connected through Google's adb on this PC ({(v.Device.Connection == ConnectionKind.Usb ? "USB" : "your home network")}). Doctor Dudu talks only to adb on this PC.",
+                Facts = v.Device.IsSimulated ? [] : [new("Method", v.Device.Connection == ConnectionKind.Usb ? "USB debugging" : "Network debugging (port 5555)"), new("Changes", "Only after you confirm; protected parts never")],
+                Notes = profile?.ConnectionNotes.Select(n => new DetailNote(n.Text, n.SourceName + " · " + n.Licence)).ToList() ?? [],
+                Footnote = v.Device.IsSimulated ? "" : "Turn USB debugging off on the box when you are not using Doctor Dudu.",
+            });
+
+        // ---- Record ----
+        Add(new("Medical record storage", "Durable", storageStatus, "Verified", Tone.Good),
+            () => new HealthDetail
+            {
+                Title = "Medical record",
+                Summary = "Everything Doctor Dudu notes and changes is kept on this PC, in your own app-data folder, never in the cloud or the code repository.",
+                Facts = [new("Durability", storageStatus), new("History", "Append-only: past entries cannot be edited")],
+            });
+
+        SelectedCard = keep is null ? null : Cards.FirstOrDefault(c => c.Title == keep);
+    }
+
+    private static HealthDetail StorageDetail(StorageSnapshot st, StorageBreakdown? b, Func<string, string> label)
+    {
+        var usedPct = st.SizeKb == 0 ? 0 : 100.0 * st.UsedKb / st.SizeKb;
+        var facts = new List<DetailRow> { new("Used", $"{Formatting.Kb(st.UsedKb)} of {Formatting.Kb(st.SizeKb)}", "", usedPct), new("Free", Formatting.Kb(st.AvailableKb)) };
+        if (b is null)
+            return new HealthDetail { Title = "Storage", Summary = $"{Formatting.Kb(st.AvailableKb)} free.", Facts = facts, Footnote = "This box did not give a breakdown of what uses the space." };
+        var total = Math.Max(1, st.UsedKb * 1024);
+        DetailRow Part(string name, long bytes, string note = "") => new(name, Formatting.Bytes(bytes), note, 100.0 * bytes / total);
+        facts.AddRange(
+        [
+            Part("Apps", b.AppsBytes, "The apps themselves, including their updates"),
+            Part("App data", b.AppDataBytes, "Settings, sign-ins, downloads kept inside apps"),
+            Part("App cache", b.AppCacheBytes, "Temporary files apps can rebuild"),
+            Part("Videos", b.VideosBytes), Part("Photos", b.PhotosBytes), Part("Music and audio", b.AudioBytes), Part("Downloads", b.DownloadsBytes),
+            Part("Other", b.OtherBytes),
+        ]);
+        return new HealthDetail
+        {
+            Title = "Storage",
+            Summary = $"{Formatting.Kb(st.AvailableKb)} free of {Formatting.Kb(st.SizeKb)}. The biggest apps are listed below; app data and cache are where space usually goes.",
+            Facts = facts.Where(f => f.Label is "Used" or "Free" || f.Percent > 0.05).ToList(),
+            ListHeading = "BIGGEST APPS (APP + DATA + CACHE)",
+            List = b.Apps.OrderByDescending(a => a.Total).Take(10)
+                .Select(a => new DetailRow(label(a.PackageId), Formatting.Bytes(a.Total), $"app {Formatting.Bytes(a.AppBytes)} · data {Formatting.Bytes(a.DataBytes)} · cache {Formatting.Bytes(a.CacheBytes)}", 100.0 * a.Total / total)).ToList(),
+            Footnote = "Android's own figures. It refreshes them in the background now and then, so they can be a few days old.",
+        };
+    }
+
+    private static HealthDetail FirmwareDetail(DeviceView v, DeviceSnapshot s, DeviceProfile? profile, FirmwareRelease? newer)
+    {
+        var patch = s.SecurityPatch?.Value;
+        var facts = new List<DetailRow>
+        {
+            new("Android", v.Device.Firmware.Short),
+            new("Build", s.DisplayId?.Value ?? "not reported"),
+            new("Built on", Formatting.UnixDate(s.BuildDateUtc?.Value) ?? "not reported"),
+            new("Security patch", patch is null ? "not reported" : $"{patch} ({Formatting.Age(patch, DateTimeOffset.Now)} old)"),
+            new("Fingerprint", v.Device.Firmware.BuildFingerprint),
+        };
+        var summary = profile?.NewestKnown is not { } nk
+            ? "Doctor Dudu does not know this model's update history yet, so it cannot say whether newer firmware exists."
+            : newer is not null
+                ? $"Not the newest: {nk.Name} (security patch {nk.SecurityPatch}) exists for the {profile.Name}. Updating is your call: see the notes below."
+                : $"This is the newest firmware Doctor Dudu knows of for the {profile.Name}.";
+        return new HealthDetail
+        {
+            Title = "Firmware",
+            Summary = summary,
+            SummaryTone = newer is not null ? Tone.Caution : Tone.Neutral,
+            Facts = facts,
+            Notes = profile?.FirmwareNotes.Select(n => new DetailNote(n.Text, n.SourceName + " · " + n.Licence)).ToList() ?? [],
+            Footnote = "Doctor Dudu never installs firmware. A major update can change which apps exist, so rescan after updating.",
+        };
     }
 }
 

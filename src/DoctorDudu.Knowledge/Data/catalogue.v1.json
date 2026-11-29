@@ -1951,5 +1951,51 @@
         }
       ]
     }
+  ],
+  "devices": [
+    {
+      "model": "MIBOX4",
+      "name": "Xiaomi Mi Box S (first generation, MDZ-22-AB)",
+      "newestKnown": {
+        "name": "Android TV 12, build 4560",
+        "android": "12",
+        "securityPatch": "2023-09-05",
+        "fingerprint": "Xiaomi/oneday/oneday:12/STTC.230106.001/4560:user/release-keys"
+      },
+      "firmwareNotes": [
+        {
+          "text": "Xiaomi released Android TV 12 for the first-generation Mi Box S in September 2023. Early owner reports described app crashes and slowdowns.",
+          "source": "9to5Google, 7 September 2023",
+          "url": "https://9to5google.com/2023/09/07/xiaomi-mi-box-s-android-tv-12-update/",
+          "licence": "News report, summarised"
+        },
+        {
+          "text": "A Mi Box S on Android 12 build 4560 (security patch 2023-09-05) has been in daily family use since October 2026, after its preloaded extras were switched off.",
+          "source": "CleanYourTV device list (Mi Box S, Android 12)",
+          "url": "https://github.com/Gathin23/CleanYourTV/blob/3de030ded68a046cd45a79aab9e53fb031ce639b/examples/xiaomi-mi-box-s-android12/debloat.txt",
+          "licence": "MIT"
+        },
+        {
+          "text": "Several Mi Box S boxes checked in 2026 were still on the last Android 9 build, PI.3933 (security patch 2021-07-05).",
+          "source": "CleanYourTV device list (Mi Box S)",
+          "url": "https://github.com/Gathin23/CleanYourTV/blob/3de030ded68a046cd45a79aab9e53fb031ce639b/examples/xiaomi-mi-box-s/debloat.txt",
+          "licence": "MIT"
+        },
+        {
+          "text": "Updates are offered in Settings > Device Preferences > About > System update, through Xiaomi's update service. Switching that service off stops updates.",
+          "source": "Doctor Dudu review",
+          "url": null,
+          "licence": "Doctor Dudu - all rights reserved"
+        }
+      ],
+      "connectionNotes": [
+        {
+          "text": "On this model, USB debugging switches the box's USB port to device mode and cuts its power, so a USB drive or speaker plugged into the box stops working while debugging is on.",
+          "source": "CleanYourTV device list (Mi Box S)",
+          "url": "https://github.com/Gathin23/CleanYourTV/blob/3de030ded68a046cd45a79aab9e53fb031ce639b/examples/xiaomi-mi-box-s/debloat.txt",
+          "licence": "MIT"
+        }
+      ]
+    }
   ]
 }

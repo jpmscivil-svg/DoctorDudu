@@ -20,6 +20,8 @@ public static class SyntheticOutput
         ReadRequest.Thermal => d.ThermalStatus is null
             ? new ReadOutput(ShellOutcome.Exited, "", "Can't find service: thermalservice\n", 1, null)
             : Ok($"IsStatusOverride: false\nThermal Status: {d.ThermalStatus}\nCached temperatures:\n"),
+        ReadRequest.DiskStats => Ok(DiskStats(d)),
+        ReadRequest.MemoryByProcess => Ok(MemoryByProcess(d)),
         ReadRequest.IdentityDigest i => Ok(Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(
             System.Text.Encoding.UTF8.GetBytes(Transport.Adb.ShellCommand.IdentityPreimage(i.SaltHex, i.UserId, SyntheticAndroidId(d))))) + "  -\n"),
         _ => throw new ReadDeniedException("Not a registered read."),
@@ -39,8 +41,49 @@ public static class SyntheticOutput
         "ro.build.version.release" => d.AndroidRelease,
         "ro.build.version.sdk" => d.Sdk.ToString(CultureInfo.InvariantCulture),
         "ro.serialno" => d.Serial,
+        "ro.build.version.security_patch" => d.Sdk >= 31 ? "2023-03-05" : "2021-06-05",
+        "ro.build.date.utc" => d.Sdk >= 31 ? "1680000000" : "1630000000",
+        "ro.build.display.id" => d.Sdk >= 31 ? "SP.DEMO.B" : "PI.DEMO.A",
         _ => "",
     };
+
+    /// <summary>Stable FNV-1a hash (never string.GetHashCode, which changes per process).</summary>
+    private static long Fnv(string text)
+    {
+        unchecked
+        {
+            var h = 2166136261u;
+            foreach (var c in text) { h ^= c; h *= 16777619u; }
+            return h;
+        }
+    }
+
+    /// <summary>Synthetic "dumpsys diskstats" in Android 9's format, sized from the demo box's packages.</summary>
+    private static string DiskStats(SimulatedDevice d)
+    {
+        var apps = d.Packages.Where(p => p.Installed).ToList();
+        long Size(SimulatedPackage p, int salt) => (Fnv(p.PackageId + salt) % 90 + 5) * 1024 * 1024;
+        var sb = new StringBuilder();
+        sb.Append("Latency: 2ms [512B Data Write]\n");
+        sb.Append(CultureInfo.InvariantCulture, $"Data-Free: {(d.DataSizeKb - d.DataUsedKb)}K / {d.DataSizeKb}K total = {(d.DataSizeKb - d.DataUsedKb) * 100 / d.DataSizeKb}% free\n");
+        sb.Append(CultureInfo.InvariantCulture, $"App Size: {apps.Sum(p => Size(p, 1))}\nApp Data Size: {apps.Sum(p => Size(p, 2))}\nApp Cache Size: {apps.Sum(p => Size(p, 3) / 4)}\n");
+        sb.Append("Photos Size: 0\nVideos Size: 524288000\nAudio Size: 0\nDownloads Size: 10485760\nSystem Size: 1073741824\nOther Size: 52428800\n");
+        sb.Append("Package Names: [").Append(string.Join(",", apps.Select(p => "\"" + p.PackageId + "\""))).Append("]\n");
+        sb.Append("App Sizes: [").Append(string.Join(",", apps.Select(p => Size(p, 1).ToString(CultureInfo.InvariantCulture)))).Append("]\n");
+        sb.Append("App Data Sizes: [").Append(string.Join(",", apps.Select(p => Size(p, 2).ToString(CultureInfo.InvariantCulture)))).Append("]\n");
+        sb.Append("Cache Sizes: [").Append(string.Join(",", apps.Select(p => (Size(p, 3) / 4).ToString(CultureInfo.InvariantCulture)))).Append("]\n");
+        return sb.ToString();
+    }
+
+    private static string MemoryByProcess(SimulatedDevice d)
+    {
+        var sb = new StringBuilder("Applications Memory Usage (in Kilobytes):\nUptime: 1000 Realtime: 1000\n\nTotal PSS by process:\n");
+        sb.Append("    142,512K: system (pid 512)\n    96,104K: com.android.systemui (pid 900)\n    74,880K: com.google.android.tvlauncher (pid 1400 / activities)\n");
+        foreach (var p in d.Packages.Where(p => p.Installed && EnabledStateText.IsEffectivelyEnabled(p.State)).Take(5))
+            sb.Append(CultureInfo.InvariantCulture, $"    {Fnv(p.PackageId) % 40000 + 8000:N0}K: {p.PackageId} (pid {Fnv(p.PackageId) % 5000 + 2000})\n");
+        sb.Append("\nTotal PSS by OOM adjustment:\n");
+        return sb.ToString();
+    }
 
     private static string ListPackages(SimulatedDevice d, ReadRequest.ListPackages l)
     {

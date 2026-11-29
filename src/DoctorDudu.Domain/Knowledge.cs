@@ -65,6 +65,14 @@ public static class EvidenceScopeText
 
 public sealed record DependencyEdge(string PackageId, string Reason, string Provenance);
 
+/// <summary>A sourced sentence about a box model (firmware history, connection quirks).</summary>
+public sealed record DeviceNote(string Text, string SourceName, string? SourceUrl, string Licence);
+
+public sealed record FirmwareRelease(string Name, string Android, string SecurityPatch, string BuildFingerprint);
+
+/// <summary>What Doctor Dudu knows about one box model, with sources.</summary>
+public sealed record DeviceProfile(string Model, string Name, FirmwareRelease? NewestKnown, IReadOnlyList<DeviceNote> FirmwareNotes, IReadOnlyList<DeviceNote> ConnectionNotes);
+
 public sealed record CatalogueEntry(
     string PackageId,
     string Label,

@@ -20,6 +20,10 @@ public abstract record ReadRequest
     public sealed record MemInfo : ReadRequest;
     public sealed record DataStorage : ReadRequest;
     public sealed record Thermal : ReadRequest;
+    /// <summary>Android's cached storage breakdown (DiskStatsService): totals and per-app sizes in bytes.</summary>
+    public sealed record DiskStats : ReadRequest;
+    /// <summary>Memory use per process (dumpsys meminfo, "Total PSS by process").</summary>
+    public sealed record MemoryByProcess : ReadRequest;
     /// <summary>On-device SHA-256 of the installation salt and Android ID. The raw ID is never returned.</summary>
     public sealed record IdentityDigest(string SaltHex, int UserId) : ReadRequest;
 }
@@ -38,6 +42,9 @@ public static class ReadRegistry
         "ro.build.fingerprint",
         "ro.build.version.release",
         "ro.build.version.sdk",
+        "ro.build.version.security_patch",
+        "ro.build.date.utc",
+        "ro.build.display.id",
         // Read only to detect placeholder serials. The raw value is never stored.
         "ro.serialno",
     };
@@ -66,6 +73,8 @@ public static class ReadRegistry
         ReadRequest.MemInfo => new("meminfo", "cat /proc/meminfo"),
         ReadRequest.DataStorage => new("df-data", "df -k /data"),
         ReadRequest.Thermal => new("thermal", "dumpsys thermalservice"),
+        ReadRequest.DiskStats => new("diskstats", "dumpsys diskstats"),
+        ReadRequest.MemoryByProcess => new("meminfo-processes", "dumpsys meminfo"),
         ReadRequest.IdentityDigest i when ValidUser(i.UserId) && IsSaltHex(i.SaltHex)
             => ShellCommand.IdentityDigest(i.SaltHex, i.UserId),
         _ => throw new ReadDeniedException($"Read request not in registry: {request}"),
@@ -119,6 +128,8 @@ public static class ReadRegistry
             ["cat", "/proc/meminfo"] => new ReadRequest.MemInfo(),
             ["df", "-k", "/data"] => new ReadRequest.DataStorage(),
             ["dumpsys", "thermalservice"] => new ReadRequest.Thermal(),
+            ["dumpsys", "diskstats"] => new ReadRequest.DiskStats(),
+            ["dumpsys", "meminfo"] => new ReadRequest.MemoryByProcess(),
             _ => null,
         };
     }

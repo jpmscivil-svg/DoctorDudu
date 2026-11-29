@@ -203,3 +203,83 @@ public static class DfParser
             : null;
     }
 }
+
+public sealed record AppStorage(string PackageId, long AppBytes, long DataBytes, long CacheBytes)
+{
+    public long Total => AppBytes + DataBytes + CacheBytes;
+}
+
+/// <summary>Android's own storage breakdown. Android refreshes it occasionally in the background, so it can be a few days old.</summary>
+public sealed record StorageBreakdown(
+    long AppsBytes, long AppDataBytes, long AppCacheBytes, long PhotosBytes, long VideosBytes, long AudioBytes,
+    long DownloadsBytes, long SystemBytes, long OtherBytes, IReadOnlyList<AppStorage> Apps);
+
+/// <summary>
+/// Parses "dumpsys diskstats" (DiskStatsService.java, Android 9): "App Size: n", ... then JSON arrays
+/// "Package Names: [...]", "App Sizes: [...]", "App Data Sizes: [...]", "Cache Sizes: [...]" of equal length.
+/// </summary>
+public static class DiskStatsParser
+{
+    public static StorageBreakdown? Parse(string stdout)
+    {
+        var map = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var raw in stdout.Replace("\r", "", StringComparison.Ordinal).Split('\n'))
+        {
+            var i = raw.IndexOf(": ", StringComparison.Ordinal);
+            if (i > 0) map.TryAdd(raw[..i].Trim(), raw[(i + 2)..].Trim());
+        }
+        long N(string key) => map.TryGetValue(key, out var v) && long.TryParse(v, NumberStyles.None, CultureInfo.InvariantCulture, out var n) ? n : -1;
+        var totals = new[] { "App Size", "App Data Size", "App Cache Size", "Photos Size", "Videos Size", "Audio Size", "Downloads Size", "System Size", "Other Size" }.Select(N).ToArray();
+        if (totals.Any(t => t < 0)) return null;
+
+        var apps = new List<AppStorage>();
+        try
+        {
+            var names = Arr(map, "Package Names")?.Select(e => e.GetString() ?? "").ToList();
+            var sizes = Arr(map, "App Sizes")?.Select(e => e.GetInt64()).ToList();
+            var data = Arr(map, "App Data Sizes")?.Select(e => e.GetInt64()).ToList();
+            var cache = Arr(map, "Cache Sizes")?.Select(e => e.GetInt64()).ToList();
+            if (names is not null && sizes is not null && data is not null && cache is not null &&
+                names.Count == sizes.Count && names.Count == data.Count && names.Count == cache.Count)
+                for (var k = 0; k < names.Count; k++)
+                    if (PackageId.IsValid(names[k])) apps.Add(new AppStorage(names[k], sizes[k], data[k], cache[k]));
+        }
+        catch (Exception ex) when (ex is System.Text.Json.JsonException or InvalidOperationException or FormatException)
+        {
+            apps.Clear();
+        }
+        return new StorageBreakdown(totals[0], totals[1], totals[2], totals[3], totals[4], totals[5], totals[6], totals[7], totals[8], apps);
+    }
+
+    private static List<System.Text.Json.JsonElement>? Arr(Dictionary<string, string> map, string key)
+    {
+        if (!map.TryGetValue(key, out var v) || !v.StartsWith('[')) return null;
+        using var doc = System.Text.Json.JsonDocument.Parse(v);
+        return doc.RootElement.EnumerateArray().Select(e => e.Clone()).ToList();
+    }
+}
+
+public sealed record ProcessMemory(string Name, long Kb);
+
+/// <summary>Parses the "Total PSS by process:" section of "dumpsys meminfo": lines like "    123,456K: com.app (pid 123 / activities)".</summary>
+public static partial class MemoryByProcessParser
+{
+    public static IReadOnlyList<ProcessMemory>? Parse(string stdout, int top = 12)
+    {
+        var lines = stdout.Replace("\r", "", StringComparison.Ordinal).Split('\n');
+        var start = Array.FindIndex(lines, l => l.Trim() == "Total PSS by process:");
+        if (start < 0) return null;
+        var list = new List<ProcessMemory>();
+        for (var i = start + 1; i < lines.Length; i++)
+        {
+            var m = PssLine().Match(lines[i]);
+            if (!m.Success) break;
+            if (long.TryParse(m.Groups["kb"].Value.Replace(",", "", StringComparison.Ordinal), NumberStyles.None, CultureInfo.InvariantCulture, out var kb))
+                list.Add(new ProcessMemory(m.Groups["name"].Value, kb));
+        }
+        return list.OrderByDescending(p => p.Kb).Take(top).ToList();
+    }
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"^\s+(?<kb>[\d,]+)K: (?<name>[^\s(]+)")]
+    private static partial System.Text.RegularExpressions.Regex PssLine();
+}
