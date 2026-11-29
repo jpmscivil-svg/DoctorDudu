@@ -41,5 +41,40 @@ jobs:
           dotnet-version: 10.0.x
       - name: Privacy and licence scan
         run: dotnet run --project tools/DoctorDudu.PrivacyScan -c Release -- .
+      - name: Real shell for the guarded-template tests (mksh, Android's shell)
+        run: sudo apt-get install -y mksh
       - name: Tests
         run: dotnet run --project tests/DoctorDudu.Tests -c Release
+
+  lab-emulator:
+    name: G4c lab - disposable Android 9 emulator (real adbd, shell, dumpsys, pm)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Build the lab harness
+        run: dotnet build tools/DoctorDudu.Lab -c Release
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Run the lab on an API 28 emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 28
+          target: default
+          arch: x86_64
+          force-avd-creation: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
+          disable-animations: true
+          script: bash tools/DoctorDudu.Lab/run-lab.sh lab-out
+      - name: Lab results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: g4c-lab-results
+          path: lab-out
