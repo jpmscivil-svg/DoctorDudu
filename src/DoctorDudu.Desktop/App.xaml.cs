@@ -2,6 +2,7 @@ using System.IO;
 using System.Windows;
 using System.Windows.Threading;
 using DoctorDudu.Application;
+using DoctorDudu.Knowledge;
 using DoctorDudu.Presentation;
 using DoctorDudu.Simulation;
 using DoctorDudu.Transport.Live;
@@ -61,7 +62,7 @@ public partial class App : System.Windows.Application
             // Diagnostics go to app data by default, or to a folder the owner chooses with --diagnostics <folder>.
             var diagnostics = DiagnosticsFolder(e.Args) ?? Path.Combine(folder, "diagnostics");
             var log = new ReadLog(Path.Combine(diagnostics, "read-log.txt"));
-            _workspace = new Workspace([], Path.Combine(folder, "medical-record.db"), TimeProvider.System);
+            _workspace = new Workspace([], Path.Combine(folder, "medical-record.db"), TimeProvider.System, Catalogue.LoadEmbeddedKnowledge());
             vm = new MainViewModel(_workspace, new LiveDiscovery(AdbHostClient.Loopback(), secret, log))
             {
                 // A local copy of the latest scan per box, for diagnostics and building app knowledge. Never in the repository.

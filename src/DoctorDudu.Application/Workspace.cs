@@ -56,12 +56,12 @@ public sealed class Workspace : IDisposable
     public FetchSettings FetchSettings { get; } = FetchSettings.Default;
     public Catalogue Catalogue => _catalogue;
 
-    public Workspace(IReadOnlyList<IDeviceSource> sources, string databasePath, TimeProvider clock)
+    public Workspace(IReadOnlyList<IDeviceSource> sources, string databasePath, TimeProvider clock, Catalogue? catalogue = null)
     {
         _sources = sources;
         _clock = clock;
         _store = new MedicalRecordStore(databasePath, clock);
-        _catalogue = Catalogue.LoadEmbeddedSeed();
+        _catalogue = catalogue ?? Catalogue.LoadEmbeddedSeed();
         _recommender = new Recommender(_catalogue);
         _advisor = new CatalogueExplainer(_catalogue);
         FetchGate = UrlGate.LoadEmbedded();

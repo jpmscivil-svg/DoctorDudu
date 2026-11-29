@@ -32,10 +32,16 @@ public sealed class Catalogue
 
     public CatalogueEntry? Find(string packageId) => _entries.GetValueOrDefault(packageId);
 
-    public static Catalogue LoadEmbeddedSeed()
+    /// <summary>The synthetic G1 seed, used only for the simulated demo boxes.</summary>
+    public static Catalogue LoadEmbeddedSeed() => LoadEmbedded("DoctorDudu.Knowledge.catalogue.g1.json");
+
+    /// <summary>The real knowledge catalogue used in live mode. Every claim carries its source, licence and scope.</summary>
+    public static Catalogue LoadEmbeddedKnowledge() => LoadEmbedded("DoctorDudu.Knowledge.catalogue.v1.json");
+
+    private static Catalogue LoadEmbedded(string name)
     {
-        using var stream = typeof(Catalogue).Assembly.GetManifestResourceStream("DoctorDudu.Knowledge.catalogue.g1.json")
-            ?? throw new InvalidDataException("Embedded catalogue missing.");
+        using var stream = typeof(Catalogue).Assembly.GetManifestResourceStream(name)
+            ?? throw new InvalidDataException("Embedded catalogue missing: " + name);
         return Load(stream);
     }
 
@@ -62,10 +68,10 @@ public sealed class Catalogue
 
     private static CatalogueEntry ToEntry(EntryDto d) => new(
         d.PackageId, d.Label, d.Purpose, d.WhatYouLose, d.Risk, d.Protected,
-        d.DependsOn.Select(x => new DependencyEdge(x.PackageId, x.Reason, SeedProvenance)).ToList(),
-        d.NeededBy.Select(x => new DependencyEdge(x.PackageId, x.Reason, SeedProvenance)).ToList(),
+        d.DependsOn.Select(x => new DependencyEdge(x.PackageId, x.Reason, d.Evidence.FirstOrDefault()?.Provenance ?? SeedProvenance)).ToList(),
+        d.NeededBy.Select(x => new DependencyEdge(x.PackageId, x.Reason, d.Evidence.FirstOrDefault()?.Provenance ?? SeedProvenance)).ToList(),
         d.Evidence.Select(x => new EvidenceItem(x.Id, x.Claim, x.AppliesToModel, x.AppliesToBuild,
-            SeedSourceName, null, null, SeedLicence, SeedProvenance)).ToList());
+            x.Source ?? SeedSourceName, x.Url, x.Revision, x.Licence ?? SeedLicence, x.Provenance ?? SeedProvenance)).ToList());
 
     private sealed record CatalogueFile(
         [property: JsonPropertyName("catalogueVersion")] string CatalogueVersion,
@@ -91,5 +97,10 @@ public sealed class Catalogue
         [property: JsonPropertyName("id")] string Id,
         [property: JsonPropertyName("claim")] string Claim,
         [property: JsonPropertyName("appliesToModel")] string? AppliesToModel,
-        [property: JsonPropertyName("appliesToBuild")] string? AppliesToBuild);
+        [property: JsonPropertyName("appliesToBuild")] string? AppliesToBuild,
+        [property: JsonPropertyName("source")] string? Source = null,
+        [property: JsonPropertyName("url")] string? Url = null,
+        [property: JsonPropertyName("revision")] string? Revision = null,
+        [property: JsonPropertyName("licence")] string? Licence = null,
+        [property: JsonPropertyName("provenance")] string? Provenance = null);
 }

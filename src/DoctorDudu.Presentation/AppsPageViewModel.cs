@@ -41,7 +41,7 @@ public sealed class AppDetailViewModel : ObservableObject
         : $"{ObservationStatusText.Describe(Item.Status)}{(Item.StatusProblem is null ? "" : " - " + Item.StatusProblem)}";
 
     public IReadOnlyList<EvidenceRow> Evidence => Item.Entry?.Evidence
-        .Select(e => new EvidenceRow(e.Claim, EvidenceScopeText.Describe(e.ScopeFor(Item.DeviceModel, Item.DeviceBuild)), e.SourceName, e.Provenance))
+        .Select(e => new EvidenceRow(e.Claim, EvidenceScopeText.Describe(e.ScopeFor(Item.DeviceModel, Item.DeviceBuild)), Formatting.SourceLine(e), e.Provenance))
         .ToList() ?? [];
 
     public IReadOnlyList<string> Dependencies =>

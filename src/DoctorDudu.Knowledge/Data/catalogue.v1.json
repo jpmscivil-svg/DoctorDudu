@@ -1,0 +1,1955 @@
+{
+  "catalogueVersion": "knowledge-1 (Mi Box S, 2026-11-29)",
+  "notice": "Doctor Dudu knowledge catalogue 1. Text written by Doctor Dudu; each claim names its source, licence and scope. Device-specific claims come from public reports and are not yet confirmed by Doctor Dudu. Entries are advice, never authorisation.",
+  "entries": [
+    {
+      "packageId": "com.android.systemui",
+      "label": "System UI",
+      "purpose": "Draws Android's own screens: notifications, volume panel and system dialogs.",
+      "whatYouLose": "The box may not display system screens or may fail to start properly.",
+      "risk": "Critical",
+      "protected": true,
+      "dependsOn": [],
+      "neededBy": [],
+      "evidence": [
+        {
+          "id": "dd:com.android.systemui:0",
+          "claim": "Draws Android's own screens: notifications, volume panel and system dialogs.",
+          "source": "Doctor Dudu review",
+          "licence": "Doctor Dudu - all rights reserved",
+          "provenance": "Standard Android component, described from general Android knowledge. Not tested on your box."
+        }
+      ]
+    },
+    {
+      "packageId": "com.android.providers.settings",
+      "label": "Settings storage",
+      "purpose": "Stores the box's system settings.",
+      "whatYouLose": "Settings cannot be read or saved; the box may not start.",
+      "risk": "Critical",
+      "protected": true,
+      "dependsOn": [],
+      "neededBy": [],
+      "evidence": [
+        {
+          "id": "dd:com.android.providers.settings:0",
+          "claim": "Stores the box's system settings.",
+          "source": "Doctor Dudu review",
+          "licence": "Doctor Dudu - all rights reserved",
+          "provenance": "Standard Android component, described from general Android knowledge. Not tested on your box."
+        }
+      ]
+    },
+    {
+      "packageId": "com.android.providers.media",
+      "label": "Media storage",
+      "purpose": "Keeps the index of photos, music and videos on the box and USB drives.",
+      "whatYouLose": "Apps cannot find media files.",
+      "risk": "Critical",
+      "protected": true,
+      "dependsOn": [],
+      "neededBy": [],
+      "evidence": [
+        {
+          "id": "dd:com.android.providers.media:0",
+          "claim": "Keeps the index of photos, music and videos on the box and USB drives.",
+          "source": "Doctor Dudu review",
+          "licence": "Doctor Dudu - all rights reserved",
+          "provenance": "Standard Android component, described from general Android knowledge. Not tested on your box."
+        }
+      ]
+    },
+    {
+      "packageId": "com.android.providers.downloads",
+      "label": "Download manager",
+      "purpose": "Handles downloads for the Play Store and other apps.",
+      "whatYouLose": "App installs and updates can fail.",
+      "risk": "Critical",
+      "protected": true,
+      "dependsOn": [],
+      "neededBy": [],
+      "evidence": [
+        {
+          "id": "dd:com.android.providers.downloads:0",
+          "claim": "Handles downloads for the Play Store and other apps.",
+          "source": "Doctor Dudu review",
+          "licence": "Doctor Dudu - all rights reserved",
+          "provenance": "Standard Android component, described from general Android knowledge. Not tested on your box."
+        }
+      ]
+    },
+    {
+      "packageId": "com.android.providers.tv",
+      "label": "TV channel data",
+      "purpose": "Stores channel and programme data the home screen uses.",
+      "whatYouLose": "Home-screen channels and Live Channels stop working.",
+      "risk": "Critical",
+      "protected": true,
+      "dependsOn": [],
+      "neededBy": [],
+      "evidence": [
+        {
+          "id": "dd:com.android.providers.tv:0",
+          "claim": "Stores channel and programme data the home screen uses.",
+          "source": "Doctor Dudu review",
+          "licence": "Doctor Dudu - all rights reserved",
+          "provenance": "Standard Android component, described from general Android knowledge. Not tested on your box."
+        }
+      ]
+    },
+    {
+      "packageId": "com.android.shell",
+      "label": "Android shell",
+      "purpose": "Runs adb commands, including Doctor Dudu's own reads.",
+      "whatYouLose": "Doctor Dudu and adb could no longer read the box.",
+      "risk": "Critical",
+      "protected": true,
+      "dependsOn": [],
+      "neededBy": [],
+      "evidence": [
+        {
+          "id": "dd:com.android.shell:0",
+          "claim": "Runs adb commands, including Doctor Dudu's own reads.",
+          "source": "Doctor Dudu review",
+          "licence": "Doctor Dudu - all rights reserved",
+          "provenance": "Standard Android component, described from general Android knowledge. Not tested on your box."
+        }
+      ]
+    },
+    {
+      "packageId": "com.android.defcontainer",
+      "label": "Package helper",
+      "purpose": "Helps Android install and measure apps.",
+      "whatYouLose": "Installing or updating apps can fail.",
+      "risk": "Critical",
+      "protected": true,
+      "dependsOn": [],
+      "neededBy": [],
+      "evidence": [
+        {
+          "id": "dd:com.android.defcontainer:0",
+          "claim": "Helps Android install and measure apps.",
+          "source": "Doctor Dudu review",
+          "licence": "Doctor Dudu - all rights reserved",
+          "provenance": "Standard Android component, described from general Android knowledge. Not tested on your box."
+        }
+      ]
+    },
+    {
+      "packageId": "com.android.externalstorage",
+      "label": "External storage",
+      "purpose": "Gives apps access to USB drives and shared storage.",
+      "whatYouLose": "USB drives and shared files may become unavailable.",
+      "risk": "Critical",
+      "protected": true,
+      "dependsOn": [],
+      "neededBy": [],
+      "evidence": [
+        {
+          "id": "dd:com.android.externalstorage:0",
+          "claim": "Gives apps access to USB drives and shared storage.",
+          "source": "Doctor Dudu review",
+          "licence": "Doctor Dudu - all rights reserved",
+          "provenance": "Standard Android component, described from general Android knowledge. Not tested on your box."
+        }
+      ]
+    },
+    {
+      "packageId": "com.android.inputdevices",
+      "label": "Input devices",
+      "purpose": "Provides keyboard layouts for remotes and keyboards.",
+      "whatYouLose": "Remote or keyboard keys may stop mapping correctly.",
+      "risk": "Critical",
+      "protected": true,
+      "dependsOn": [],
+      "neededBy": [],
+      "evidence": [
+        {
+          "id": "dd:com.android.inputdevices:0",
+          "claim": "Provides keyboard layouts for remotes and keyboards.",
+          "source": "Doctor Dudu review",
+          "licence": "Doctor Dudu - all rights reserved",
+          "provenance": "Standard Android component, described from general Android knowledge. Not tested on your box."
+        }
+      ]
+    },
+    {
+      "packageId": "com.android.keychain",
+      "label": "Key chain",
+      "purpose": "Stores security certificates used by apps and Wi-Fi.",
+      "whatYouLose": "Secure connections and some Wi-Fi networks can fail.",
+      "risk": "Critical",
+      "protected": true,
+      "dependsOn": [],
+      "neededBy": [],
+      "evidence": [
+        {
+          "id": "dd:com.android.keychain:0",
+          "claim": "Stores security certificates used by apps and Wi-Fi.",
+          "source": "Doctor Dudu review",
+          "licence": "Doctor Dudu - all rights reserved",
+          "provenance": "Standard Android component, described from general Android knowledge. Not tested on your box."
+        }
+      ]
+    },
+    {
+      "packageId": "com.android.location.fused",
+      "label": "Fused location",
+      "purpose": "Android's location provider.",
+      "whatYouLose": "Reported to cause a boot loop when switched off.",
+      "risk": "Critical",
+      "protected": true,
+      "dependsOn": [],
+      "neededBy": [],
+      "evidence": [
+        {
+          "id": "tvs:com.android.location.fused:0",
+          "claim": "Listed as protected: switching it off is reported to cause a boot loop.",
+          "source": "TV Slim catalogue",
+          "licence": "Apache-2.0",
+          "provenance": "General entry in the TV Slim catalogue (not specific to the Mi Box). Summarised in Doctor Dudu's own words.",
+          "url": "https://github.com/jolabs40/TVSlim/blob/c7a7f468b74ea5e0e03ddb3be25db556494b869d/TVSlim/core/src/main/assets/catalogue.json",
+          "revision": "c7a7f468b74ea5e0e03ddb3be25db556494b869d"
+        }
+      ]
+    },
+    {
+      "packageId": "com.android.tv.settings",
+      "label": "Settings app",
+      "purpose": "The Settings menu on the box.",
+      "whatYouLose": "You could not change any settings.",
+      "risk": "Critical",
+      "protected": true,
+      "dependsOn": [],
+      "neededBy": [],
+      "evidence": [
+        {
+          "id": "dd:com.android.tv.settings:0",
+          "claim": "The Settings menu on the box.",
+          "source": "Doctor Dudu review",
+          "licence": "Doctor Dudu - all rights reserved",
+          "provenance": "Standard Android component, described from general Android knowledge. Not tested on your box."
+        }
+      ]
+    },
+    {
+      "packageId": "com.android.bluetooth",
+      "label": "Bluetooth",
+      "purpose": "Bluetooth service. The Mi Box S remote connects over Bluetooth.",
+      "whatYouLose": "The remote and other Bluetooth devices stop working.",
+      "risk": "Critical",
+      "protected": true,
+      "dependsOn": [],
+      "neededBy": [],
+      "evidence": [
+        {
+          "id": "dd:com.android.bluetooth:0",
+          "claim": "Bluetooth service. The Mi Box S remote connects over Bluetooth.",
+          "source": "Doctor Dudu review",
+          "licence": "Doctor Dudu - all rights reserved",
+          "provenance": "Standard Android component, described from general Android knowledge. Not tested on your box."
+        }
+      ]
+    },
+    {
+      "packageId": "com.android.packageinstaller",
+      "label": "Package installer",
+      "purpose": "Installs and removes apps.",
+      "whatYouLose": "Apps cannot be installed or removed.",
+      "risk": "Critical",
+      "protected": true,
+      "dependsOn": [],
+      "neededBy": [],
+      "evidence": [
+        {
+          "id": "dd:com.android.packageinstaller:0",
+          "claim": "Installs and removes apps.",
+          "source": "Doctor Dudu review",
+          "licence": "Doctor Dudu - all rights reserved",
+          "provenance": "Standard Android component, described from general Android knowledge. Not tested on your box."
+        }
+      ]
+    },
+    {
+      "packageId": "com.android.certinstaller",
+      "label": "Certificate installer",
+      "purpose": "Installs security certificates.",
+      "whatYouLose": "Some secure Wi-Fi or app certificates cannot be installed.",
+      "risk": "Caution",
+      "protected": false,
+      "dependsOn": [],
+      "neededBy": [],
+      "evidence": [
+        {
+          "id": "dd:com.android.certinstaller:0",
+          "claim": "Installs security certificates.",
+          "source": "Doctor Dudu review",
+          "licence": "Doctor Dudu - all rights reserved",
+          "provenance": "Standard Android component, described from general Android knowledge. Not tested on your box."
+        }
+      ]
+    },
+    {
+      "packageId": "com.android.companiondevicemanager",
+      "label": "Companion devices",
+      "purpose": "Lets apps pair with nearby devices.",
+      "whatYouLose": "Some pairing features in apps may stop working.",
+      "risk": "Caution",
+      "protected": false,
+      "dependsOn": [],
+      "neededBy": [],
+      "evidence": [
+        {
+          "id": "dd:com.android.companiondevicemanager:0",
+          "claim": "Lets apps pair with nearby devices.",
+          "source": "Doctor Dudu review",
+          "licence": "Doctor Dudu - all rights reserved",
+          "provenance": "Standard Android component, described from general Android knowledge. Not tested on your box."
+        }
+      ]
+    },
+    {
+      "packageId": "com.android.captiveportallogin",
+      "label": "Wi-Fi sign-in pages",
+      "purpose": "Shows sign-in pages for hotel or guest Wi-Fi.",
+      "whatYouLose": "You could not join Wi-Fi networks that need a sign-in page.",
+      "risk": "Caution",
+      "protected": false,
+      "dependsOn": [],
+      "neededBy": [],
+      "evidence": [
+        {
+          "id": "dd:com.android.captiveportallogin:0",
+          "claim": "Shows sign-in pages for hotel or guest Wi-Fi.",
+          "source": "Doctor Dudu review",
+          "licence": "Doctor Dudu - all rights reserved",
+          "provenance": "Standard Android component, described from general Android knowledge. Not tested on your box."
+        }
+      ]
+    },
+    {
+      "packageId": "com.android.proxyhandler",
+      "label": "Proxy handler",
+      "purpose": "Applies network proxy settings.",
+      "whatYouLose": "Proxy settings stop working.",
+      "risk": "Caution",
+      "protected": false,
+      "dependsOn": [],
+      "neededBy": [],
+      "evidence": [
+        {
+          "id": "dd:com.android.proxyhandler:0",
+          "claim": "Applies network proxy settings.",
+          "source": "Doctor Dudu review",
+          "licence": "Doctor Dudu - all rights reserved",
+          "provenance": "Standard Android component, described from general Android knowledge. Not tested on your box."
+        }
+      ]
+    },
+    {
+      "packageId": "com.android.pacprocessor",
+      "label": "Proxy auto-config",
+      "purpose": "Reads automatic proxy configuration.",
+      "whatYouLose": "Automatic proxy settings stop working.",
+      "risk": "Caution",
+      "protected": false,
+      "dependsOn": [],
+      "neededBy": [],
+      "evidence": [
+        {
+          "id": "dd:com.android.pacprocessor:0",
+          "claim": "Reads automatic proxy configuration.",
+          "source": "Doctor Dudu review",
+          "licence": "Doctor Dudu - all rights reserved",
+          "provenance": "Standard Android component, described from general Android knowledge. Not tested on your box."
+        }
+      ]
+    },
+    {
+      "packageId": "com.android.vpndialogs",
+      "label": "VPN dialogs",
+      "purpose": "Shows VPN permission prompts.",
+      "whatYouLose": "VPN apps cannot ask for permission.",
+      "risk": "Caution",
+      "protected": false,
+      "dependsOn": [],
+      "neededBy": [],
+      "evidence": [
+        {
+          "id": "dd:com.android.vpndialogs:0",
+          "claim": "Shows VPN permission prompts.",
+          "source": "Doctor Dudu review",
+          "licence": "Doctor Dudu - all rights reserved",
+          "provenance": "Standard Android component, described from general Android knowledge. Not tested on your box."
+        }
+      ]
+    },
+    {
+      "packageId": "com.android.backupconfirm",
+      "label": "Backup confirmation",
+      "purpose": "Confirms full backup and restore requests.",
+      "whatYouLose": "Backup and restore over adb cannot be confirmed.",
+      "risk": "Caution",
+      "protected": false,
+      "dependsOn": [],
+      "neededBy": [],
+      "evidence": [
+        {
+          "id": "dd:com.android.backupconfirm:0",
+          "claim": "Confirms full backup and restore requests.",
+          "source": "Doctor Dudu review",
+          "licence": "Doctor Dudu - all rights reserved",
+          "provenance": "Standard Android component, described from general Android knowledge. Not tested on your box."
+        }
+      ]
+    },
+    {
+      "packageId": "com.android.sharedstoragebackup",
+      "label": "Shared storage backup",
+      "purpose": "Backs up shared storage during a full backup.",
+      "whatYouLose": "Full backups miss shared files.",
+      "risk": "Caution",
+      "protected": false,
+      "dependsOn": [],
+      "neededBy": [],
+      "evidence": [
+        {
+          "id": "dd:com.android.sharedstoragebackup:0",
+          "claim": "Backs up shared storage during a full backup.",
+          "source": "Doctor Dudu review",
+          "licence": "Doctor Dudu - all rights reserved",
+          "provenance": "Standard Android component, described from general Android knowledge. Not tested on your box."
+        }
+      ]
+    },
+    {
+      "packageId": "com.android.settings.intelligence",
+      "label": "Settings search",
+      "purpose": "Search and suggestions inside Settings.",
+      "whatYouLose": "Settings search stops working.",
+      "risk": "Caution",
+      "protected": false,
+      "dependsOn": [],
+      "neededBy": [],
+      "evidence": [
+        {
+          "id": "dd:com.android.settings.intelligence:0",
+          "claim": "Search and suggestions inside Settings.",
+          "source": "Doctor Dudu review",
+          "licence": "Doctor Dudu - all rights reserved",
+          "provenance": "Standard Android component, described from general Android knowledge. Not tested on your box."
+        }
+      ]
+    },
+    {
+      "packageId": "com.android.statementservice",
+      "label": "App link checker",
+      "purpose": "Verifies which app opens which web links.",
+      "whatYouLose": "Web links may open in the wrong app.",
+      "risk": "Caution",
+      "protected": false,
+      "dependsOn": [],
+      "neededBy": [],
+      "evidence": [
+        {
+          "id": "dd:com.android.statementservice:0",
+          "claim": "Verifies which app opens which web links.",
+          "source": "Doctor Dudu review",
+          "licence": "Doctor Dudu - all rights reserved",
+          "provenance": "Standard Android component, described from general Android knowledge. Not tested on your box."
+        }
+      ]
+    },
+    {
+      "packageId": "com.android.htmlviewer",
+      "label": "HTML viewer",
+      "purpose": "Shows legal notices and simple web pages in Settings.",
+      "whatYouLose": "Licence and legal screens may not open.",
+      "risk": "Caution",
+      "protected": false,
+      "dependsOn": [],
+      "neededBy": [],
+      "evidence": [
+        {
+          "id": "dd:com.android.htmlviewer:0",
+          "claim": "Shows legal notices and simple web pages in Settings.",
+          "source": "Doctor Dudu review",
+          "licence": "Doctor Dudu - all rights reserved",
+          "provenance": "Standard Android component, described from general Android knowledge. Not tested on your box."
+        }
+      ]
+    },
+    {
+      "packageId": "com.android.providers.calendar",
+      "label": "Calendar storage",
+      "purpose": "Stores calendar data for apps.",
+      "whatYouLose": "Calendar sync for any app stops.",
+      "risk": "Caution",
+      "protected": false,
+      "dependsOn": [],
+      "neededBy": [],
+      "evidence": [
+        {
+          "id": "dd:com.android.providers.calendar:0",
+          "claim": "Stores calendar data for apps.",
+          "source": "Doctor Dudu review",
+          "licence": "Doctor Dudu - all rights reserved",
+          "provenance": "Standard Android component, described from general Android knowledge. Not tested on your box."
+        }
+      ]
+    },
+    {
+      "packageId": "com.android.providers.contacts",
+      "label": "Contacts storage",
+      "purpose": "Stores contacts and account data.",
+      "whatYouLose": "Google account sync can misbehave.",
+      "risk": "Caution",
+      "protected": false,
+      "dependsOn": [],
+      "neededBy": [],
+      "evidence": [
+        {
+          "id": "dd:com.android.providers.contacts:0",
+          "claim": "Stores contacts and account data.",
+          "source": "Doctor Dudu review",
+          "licence": "Doctor Dudu - all rights reserved",
+          "provenance": "Standard Android component, described from general Android knowledge. Not tested on your box."
+        }
+      ]
+    },
+    {
+      "packageId": "com.android.providers.userdictionary",
+      "label": "Keyboard dictionary",
+      "purpose": "Stores words you add to the keyboard.",
+      "whatYouLose": "Keyboard learned words are lost.",
+      "risk": "Caution",
+      "protected": false,
+      "dependsOn": [],
+      "neededBy": [],
+      "evidence": [
+        {
+          "id": "dd:com.android.providers.userdictionary:0",
+          "claim": "Stores words you add to the keyboard.",
+          "source": "Doctor Dudu review",
+          "licence": "Doctor Dudu - all rights reserved",
+          "provenance": "Standard Android component, described from general Android knowledge. Not tested on your box."
+        }
+      ]
+    },
+    {
+      "packageId": "com.android.onetimeinitializer",
+      "label": "First-boot setup (Android)",
+      "purpose": "Runs once after the first start.",
+      "whatYouLose": "Nothing after setup is finished, as far as is known.",
+      "risk": "Optional",
+      "protected": false,
+      "dependsOn": [],
+      "neededBy": [],
+      "evidence": [
+        {
+          "id": "dd:com.android.onetimeinitializer:0",
+          "claim": "Runs only once after first start; no ongoing role is known.",
+          "source": "Doctor Dudu review",
+          "licence": "Doctor Dudu - all rights reserved",
+          "provenance": "Standard Android component, described from general Android knowledge. Not tested on your box."
+        }
+      ]
+    },
+    {
+      "packageId": "com.android.cts.ctsshim",
+      "label": "Compatibility test stub",
+      "purpose": "An empty placeholder used by Android's compatibility tests.",
+      "whatYouLose": "Nothing in normal use, as far as is reported.",
+      "risk": "Optional",
+      "protected": false,
+      "dependsOn": [],
+      "neededBy": [],
+      "evidence": [
+        {
+          "id": "tvs:com.android.cts.ctsshim:0",
+          "claim": "Described as an Android compatibility test stub with no use on a TV.",
+          "source": "TV Slim catalogue",
+          "licence": "Apache-2.0",
+          "provenance": "General entry in the TV Slim catalogue (not specific to the Mi Box). Summarised in Doctor Dudu's own words.",
+          "url": "https://github.com/jolabs40/TVSlim/blob/c7a7f468b74ea5e0e03ddb3be25db556494b869d/TVSlim/core/src/main/assets/catalogue.json",
+          "revision": "c7a7f468b74ea5e0e03ddb3be25db556494b869d"
+        }
+      ]
+    },
+    {
+      "packageId": "com.android.cts.priv.ctsshim",
+      "label": "Compatibility test stub (privileged)",
+      "purpose": "An empty privileged placeholder used by compatibility tests.",
+      "whatYouLose": "Nothing in normal use, as far as is reported.",
+      "risk": "Optional",
+      "protected": false,
+      "dependsOn": [],
+      "neededBy": [],
+      "evidence": [
+        {
+          "id": "tvs:com.android.cts.priv.ctsshim:0",
+          "claim": "Described as a privileged compatibility test stub with no use on a TV.",
+          "source": "TV Slim catalogue",
+          "licence": "Apache-2.0",
+          "provenance": "General entry in the TV Slim catalogue (not specific to the Mi Box). Summarised in Doctor Dudu's own words.",
+          "url": "https://github.com/jolabs40/TVSlim/blob/c7a7f468b74ea5e0e03ddb3be25db556494b869d/TVSlim/core/src/main/assets/catalogue.json",
+          "revision": "c7a7f468b74ea5e0e03ddb3be25db556494b869d"
+        }
+      ]
+    },
+    {
+      "packageId": "com.android.se",
+      "label": "Secure element",
+      "purpose": "Payment-chip (NFC) service. TVs have no such chip.",
+      "whatYouLose": "Nothing on a TV box, as far as is reported.",
+      "risk": "Optional",
+      "protected": false,
+      "dependsOn": [],
+      "neededBy": [],
+      "evidence": [
+        {
+          "id": "tvs:com.android.se:0",
+          "claim": "Secure element for NFC payments; TV hardware has none.",
+          "source": "TV Slim catalogue",
+          "licence": "Apache-2.0",
+          "provenance": "General entry in the TV Slim catalogue (not specific to the Mi Box). Summarised in Doctor Dudu's own words.",
+          "url": "https://github.com/jolabs40/TVSlim/blob/c7a7f468b74ea5e0e03ddb3be25db556494b869d/TVSlim/core/src/main/assets/catalogue.json",
+          "revision": "c7a7f468b74ea5e0e03ddb3be25db556494b869d"
+        }
+      ]
+    },
+    {
+      "packageId": "com.android.dreams.basic",
+      "label": "Basic screensavers",
+      "purpose": "Android's simple built-in screensavers (colours, clock).",
+      "whatYouLose": "Those simple screensavers.",
+      "risk": "Optional",
+      "protected": false,
+      "dependsOn": [],
+      "neededBy": [],
+      "evidence": [
+        {
+          "id": "tvs:com.android.dreams.basic:0",
+          "claim": "Basic Android screensavers.",
+          "source": "TV Slim catalogue",
+          "licence": "Apache-2.0",
+          "provenance": "General entry in the TV Slim catalogue (not specific to the Mi Box). Summarised in Doctor Dudu's own words.",
+          "url": "https://github.com/jolabs40/TVSlim/blob/c7a7f468b74ea5e0e03ddb3be25db556494b869d/TVSlim/core/src/main/assets/catalogue.json",
+          "revision": "c7a7f468b74ea5e0e03ddb3be25db556494b869d"
+        }
+      ]
+    },
+    {
+      "packageId": "com.android.wallpaperbackup",
+      "label": "Wallpaper backup",
+      "purpose": "Backs up the wallpaper to your Google account.",
+      "whatYouLose": "Wallpaper backup, which a TV box hardly uses.",
+      "risk": "Optional",
+      "protected": false,
+      "dependsOn": [],
+      "neededBy": [],
+      "evidence": [
+        {
+          "id": "tvs:com.android.wallpaperbackup:0",
+          "claim": "Backs up the wallpaper to the cloud.",
+          "source": "TV Slim catalogue",
+          "licence": "Apache-2.0",
+          "provenance": "General entry in the TV Slim catalogue (not specific to the Mi Box). Summarised in Doctor Dudu's own words.",
+          "url": "https://github.com/jolabs40/TVSlim/blob/c7a7f468b74ea5e0e03ddb3be25db556494b869d/TVSlim/core/src/main/assets/catalogue.json",
+          "revision": "c7a7f468b74ea5e0e03ddb3be25db556494b869d"
+        }
+      ]
+    },
+    {
+      "packageId": "com.android.printspooler",
+      "label": "Print service",
+      "purpose": "Android's printing service.",
+      "whatYouLose": "Printing from apps (rarely used on a TV).",
+      "risk": "Optional",
+      "protected": false,
+      "dependsOn": [],
+      "neededBy": [],
+      "evidence": [
+        {
+          "id": "cyt:com.android.printspooler:0",
+          "claim": "Switched off on this firmware with no reported side effects.",
+          "source": "CleanYourTV device notes (Xiaomi Mi Box S)",
+          "licence": "MIT",
+          "provenance": "Reported by the CleanYourTV project from five Mi Box S units on this firmware. Summarised in Doctor Dudu's own words; not yet confirmed by Doctor Dudu on your box.",
+          "url": "https://github.com/Gathin23/CleanYourTV/blob/3de030ded68a046cd45a79aab9e53fb031ce639b/examples/xiaomi-mi-box-s/debloat.txt",
+          "revision": "3de030ded68a046cd45a79aab9e53fb031ce639b",
+          "appliesToBuild": "Xiaomi/oneday/oneday:9/PI/3933:user/release-keys"
+        },
+        {
+          "id": "tvs:com.android.printspooler:1",
+          "claim": "Printing service, pointless on a TV.",
+          "source": "TV Slim catalogue",
+          "licence": "Apache-2.0",
+          "provenance": "General entry in the TV Slim catalogue (not specific to the Mi Box). Summarised in Doctor Dudu's own words.",
+          "url": "https://github.com/jolabs40/TVSlim/blob/c7a7f468b74ea5e0e03ddb3be25db556494b869d/TVSlim/core/src/main/assets/catalogue.json",
+          "revision": "c7a7f468b74ea5e0e03ddb3be25db556494b869d"
+        }
+      ]
+    },
+    {
+      "packageId": "com.android.camera2",
+      "label": "Camera",
+      "purpose": "Android's camera app. The box has no camera.",
+      "whatYouLose": "The camera app, which does nothing without a camera.",
+      "risk": "Optional",
+      "protected": false,
+      "dependsOn": [],
+      "neededBy": [],
+      "evidence": [
+        {
+          "id": "cyt:com.android.camera2:0",
+          "claim": "Switched off on Mi Box S units on this firmware with no reported side effects.",
+          "source": "CleanYourTV device notes (Xiaomi Mi Box S)",
+          "licence": "MIT",
+          "provenance": "Reported by the CleanYourTV project from five Mi Box S units on this firmware. Summarised in Doctor Dudu's own words; not yet confirmed by Doctor Dudu on your box.",
+          "url": "https://github.com/Gathin23/CleanYourTV/blob/3de030ded68a046cd45a79aab9e53fb031ce639b/examples/xiaomi-mi-box-s/debloat.txt",
+          "revision": "3de030ded68a046cd45a79aab9e53fb031ce639b",
+          "appliesToBuild": "Xiaomi/oneday/oneday:9/PI/3933:user/release-keys"
+        }
+      ]
+    },
+    {
+      "packageId": "com.google.android.gms",
+      "label": "Google Play services",
+      "purpose": "Core Google services: sign-in, updates, casting and much more.",
+      "whatYouLose": "Most Google features and many apps stop working.",
+      "risk": "Critical",
+      "protected": true,
+      "dependsOn": [],
+      "neededBy": [],
+      "evidence": [
+        {
+          "id": "tvs:com.google.android.gms:0",
+          "claim": "Listed as protected.",
+          "source": "TV Slim catalogue",
+          "licence": "Apache-2.0",
+          "provenance": "General entry in the TV Slim catalogue (not specific to the Mi Box). Summarised in Doctor Dudu's own words.",
+          "url": "https://github.com/jolabs40/TVSlim/blob/c7a7f468b74ea5e0e03ddb3be25db556494b869d/TVSlim/core/src/main/assets/catalogue.json",
+          "revision": "c7a7f468b74ea5e0e03ddb3be25db556494b869d"
+        }
+      ]
+    },
+    {
+      "packageId": "com.google.android.gsf",
+      "label": "Google Services Framework",
+      "purpose": "Google account and messaging plumbing.",
+      "whatYouLose": "Google sign-in and app updates break.",
+      "risk": "Critical",
+      "protected": true,
+      "dependsOn": [],
+      "neededBy": [],
+      "evidence": [
+        {
+          "id": "tvs:com.google.android.gsf:0",
+          "claim": "Listed as protected.",
+          "source": "TV Slim catalogue",
+          "licence": "Apache-2.0",
+          "provenance": "General entry in the TV Slim catalogue (not specific to the Mi Box). Summarised in Doctor Dudu's own words.",
+          "url": "https://github.com/jolabs40/TVSlim/blob/c7a7f468b74ea5e0e03ddb3be25db556494b869d/TVSlim/core/src/main/assets/catalogue.json",
+          "revision": "c7a7f468b74ea5e0e03ddb3be25db556494b869d"
+        }
+      ]
+    },
+    {
+      "packageId": "com.android.vending",
+      "label": "Google Play Store",
+      "purpose": "Installs and updates apps.",
+      "whatYouLose": "No app installs or updates.",
+      "risk": "Critical",
+      "protected": true,
+      "dependsOn": [],
+      "neededBy": [],
+      "evidence": [
+        {
+          "id": "tvs:com.android.vending:0",
+          "claim": "Listed as protected.",
+          "source": "TV Slim catalogue",
+          "licence": "Apache-2.0",
+          "provenance": "General entry in the TV Slim catalogue (not specific to the Mi Box). Summarised in Doctor Dudu's own words.",
+          "url": "https://github.com/jolabs40/TVSlim/blob/c7a7f468b74ea5e0e03ddb3be25db556494b869d/TVSlim/core/src/main/assets/catalogue.json",
+          "revision": "c7a7f468b74ea5e0e03ddb3be25db556494b869d"
+        }
+      ]
+    },
+    {
+      "packageId": "com.google.android.webview",
+      "label": "Android System WebView",
+      "purpose": "Shows web content inside apps.",
+      "whatYouLose": "Many apps fail to show sign-in pages or content.",
+      "risk": "Critical",
+      "protected": true,
+      "dependsOn": [],
+      "neededBy": [],
+      "evidence": [
+        {
+          "id": "dd:com.google.android.webview:0",
+          "claim": "Shows web content inside apps.",
+          "source": "Doctor Dudu review",
+          "licence": "Doctor Dudu - all rights reserved",
+          "provenance": "Standard Android component, described from general Android knowledge. Not tested on your box."
+        }
+      ]
+    },
+    {
+      "packageId": "com.google.android.inputmethod.latin",
+      "label": "On-screen keyboard (Gboard)",
+      "purpose": "The on-screen keyboard.",
+      "whatYouLose": "You could not type anything with the remote.",
+      "risk": "Critical",
+      "protected": true,
+      "dependsOn": [],
+      "neededBy": [],
+      "evidence": [
+        {
+          "id": "tvs:com.google.android.inputmethod.latin:0",
+          "claim": "Listed as protected.",
+          "source": "TV Slim catalogue",
+          "licence": "Apache-2.0",
+          "provenance": "General entry in the TV Slim catalogue (not specific to the Mi Box). Summarised in Doctor Dudu's own words.",
+          "url": "https://github.com/jolabs40/TVSlim/blob/c7a7f468b74ea5e0e03ddb3be25db556494b869d/TVSlim/core/src/main/assets/catalogue.json",
+          "revision": "c7a7f468b74ea5e0e03ddb3be25db556494b869d"
+        }
+      ]
+    },
+    {
+      "packageId": "com.google.android.packageinstaller",
+      "label": "Package installer (Google)",
+      "purpose": "Installs and removes apps.",
+      "whatYouLose": "Apps cannot be installed or removed.",
+      "risk": "Critical",
+      "protected": true,
+      "dependsOn": [],
+      "neededBy": [],
+      "evidence": [
+        {
+          "id": "dd:com.google.android.packageinstaller:0",
+          "claim": "Installs and removes apps.",
+          "source": "Doctor Dudu review",
+          "licence": "Doctor Dudu - all rights reserved",
+          "provenance": "Standard Android component, described from general Android knowledge. Not tested on your box."
+        }
+      ]
+    },
+    {
+      "packageId": "com.google.android.ext.services",
+      "label": "Android extension services",
+      "purpose": "Shared system services used by Android itself.",
+      "whatYouLose": "System features may break.",
+      "risk": "Critical",
+      "protected": true,
+      "dependsOn": [],
+      "neededBy": [],
+      "evidence": [
+        {
+          "id": "dd:com.google.android.ext.services:0",
+          "claim": "Shared system services used by Android itself.",
+          "source": "Doctor Dudu review",
+          "licence": "Doctor Dudu - all rights reserved",
+          "provenance": "Standard Android component, described from general Android knowledge. Not tested on your box."
+        }
+      ]
+    },
+    {
+      "packageId": "com.google.android.ext.shared",
+      "label": "Android extension library",
+      "purpose": "Shared system library used by apps.",
+      "whatYouLose": "Apps that use it may crash.",
+      "risk": "Critical",
+      "protected": true,
+      "dependsOn": [],
+      "neededBy": [],
+      "evidence": [
+        {
+          "id": "dd:com.google.android.ext.shared:0",
+          "claim": "Shared system library used by apps.",
+          "source": "Doctor Dudu review",
+          "licence": "Doctor Dudu - all rights reserved",
+          "provenance": "Standard Android component, described from general Android knowledge. Not tested on your box."
+        }
+      ]
+    },
+    {
+      "packageId": "com.google.android.tvlauncher",
+      "label": "Android TV Home",
+      "purpose": "The home screen this box uses.",
+      "whatYouLose": "The box would start to an empty screen. Doctor Dudu does not replace the home screen.",
+      "risk": "Critical",
+      "protected": true,
+      "dependsOn": [],
+      "neededBy": [],
+      "evidence": [
+        {
+          "id": "cyt:com.google.android.tvlauncher:0",
+          "claim": "This firmware uses it as the home screen. The source only removes it after installing a different home screen, which Doctor Dudu does not do.",
+          "source": "CleanYourTV device notes (Xiaomi Mi Box S)",
+          "licence": "MIT",
+          "provenance": "Reported by the CleanYourTV project from five Mi Box S units on this firmware. Summarised in Doctor Dudu's own words; not yet confirmed by Doctor Dudu on your box.",
+          "url": "https://github.com/Gathin23/CleanYourTV/blob/3de030ded68a046cd45a79aab9e53fb031ce639b/examples/xiaomi-mi-box-s/debloat.txt",
+          "revision": "3de030ded68a046cd45a79aab9e53fb031ce639b",
+          "appliesToBuild": "Xiaomi/oneday/oneday:9/PI/3933:user/release-keys"
+        },
+        {
+          "id": "tvs:com.google.android.tvlauncher:1",
+          "claim": "Switching it off with no other home screen leaves an empty screen.",
+          "source": "TV Slim catalogue",
+          "licence": "Apache-2.0",
+          "provenance": "General entry in the TV Slim catalogue (not specific to the Mi Box). Summarised in Doctor Dudu's own words.",
+          "url": "https://github.com/jolabs40/TVSlim/blob/c7a7f468b74ea5e0e03ddb3be25db556494b869d/TVSlim/core/src/main/assets/catalogue.json",
+          "revision": "c7a7f468b74ea5e0e03ddb3be25db556494b869d"
+        }
+      ]
+    },
+    {
+      "packageId": "com.google.android.tungsten.setupwraith",
+      "label": "Setup and remote pairing",
+      "purpose": "The first-setup wizard; also pairs the remote.",
+      "whatYouLose": "Remote pairing and recovery after a reset can fail.",
+      "risk": "Critical",
+      "protected": true,
+      "dependsOn": [],
+      "neededBy": [],
+      "evidence": [
+        {
+          "id": "cyt:com.google.android.tungsten.setupwraith:0",
+          "claim": "Leave alone on this firmware: it pairs the remote.",
+          "source": "CleanYourTV device notes (Xiaomi Mi Box S)",
+          "licence": "MIT",
+          "provenance": "Reported by the CleanYourTV project from five Mi Box S units on this firmware. Summarised in Doctor Dudu's own words; not yet confirmed by Doctor Dudu on your box.",
+          "url": "https://github.com/Gathin23/CleanYourTV/blob/3de030ded68a046cd45a79aab9e53fb031ce639b/examples/xiaomi-mi-box-s/debloat.txt",
+          "revision": "3de030ded68a046cd45a79aab9e53fb031ce639b",
+          "appliesToBuild": "Xiaomi/oneday/oneday:9/PI/3933:user/release-keys"
+        },
+        {
+          "id": "tvs:com.google.android.tungsten.setupwraith:1",
+          "claim": "Re-enable before any factory reset; known to break other TVs when off.",
+          "source": "TV Slim catalogue",
+          "licence": "Apache-2.0",
+          "provenance": "General entry in the TV Slim catalogue (not specific to the Mi Box). Summarised in Doctor Dudu's own words.",
+          "url": "https://github.com/jolabs40/TVSlim/blob/c7a7f468b74ea5e0e03ddb3be25db556494b869d/TVSlim/core/src/main/assets/catalogue.json",
+          "revision": "c7a7f468b74ea5e0e03ddb3be25db556494b869d"
+        }
+      ]
+    },
+    {
+      "packageId": "com.google.android.tv.remote.service",
+      "label": "Phone remote service",
+      "purpose": "Lets the Google TV / Android TV phone app work as a remote.",
+      "whatYouLose": "The phone remote app stops working.",
+      "risk": "Caution",
+      "protected": false,
+      "dependsOn": [],
+      "neededBy": [],
+      "evidence": [
+        {
+          "id": "cyt:com.google.android.tv.remote.service:0",
+          "claim": "Personal choice on this firmware: switching it off ends the phone-remote feature.",
+          "source": "CleanYourTV device notes (Xiaomi Mi Box S)",
+          "licence": "MIT",
+          "provenance": "Reported by the CleanYourTV project from five Mi Box S units on this firmware. Summarised in Doctor Dudu's own words; not yet confirmed by Doctor Dudu on your box.",
+          "url": "https://github.com/Gathin23/CleanYourTV/blob/3de030ded68a046cd45a79aab9e53fb031ce639b/examples/xiaomi-mi-box-s/debloat.txt",
+          "revision": "3de030ded68a046cd45a79aab9e53fb031ce639b",
+          "appliesToBuild": "Xiaomi/oneday/oneday:9/PI/3933:user/release-keys"
+        },
+        {
+          "id": "tvs:com.google.android.tv.remote.service:1",
+          "claim": "Listed as protected (remote control service).",
+          "source": "TV Slim catalogue",
+          "licence": "Apache-2.0",
+          "provenance": "General entry in the TV Slim catalogue (not specific to the Mi Box). Summarised in Doctor Dudu's own words.",
+          "url": "https://github.com/jolabs40/TVSlim/blob/c7a7f468b74ea5e0e03ddb3be25db556494b869d/TVSlim/core/src/main/assets/catalogue.json",
+          "revision": "c7a7f468b74ea5e0e03ddb3be25db556494b869d"
+        }
+      ]
+    },
+    {
+      "packageId": "com.google.android.tv.frameworkpackagestubs",
+      "label": "Framework stubs",
+      "purpose": "Placeholders that answer requests for apps a TV does not have.",
+      "whatYouLose": "Some apps may show errors instead of a clean message.",
+      "risk": "Caution",
+      "protected": false,
+      "dependsOn": [],
+      "neededBy": [],
+      "evidence": [
+        {
+          "id": "dd:com.google.android.tv.frameworkpackagestubs:0",
+          "claim": "Placeholder handlers for missing phone apps.",
+          "source": "Doctor Dudu review",
+          "licence": "Doctor Dudu - all rights reserved",
+          "provenance": "Standard Android component, described from general Android knowledge. Not tested on your box."
+        }
+      ]
+    },
+    {
+      "packageId": "com.google.android.backuptransport",
+      "label": "Google backup",
+      "purpose": "Backs up settings to your Google account.",
+      "whatYouLose": "Settings backup to your account.",
+      "risk": "Caution",
+      "protected": false,
+      "dependsOn": [],
+      "neededBy": [],
+      "evidence": [
+        {
+          "id": "dd:com.google.android.backuptransport:0",
+          "claim": "Sends Android backups to the Google account.",
+          "source": "Doctor Dudu review",
+          "licence": "Doctor Dudu - all rights reserved",
+          "provenance": "Standard Android component, described from general Android knowledge. Not tested on your box."
+        }
+      ]
+    },
+    {
+      "packageId": "com.google.android.syncadapters.contacts",
+      "label": "Contacts sync",
+      "purpose": "Syncs Google contacts.",
+      "whatYouLose": "Contacts sync; account features may complain.",
+      "risk": "Caution",
+      "protected": false,
+      "dependsOn": [],
+      "neededBy": [],
+      "evidence": [
+        {
+          "id": "dd:com.google.android.syncadapters.contacts:0",
+          "claim": "Syncs contacts for the Google account.",
+          "source": "Doctor Dudu review",
+          "licence": "Doctor Dudu - all rights reserved",
+          "provenance": "Standard Android component, described from general Android knowledge. Not tested on your box."
+        }
+      ]
+    },
+    {
+      "packageId": "com.google.android.syncadapters.calendar",
+      "label": "Calendar sync",
+      "purpose": "Syncs Google Calendar.",
+      "whatYouLose": "Calendar sync, which a TV box rarely uses.",
+      "risk": "Optional",
+      "protected": false,
+      "dependsOn": [],
+      "neededBy": [],
+      "evidence": [
+        {
+          "id": "tvs:com.google.android.syncadapters.calendar:0",
+          "claim": "Calendar synchronisation, rarely useful on a TV.",
+          "source": "TV Slim catalogue",
+          "licence": "Apache-2.0",
+          "provenance": "General entry in the TV Slim catalogue (not specific to the Mi Box). Summarised in Doctor Dudu's own words.",
+          "url": "https://github.com/jolabs40/TVSlim/blob/c7a7f468b74ea5e0e03ddb3be25db556494b869d/TVSlim/core/src/main/assets/catalogue.json",
+          "revision": "c7a7f468b74ea5e0e03ddb3be25db556494b869d"
+        }
+      ]
+    },
+    {
+      "packageId": "com.google.android.onetimeinitializer",
+      "label": "First-boot setup (Google)",
+      "purpose": "Runs once after the first start.",
+      "whatYouLose": "Nothing after setup is finished, as far as is reported.",
+      "risk": "Optional",
+      "protected": false,
+      "dependsOn": [],
+      "neededBy": [],
+      "evidence": [
+        {
+          "id": "tvs:com.google.android.onetimeinitializer:0",
+          "claim": "First-boot initialisation, already done.",
+          "source": "TV Slim catalogue",
+          "licence": "Apache-2.0",
+          "provenance": "General entry in the TV Slim catalogue (not specific to the Mi Box). Summarised in Doctor Dudu's own words.",
+          "url": "https://github.com/jolabs40/TVSlim/blob/c7a7f468b74ea5e0e03ddb3be25db556494b869d/TVSlim/core/src/main/assets/catalogue.json",
+          "revision": "c7a7f468b74ea5e0e03ddb3be25db556494b869d"
+        }
+      ]
+    },
+    {
+      "packageId": "com.google.android.partnersetup",
+      "label": "Partner setup",
+      "purpose": "Sets up partner (manufacturer) defaults and usage reporting.",
+      "whatYouLose": "Unclear: possibly partner defaults after a reset.",
+      "risk": "Optional",
+      "protected": false,
+      "dependsOn": [],
+      "neededBy": [],
+      "evidence": [
+        {
+          "id": "tvs:com.google.android.partnersetup:0",
+          "claim": "Sends usage statistics to the manufacturer.",
+          "source": "TV Slim catalogue",
+          "licence": "Apache-2.0",
+          "provenance": "General entry in the TV Slim catalogue (not specific to the Mi Box). Summarised in Doctor Dudu's own words.",
+          "url": "https://github.com/jolabs40/TVSlim/blob/c7a7f468b74ea5e0e03ddb3be25db556494b869d/TVSlim/core/src/main/assets/catalogue.json",
+          "revision": "c7a7f468b74ea5e0e03ddb3be25db556494b869d"
+        }
+      ]
+    },
+    {
+      "packageId": "com.google.android.feedback",
+      "label": "Google feedback",
+      "purpose": "Sends crash reports to Google.",
+      "whatYouLose": "Crash reports to Google.",
+      "risk": "Optional",
+      "protected": false,
+      "dependsOn": [],
+      "neededBy": [],
+      "evidence": [
+        {
+          "id": "cyt:com.google.android.feedback:0",
+          "claim": "Grouped with telemetry on this firmware and switched off with no reported side effects.",
+          "source": "CleanYourTV device notes (Xiaomi Mi Box S)",
+          "licence": "MIT",
+          "provenance": "Reported by the CleanYourTV project from five Mi Box S units on this firmware. Summarised in Doctor Dudu's own words; not yet confirmed by Doctor Dudu on your box.",
+          "url": "https://github.com/Gathin23/CleanYourTV/blob/3de030ded68a046cd45a79aab9e53fb031ce639b/examples/xiaomi-mi-box-s/debloat.txt",
+          "revision": "3de030ded68a046cd45a79aab9e53fb031ce639b",
+          "appliesToBuild": "Xiaomi/oneday/oneday:9/PI/3933:user/release-keys"
+        },
+        {
+          "id": "tvs:com.google.android.feedback:1",
+          "claim": "Automatic crash reporting to Google.",
+          "source": "TV Slim catalogue",
+          "licence": "Apache-2.0",
+          "provenance": "General entry in the TV Slim catalogue (not specific to the Mi Box). Summarised in Doctor Dudu's own words.",
+          "url": "https://github.com/jolabs40/TVSlim/blob/c7a7f468b74ea5e0e03ddb3be25db556494b869d/TVSlim/core/src/main/assets/catalogue.json",
+          "revision": "c7a7f468b74ea5e0e03ddb3be25db556494b869d"
+        }
+      ]
+    },
+    {
+      "packageId": "com.google.android.tv.bugreportsender",
+      "label": "Bug report sender",
+      "purpose": "Sends bug reports to Google.",
+      "whatYouLose": "Bug reports to Google.",
+      "risk": "Optional",
+      "protected": false,
+      "dependsOn": [],
+      "neededBy": [],
+      "evidence": [
+        {
+          "id": "cyt:com.google.android.tv.bugreportsender:0",
+          "claim": "Grouped with telemetry on this firmware and switched off with no reported side effects.",
+          "source": "CleanYourTV device notes (Xiaomi Mi Box S)",
+          "licence": "MIT",
+          "provenance": "Reported by the CleanYourTV project from five Mi Box S units on this firmware. Summarised in Doctor Dudu's own words; not yet confirmed by Doctor Dudu on your box.",
+          "url": "https://github.com/Gathin23/CleanYourTV/blob/3de030ded68a046cd45a79aab9e53fb031ce639b/examples/xiaomi-mi-box-s/debloat.txt",
+          "revision": "3de030ded68a046cd45a79aab9e53fb031ce639b",
+          "appliesToBuild": "Xiaomi/oneday/oneday:9/PI/3933:user/release-keys"
+        },
+        {
+          "id": "tvs:com.google.android.tv.bugreportsender:1",
+          "claim": "Sends the TV's bug reports to Google.",
+          "source": "TV Slim catalogue",
+          "licence": "Apache-2.0",
+          "provenance": "General entry in the TV Slim catalogue (not specific to the Mi Box). Summarised in Doctor Dudu's own words.",
+          "url": "https://github.com/jolabs40/TVSlim/blob/c7a7f468b74ea5e0e03ddb3be25db556494b869d/TVSlim/core/src/main/assets/catalogue.json",
+          "revision": "c7a7f468b74ea5e0e03ddb3be25db556494b869d"
+        }
+      ]
+    },
+    {
+      "packageId": "com.google.android.tvrecommendations",
+      "label": "Home-screen recommendations",
+      "purpose": "Fills the recommendation rows on the home screen.",
+      "whatYouLose": "Recommendation rows on the home screen stay empty.",
+      "risk": "Optional",
+      "protected": false,
+      "dependsOn": [],
+      "neededBy": [],
+      "evidence": [
+        {
+          "id": "cyt:com.google.android.tvrecommendations:0",
+          "claim": "Switched off on this firmware with no reported side effects besides empty rows.",
+          "source": "CleanYourTV device notes (Xiaomi Mi Box S)",
+          "licence": "MIT",
+          "provenance": "Reported by the CleanYourTV project from five Mi Box S units on this firmware. Summarised in Doctor Dudu's own words; not yet confirmed by Doctor Dudu on your box.",
+          "url": "https://github.com/Gathin23/CleanYourTV/blob/3de030ded68a046cd45a79aab9e53fb031ce639b/examples/xiaomi-mi-box-s/debloat.txt",
+          "revision": "3de030ded68a046cd45a79aab9e53fb031ce639b",
+          "appliesToBuild": "Xiaomi/oneday/oneday:9/PI/3933:user/release-keys"
+        },
+        {
+          "id": "tvs:com.google.android.tvrecommendations:1",
+          "claim": "Feeds the home screen's recommendation rows.",
+          "source": "TV Slim catalogue",
+          "licence": "Apache-2.0",
+          "provenance": "General entry in the TV Slim catalogue (not specific to the Mi Box). Summarised in Doctor Dudu's own words.",
+          "url": "https://github.com/jolabs40/TVSlim/blob/c7a7f468b74ea5e0e03ddb3be25db556494b869d/TVSlim/core/src/main/assets/catalogue.json",
+          "revision": "c7a7f468b74ea5e0e03ddb3be25db556494b869d"
+        }
+      ]
+    },
+    {
+      "packageId": "com.google.android.katniss",
+      "label": "Google Assistant / voice search",
+      "purpose": "Voice search from the remote's microphone button.",
+      "whatYouLose": "The microphone button stops working.",
+      "risk": "Caution",
+      "protected": false,
+      "dependsOn": [],
+      "neededBy": [],
+      "evidence": [
+        {
+          "id": "cyt:com.google.android.katniss:0",
+          "claim": "Personal choice on this firmware: switching it off stops the microphone button.",
+          "source": "CleanYourTV device notes (Xiaomi Mi Box S)",
+          "licence": "MIT",
+          "provenance": "Reported by the CleanYourTV project from five Mi Box S units on this firmware. Summarised in Doctor Dudu's own words; not yet confirmed by Doctor Dudu on your box.",
+          "url": "https://github.com/Gathin23/CleanYourTV/blob/3de030ded68a046cd45a79aab9e53fb031ce639b/examples/xiaomi-mi-box-s/debloat.txt",
+          "revision": "3de030ded68a046cd45a79aab9e53fb031ce639b",
+          "appliesToBuild": "Xiaomi/oneday/oneday:9/PI/3933:user/release-keys"
+        },
+        {
+          "id": "tvs:com.google.android.katniss:1",
+          "claim": "Voice search and commands through the remote microphone.",
+          "source": "TV Slim catalogue",
+          "licence": "Apache-2.0",
+          "provenance": "General entry in the TV Slim catalogue (not specific to the Mi Box). Summarised in Doctor Dudu's own words.",
+          "url": "https://github.com/jolabs40/TVSlim/blob/c7a7f468b74ea5e0e03ddb3be25db556494b869d/TVSlim/core/src/main/assets/catalogue.json",
+          "revision": "c7a7f468b74ea5e0e03ddb3be25db556494b869d"
+        }
+      ]
+    },
+    {
+      "packageId": "com.google.android.speech.pumpkin",
+      "label": "Voice commands engine",
+      "purpose": "Helps the Assistant understand voice commands.",
+      "whatYouLose": "Voice commands may stop working.",
+      "risk": "Caution",
+      "protected": false,
+      "dependsOn": [],
+      "neededBy": [],
+      "evidence": [
+        {
+          "id": "cyt:com.google.android.speech.pumpkin:0",
+          "claim": "Personal choice on this firmware, switched off together with voice search.",
+          "source": "CleanYourTV device notes (Xiaomi Mi Box S)",
+          "licence": "MIT",
+          "provenance": "Reported by the CleanYourTV project from five Mi Box S units on this firmware. Summarised in Doctor Dudu's own words; not yet confirmed by Doctor Dudu on your box.",
+          "url": "https://github.com/Gathin23/CleanYourTV/blob/3de030ded68a046cd45a79aab9e53fb031ce639b/examples/xiaomi-mi-box-s/debloat.txt",
+          "revision": "3de030ded68a046cd45a79aab9e53fb031ce639b",
+          "appliesToBuild": "Xiaomi/oneday/oneday:9/PI/3933:user/release-keys"
+        }
+      ]
+    },
+    {
+      "packageId": "com.google.android.tts",
+      "label": "Speech engine",
+      "purpose": "Reads text aloud for accessibility and apps.",
+      "whatYouLose": "Spoken feedback and read-aloud features.",
+      "risk": "Caution",
+      "protected": false,
+      "dependsOn": [],
+      "neededBy": [],
+      "evidence": [
+        {
+          "id": "tvs:com.google.android.tts:0",
+          "claim": "Only touch this if nobody uses spoken feedback.",
+          "source": "TV Slim catalogue",
+          "licence": "Apache-2.0",
+          "provenance": "General entry in the TV Slim catalogue (not specific to the Mi Box). Summarised in Doctor Dudu's own words.",
+          "url": "https://github.com/jolabs40/TVSlim/blob/c7a7f468b74ea5e0e03ddb3be25db556494b869d/TVSlim/core/src/main/assets/catalogue.json",
+          "revision": "c7a7f468b74ea5e0e03ddb3be25db556494b869d"
+        }
+      ]
+    },
+    {
+      "packageId": "com.google.android.marvin.talkback",
+      "label": "TalkBack screen reader",
+      "purpose": "Reads the screen aloud for people with low vision.",
+      "whatYouLose": "The screen reader. Keep it if anyone in the home relies on spoken menus.",
+      "risk": "Optional",
+      "protected": false,
+      "dependsOn": [],
+      "neededBy": [],
+      "evidence": [
+        {
+          "id": "cyt:com.google.android.marvin.talkback:0",
+          "claim": "Switched off on this firmware (it was not in use) with no reported side effects.",
+          "source": "CleanYourTV device notes (Xiaomi Mi Box S)",
+          "licence": "MIT",
+          "provenance": "Reported by the CleanYourTV project from five Mi Box S units on this firmware. Summarised in Doctor Dudu's own words; not yet confirmed by Doctor Dudu on your box.",
+          "url": "https://github.com/Gathin23/CleanYourTV/blob/3de030ded68a046cd45a79aab9e53fb031ce639b/examples/xiaomi-mi-box-s/debloat.txt",
+          "revision": "3de030ded68a046cd45a79aab9e53fb031ce639b",
+          "appliesToBuild": "Xiaomi/oneday/oneday:9/PI/3933:user/release-keys"
+        },
+        {
+          "id": "tvs:com.google.android.marvin.talkback:1",
+          "claim": "Only touch this if accessibility is unused.",
+          "source": "TV Slim catalogue",
+          "licence": "Apache-2.0",
+          "provenance": "General entry in the TV Slim catalogue (not specific to the Mi Box). Summarised in Doctor Dudu's own words.",
+          "url": "https://github.com/jolabs40/TVSlim/blob/c7a7f468b74ea5e0e03ddb3be25db556494b869d/TVSlim/core/src/main/assets/catalogue.json",
+          "revision": "c7a7f468b74ea5e0e03ddb3be25db556494b869d"
+        }
+      ]
+    },
+    {
+      "packageId": "com.google.android.apps.mediashell",
+      "label": "Chromecast built-in",
+      "purpose": "Lets phones and laptops cast to the TV.",
+      "whatYouLose": "Casting with Chromecast.",
+      "risk": "Caution",
+      "protected": false,
+      "dependsOn": [],
+      "neededBy": [],
+      "evidence": [
+        {
+          "id": "cyt:com.google.android.apps.mediashell:0",
+          "claim": "Personal choice on this firmware: switching it off ends Chromecast casting.",
+          "source": "CleanYourTV device notes (Xiaomi Mi Box S)",
+          "licence": "MIT",
+          "provenance": "Reported by the CleanYourTV project from five Mi Box S units on this firmware. Summarised in Doctor Dudu's own words; not yet confirmed by Doctor Dudu on your box.",
+          "url": "https://github.com/Gathin23/CleanYourTV/blob/3de030ded68a046cd45a79aab9e53fb031ce639b/examples/xiaomi-mi-box-s/debloat.txt",
+          "revision": "3de030ded68a046cd45a79aab9e53fb031ce639b",
+          "appliesToBuild": "Xiaomi/oneday/oneday:9/PI/3933:user/release-keys"
+        }
+      ]
+    },
+    {
+      "packageId": "com.google.android.backdrop",
+      "label": "Ambient screensaver",
+      "purpose": "The photo screensaver.",
+      "whatYouLose": "The screensaver. Choose a different screensaver first, or the box may show a blank screensaver.",
+      "risk": "Caution",
+      "protected": false,
+      "dependsOn": [],
+      "neededBy": [],
+      "evidence": [
+        {
+          "id": "cyt:com.google.android.backdrop:0",
+          "claim": "On this firmware it was only switched off after another screensaver had been chosen.",
+          "source": "CleanYourTV device notes (Xiaomi Mi Box S)",
+          "licence": "MIT",
+          "provenance": "Reported by the CleanYourTV project from five Mi Box S units on this firmware. Summarised in Doctor Dudu's own words; not yet confirmed by Doctor Dudu on your box.",
+          "url": "https://github.com/Gathin23/CleanYourTV/blob/3de030ded68a046cd45a79aab9e53fb031ce639b/examples/xiaomi-mi-box-s/debloat.txt",
+          "revision": "3de030ded68a046cd45a79aab9e53fb031ce639b",
+          "appliesToBuild": "Xiaomi/oneday/oneday:9/PI/3933:user/release-keys"
+        }
+      ]
+    },
+    {
+      "packageId": "com.google.android.tv",
+      "label": "Live Channels",
+      "purpose": "Google's app for live TV channels. This box has no tuner.",
+      "whatYouLose": "Live Channels. On remotes with a Live button, that button may then open the Play Store instead.",
+      "risk": "Optional",
+      "protected": false,
+      "dependsOn": [],
+      "neededBy": [],
+      "evidence": [
+        {
+          "id": "cyt:com.google.android.tv:0",
+          "claim": "Switched off on this firmware; on remotes with a Live button that button then opens a Play Store search.",
+          "source": "CleanYourTV device notes (Xiaomi Mi Box S)",
+          "licence": "MIT",
+          "provenance": "Reported by the CleanYourTV project from five Mi Box S units on this firmware. Summarised in Doctor Dudu's own words; not yet confirmed by Doctor Dudu on your box.",
+          "url": "https://github.com/Gathin23/CleanYourTV/blob/3de030ded68a046cd45a79aab9e53fb031ce639b/examples/xiaomi-mi-box-s/debloat.txt",
+          "revision": "3de030ded68a046cd45a79aab9e53fb031ce639b",
+          "appliesToBuild": "Xiaomi/oneday/oneday:9/PI/3933:user/release-keys"
+        }
+      ]
+    },
+    {
+      "packageId": "com.google.android.videos",
+      "label": "Google Play Movies & TV",
+      "purpose": "Google's film and TV store app.",
+      "whatYouLose": "That app.",
+      "risk": "Optional",
+      "protected": false,
+      "dependsOn": [],
+      "neededBy": [],
+      "evidence": [
+        {
+          "id": "cyt:com.google.android.videos:0",
+          "claim": "Switched off on Mi Box S units on this firmware with no reported side effects.",
+          "source": "CleanYourTV device notes (Xiaomi Mi Box S)",
+          "licence": "MIT",
+          "provenance": "Reported by the CleanYourTV project from five Mi Box S units on this firmware. Summarised in Doctor Dudu's own words; not yet confirmed by Doctor Dudu on your box.",
+          "url": "https://github.com/Gathin23/CleanYourTV/blob/3de030ded68a046cd45a79aab9e53fb031ce639b/examples/xiaomi-mi-box-s/debloat.txt",
+          "revision": "3de030ded68a046cd45a79aab9e53fb031ce639b",
+          "appliesToBuild": "Xiaomi/oneday/oneday:9/PI/3933:user/release-keys"
+        }
+      ]
+    },
+    {
+      "packageId": "com.google.android.play.games",
+      "label": "Google Play Games",
+      "purpose": "Google's games hub.",
+      "whatYouLose": "Games that need a Play Games sign-in may stop working.",
+      "risk": "Optional",
+      "protected": false,
+      "dependsOn": [],
+      "neededBy": [],
+      "evidence": [
+        {
+          "id": "cyt:com.google.android.play.games:0",
+          "claim": "Switched off on Mi Box S units on this firmware with no reported side effects.",
+          "source": "CleanYourTV device notes (Xiaomi Mi Box S)",
+          "licence": "MIT",
+          "provenance": "Reported by the CleanYourTV project from five Mi Box S units on this firmware. Summarised in Doctor Dudu's own words; not yet confirmed by Doctor Dudu on your box.",
+          "url": "https://github.com/Gathin23/CleanYourTV/blob/3de030ded68a046cd45a79aab9e53fb031ce639b/examples/xiaomi-mi-box-s/debloat.txt",
+          "revision": "3de030ded68a046cd45a79aab9e53fb031ce639b",
+          "appliesToBuild": "Xiaomi/oneday/oneday:9/PI/3933:user/release-keys"
+        },
+        {
+          "id": "tvs:com.google.android.play.games:1",
+          "claim": "Games needing a Play Games sign-in stop working.",
+          "source": "TV Slim catalogue",
+          "licence": "Apache-2.0",
+          "provenance": "General entry in the TV Slim catalogue (not specific to the Mi Box). Summarised in Doctor Dudu's own words.",
+          "url": "https://github.com/jolabs40/TVSlim/blob/c7a7f468b74ea5e0e03ddb3be25db556494b869d/TVSlim/core/src/main/assets/catalogue.json",
+          "revision": "c7a7f468b74ea5e0e03ddb3be25db556494b869d"
+        }
+      ]
+    },
+    {
+      "packageId": "com.google.android.youtube.tvmusic",
+      "label": "YouTube Music",
+      "purpose": "The YouTube Music app.",
+      "whatYouLose": "That app.",
+      "risk": "Optional",
+      "protected": false,
+      "dependsOn": [],
+      "neededBy": [],
+      "evidence": [
+        {
+          "id": "cyt:com.google.android.youtube.tvmusic:0",
+          "claim": "Switched off on Mi Box S units on this firmware with no reported side effects.",
+          "source": "CleanYourTV device notes (Xiaomi Mi Box S)",
+          "licence": "MIT",
+          "provenance": "Reported by the CleanYourTV project from five Mi Box S units on this firmware. Summarised in Doctor Dudu's own words; not yet confirmed by Doctor Dudu on your box.",
+          "url": "https://github.com/Gathin23/CleanYourTV/blob/3de030ded68a046cd45a79aab9e53fb031ce639b/examples/xiaomi-mi-box-s/debloat.txt",
+          "revision": "3de030ded68a046cd45a79aab9e53fb031ce639b",
+          "appliesToBuild": "Xiaomi/oneday/oneday:9/PI/3933:user/release-keys"
+        }
+      ]
+    },
+    {
+      "packageId": "com.google.android.youtube.tv",
+      "label": "YouTube",
+      "purpose": "The YouTube app.",
+      "whatYouLose": "YouTube on the TV, and casting YouTube from a phone.",
+      "risk": "Optional",
+      "protected": false,
+      "dependsOn": [],
+      "neededBy": [],
+      "evidence": [
+        {
+          "id": "tvs:com.google.android.youtube.tv:0",
+          "claim": "Casting YouTube from a phone stops working without it.",
+          "source": "TV Slim catalogue",
+          "licence": "Apache-2.0",
+          "provenance": "General entry in the TV Slim catalogue (not specific to the Mi Box). Summarised in Doctor Dudu's own words.",
+          "url": "https://github.com/jolabs40/TVSlim/blob/c7a7f468b74ea5e0e03ddb3be25db556494b869d/TVSlim/core/src/main/assets/catalogue.json",
+          "revision": "c7a7f468b74ea5e0e03ddb3be25db556494b869d"
+        }
+      ]
+    },
+    {
+      "packageId": "com.google.android.sss.authbridge",
+      "label": "Google sign-in bridge",
+      "purpose": "Part of Google sign-in on TV devices.",
+      "whatYouLose": "Unclear: possibly some Google sign-ins.",
+      "risk": "Unknown",
+      "protected": false,
+      "dependsOn": [],
+      "neededBy": [],
+      "evidence": [
+        {
+          "id": "dd:com.google.android.sss.authbridge:0",
+          "claim": "Appears to be part of Google sign-in; its exact role on this box is not established.",
+          "source": "Doctor Dudu review",
+          "licence": "Doctor Dudu - all rights reserved",
+          "provenance": "Standard Android component, described from general Android knowledge. Not tested on your box."
+        }
+      ]
+    },
+    {
+      "packageId": "com.xiaomi.android.tvsetup.partnercustomizer",
+      "label": "Remote shortcut buttons",
+      "purpose": "Handles the remote's shortcut buttons and part of remote pairing.",
+      "whatYouLose": "Remote buttons, pairing or system features may stop working.",
+      "risk": "Critical",
+      "protected": true,
+      "dependsOn": [],
+      "neededBy": [],
+      "evidence": [
+        {
+          "id": "cyt:com.xiaomi.android.tvsetup.partnercustomizer:0",
+          "claim": "Leave alone on this firmware.",
+          "source": "CleanYourTV device notes (Xiaomi Mi Box S)",
+          "licence": "MIT",
+          "provenance": "Reported by the CleanYourTV project from five Mi Box S units on this firmware. Summarised in Doctor Dudu's own words; not yet confirmed by Doctor Dudu on your box.",
+          "url": "https://github.com/Gathin23/CleanYourTV/blob/3de030ded68a046cd45a79aab9e53fb031ce639b/examples/xiaomi-mi-box-s/debloat.txt",
+          "revision": "3de030ded68a046cd45a79aab9e53fb031ce639b",
+          "appliesToBuild": "Xiaomi/oneday/oneday:9/PI/3933:user/release-keys"
+        },
+        {
+          "id": "tvs:com.xiaomi.android.tvsetup.partnercustomizer:1",
+          "claim": "Listed as protected.",
+          "source": "TV Slim catalogue",
+          "licence": "Apache-2.0",
+          "provenance": "General entry in the TV Slim catalogue (not specific to the Mi Box). Summarised in Doctor Dudu's own words.",
+          "url": "https://github.com/jolabs40/TVSlim/blob/c7a7f468b74ea5e0e03ddb3be25db556494b869d/TVSlim/core/src/main/assets/catalogue.json",
+          "revision": "c7a7f468b74ea5e0e03ddb3be25db556494b869d"
+        }
+      ]
+    },
+    {
+      "packageId": "mitv.service",
+      "label": "Xiaomi TV service",
+      "purpose": "Xiaomi's always-running platform service.",
+      "whatYouLose": "Remote buttons, pairing or system features may stop working.",
+      "risk": "Critical",
+      "protected": true,
+      "dependsOn": [],
+      "neededBy": [],
+      "evidence": [
+        {
+          "id": "cyt:mitv.service:0",
+          "claim": "Leave alone on this firmware.",
+          "source": "CleanYourTV device notes (Xiaomi Mi Box S)",
+          "licence": "MIT",
+          "provenance": "Reported by the CleanYourTV project from five Mi Box S units on this firmware. Summarised in Doctor Dudu's own words; not yet confirmed by Doctor Dudu on your box.",
+          "url": "https://github.com/Gathin23/CleanYourTV/blob/3de030ded68a046cd45a79aab9e53fb031ce639b/examples/xiaomi-mi-box-s/debloat.txt",
+          "revision": "3de030ded68a046cd45a79aab9e53fb031ce639b",
+          "appliesToBuild": "Xiaomi/oneday/oneday:9/PI/3933:user/release-keys"
+        },
+        {
+          "id": "tvs:mitv.service:1",
+          "claim": "Listed as protected.",
+          "source": "TV Slim catalogue",
+          "licence": "Apache-2.0",
+          "provenance": "General entry in the TV Slim catalogue (not specific to the Mi Box). Summarised in Doctor Dudu's own words.",
+          "url": "https://github.com/jolabs40/TVSlim/blob/c7a7f468b74ea5e0e03ddb3be25db556494b869d/TVSlim/core/src/main/assets/catalogue.json",
+          "revision": "c7a7f468b74ea5e0e03ddb3be25db556494b869d"
+        }
+      ]
+    },
+    {
+      "packageId": "com.xiaomi.mitv.res",
+      "label": "Xiaomi resources",
+      "purpose": "Shared system resources for Xiaomi's software.",
+      "whatYouLose": "System screens may break.",
+      "risk": "Critical",
+      "protected": true,
+      "dependsOn": [],
+      "neededBy": [],
+      "evidence": [
+        {
+          "id": "tvs:com.xiaomi.mitv.res:0",
+          "claim": "Listed as protected (shared system resources).",
+          "source": "TV Slim catalogue",
+          "licence": "Apache-2.0",
+          "provenance": "General entry in the TV Slim catalogue (not specific to the Mi Box). Summarised in Doctor Dudu's own words.",
+          "url": "https://github.com/jolabs40/TVSlim/blob/c7a7f468b74ea5e0e03ddb3be25db556494b869d/TVSlim/core/src/main/assets/catalogue.json",
+          "revision": "c7a7f468b74ea5e0e03ddb3be25db556494b869d"
+        }
+      ]
+    },
+    {
+      "packageId": "com.droidlogic",
+      "label": "Amlogic system",
+      "purpose": "Part of the box's chip (Amlogic) system software, including Bluetooth.",
+      "whatYouLose": "Core features such as the Bluetooth remote may stop working.",
+      "risk": "Critical",
+      "protected": true,
+      "dependsOn": [],
+      "neededBy": [],
+      "evidence": [
+        {
+          "id": "cyt:com.droidlogic:0",
+          "claim": "Leave alone on this firmware (Amlogic system, Bluetooth).",
+          "source": "CleanYourTV device notes (Xiaomi Mi Box S)",
+          "licence": "MIT",
+          "provenance": "Reported by the CleanYourTV project from five Mi Box S units on this firmware. Summarised in Doctor Dudu's own words; not yet confirmed by Doctor Dudu on your box.",
+          "url": "https://github.com/Gathin23/CleanYourTV/blob/3de030ded68a046cd45a79aab9e53fb031ce639b/examples/xiaomi-mi-box-s/debloat.txt",
+          "revision": "3de030ded68a046cd45a79aab9e53fb031ce639b",
+          "appliesToBuild": "Xiaomi/oneday/oneday:9/PI/3933:user/release-keys"
+        }
+      ]
+    },
+    {
+      "packageId": "com.droidlogic.ble",
+      "label": "Amlogic Bluetooth",
+      "purpose": "Part of the box's chip (Amlogic) system software, including Bluetooth.",
+      "whatYouLose": "Core features such as the Bluetooth remote may stop working.",
+      "risk": "Critical",
+      "protected": true,
+      "dependsOn": [],
+      "neededBy": [],
+      "evidence": [
+        {
+          "id": "cyt:com.droidlogic.ble:0",
+          "claim": "Leave alone on this firmware (Amlogic system, Bluetooth).",
+          "source": "CleanYourTV device notes (Xiaomi Mi Box S)",
+          "licence": "MIT",
+          "provenance": "Reported by the CleanYourTV project from five Mi Box S units on this firmware. Summarised in Doctor Dudu's own words; not yet confirmed by Doctor Dudu on your box.",
+          "url": "https://github.com/Gathin23/CleanYourTV/blob/3de030ded68a046cd45a79aab9e53fb031ce639b/examples/xiaomi-mi-box-s/debloat.txt",
+          "revision": "3de030ded68a046cd45a79aab9e53fb031ce639b",
+          "appliesToBuild": "Xiaomi/oneday/oneday:9/PI/3933:user/release-keys"
+        }
+      ]
+    },
+    {
+      "packageId": "com.droidlogic.overlay",
+      "label": "Amlogic system overlay",
+      "purpose": "Part of the box's chip (Amlogic) system software, including Bluetooth.",
+      "whatYouLose": "Core features such as the Bluetooth remote may stop working.",
+      "risk": "Critical",
+      "protected": true,
+      "dependsOn": [],
+      "neededBy": [],
+      "evidence": [
+        {
+          "id": "cyt:com.droidlogic.overlay:0",
+          "claim": "Leave alone on this firmware (Amlogic system, Bluetooth).",
+          "source": "CleanYourTV device notes (Xiaomi Mi Box S)",
+          "licence": "MIT",
+          "provenance": "Reported by the CleanYourTV project from five Mi Box S units on this firmware. Summarised in Doctor Dudu's own words; not yet confirmed by Doctor Dudu on your box.",
+          "url": "https://github.com/Gathin23/CleanYourTV/blob/3de030ded68a046cd45a79aab9e53fb031ce639b/examples/xiaomi-mi-box-s/debloat.txt",
+          "revision": "3de030ded68a046cd45a79aab9e53fb031ce639b",
+          "appliesToBuild": "Xiaomi/oneday/oneday:9/PI/3933:user/release-keys"
+        }
+      ]
+    },
+    {
+      "packageId": "com.miui.tv.analytics",
+      "label": "Xiaomi analytics",
+      "purpose": "Collects logs and app-usage data for Xiaomi.",
+      "whatYouLose": "Usage reporting to Xiaomi.",
+      "risk": "Optional",
+      "protected": false,
+      "dependsOn": [],
+      "neededBy": [],
+      "evidence": [
+        {
+          "id": "cyt:com.miui.tv.analytics:0",
+          "claim": "Xiaomi telemetry: reads logs and app usage. Switched off on this firmware with no reported side effects.",
+          "source": "CleanYourTV device notes (Xiaomi Mi Box S)",
+          "licence": "MIT",
+          "provenance": "Reported by the CleanYourTV project from five Mi Box S units on this firmware. Summarised in Doctor Dudu's own words; not yet confirmed by Doctor Dudu on your box.",
+          "url": "https://github.com/Gathin23/CleanYourTV/blob/3de030ded68a046cd45a79aab9e53fb031ce639b/examples/xiaomi-mi-box-s/debloat.txt",
+          "revision": "3de030ded68a046cd45a79aab9e53fb031ce639b",
+          "appliesToBuild": "Xiaomi/oneday/oneday:9/PI/3933:user/release-keys"
+        }
+      ]
+    },
+    {
+      "packageId": "tv.alphonso.alphonso_eula",
+      "label": "Alphonso ad tracking",
+      "purpose": "Advertising and viewing-habit tracking (Alphonso).",
+      "whatYouLose": "Ad tracking.",
+      "risk": "Optional",
+      "protected": false,
+      "dependsOn": [],
+      "neededBy": [],
+      "evidence": [
+        {
+          "id": "cyt:tv.alphonso.alphonso_eula:0",
+          "claim": "Ad tracking that reads app-usage statistics. Switched off on this firmware with no reported side effects.",
+          "source": "CleanYourTV device notes (Xiaomi Mi Box S)",
+          "licence": "MIT",
+          "provenance": "Reported by the CleanYourTV project from five Mi Box S units on this firmware. Summarised in Doctor Dudu's own words; not yet confirmed by Doctor Dudu on your box.",
+          "url": "https://github.com/Gathin23/CleanYourTV/blob/3de030ded68a046cd45a79aab9e53fb031ce639b/examples/xiaomi-mi-box-s/debloat.txt",
+          "revision": "3de030ded68a046cd45a79aab9e53fb031ce639b",
+          "appliesToBuild": "Xiaomi/oneday/oneday:9/PI/3933:user/release-keys"
+        }
+      ]
+    },
+    {
+      "packageId": "com.xiaomi.mitv.updateservice",
+      "label": "Xiaomi update service",
+      "purpose": "Delivers Xiaomi firmware updates and can install apps.",
+      "whatYouLose": "Firmware updates. Note: while it runs, it can switch PatchWall back on a few minutes after PatchWall is switched off.",
+      "risk": "Caution",
+      "protected": false,
+      "dependsOn": [
+        {
+          "packageId": "com.mitv.download.service",
+          "reason": "Downloads updates through it."
+        }
+      ],
+      "neededBy": [],
+      "evidence": [
+        {
+          "id": "cyt:com.xiaomi.mitv.updateservice:0",
+          "claim": "Delivers firmware and PatchWall updates; on this firmware it re-installed PatchWall about three minutes after PatchWall was switched off.",
+          "source": "CleanYourTV device notes (Xiaomi Mi Box S)",
+          "licence": "MIT",
+          "provenance": "Reported by the CleanYourTV project from five Mi Box S units on this firmware. Summarised in Doctor Dudu's own words; not yet confirmed by Doctor Dudu on your box.",
+          "url": "https://github.com/Gathin23/CleanYourTV/blob/3de030ded68a046cd45a79aab9e53fb031ce639b/examples/xiaomi-mi-box-s/debloat.txt",
+          "revision": "3de030ded68a046cd45a79aab9e53fb031ce639b",
+          "appliesToBuild": "Xiaomi/oneday/oneday:9/PI/3933:user/release-keys"
+        },
+        {
+          "id": "tvs:com.xiaomi.mitv.updateservice:1",
+          "claim": "Without it there are no more system updates.",
+          "source": "TV Slim catalogue",
+          "licence": "Apache-2.0",
+          "provenance": "General entry in the TV Slim catalogue (not specific to the Mi Box). Summarised in Doctor Dudu's own words.",
+          "url": "https://github.com/jolabs40/TVSlim/blob/c7a7f468b74ea5e0e03ddb3be25db556494b869d/TVSlim/core/src/main/assets/catalogue.json",
+          "revision": "c7a7f468b74ea5e0e03ddb3be25db556494b869d"
+        }
+      ]
+    },
+    {
+      "packageId": "com.mitv.download.service",
+      "label": "Xiaomi download helper",
+      "purpose": "Downloads files for Xiaomi's update service.",
+      "whatYouLose": "Xiaomi updates and downloads.",
+      "risk": "Caution",
+      "protected": false,
+      "dependsOn": [],
+      "neededBy": [
+        {
+          "packageId": "com.xiaomi.mitv.updateservice",
+          "reason": "Downloads updates through it."
+        }
+      ],
+      "evidence": [
+        {
+          "id": "cyt:com.mitv.download.service:0",
+          "claim": "The update service's download helper on this firmware.",
+          "source": "CleanYourTV device notes (Xiaomi Mi Box S)",
+          "licence": "MIT",
+          "provenance": "Reported by the CleanYourTV project from five Mi Box S units on this firmware. Summarised in Doctor Dudu's own words; not yet confirmed by Doctor Dudu on your box.",
+          "url": "https://github.com/Gathin23/CleanYourTV/blob/3de030ded68a046cd45a79aab9e53fb031ce639b/examples/xiaomi-mi-box-s/debloat.txt",
+          "revision": "3de030ded68a046cd45a79aab9e53fb031ce639b",
+          "appliesToBuild": "Xiaomi/oneday/oneday:9/PI/3933:user/release-keys"
+        }
+      ]
+    },
+    {
+      "packageId": "com.mitv.tvhome.atv",
+      "label": "PatchWall",
+      "purpose": "Xiaomi's content launcher with promoted rows. Not the home screen on this box.",
+      "whatYouLose": "PatchWall. The update service may switch it back on unless that is off too.",
+      "risk": "Optional",
+      "protected": false,
+      "dependsOn": [],
+      "neededBy": [],
+      "evidence": [
+        {
+          "id": "cyt:com.mitv.tvhome.atv:0",
+          "claim": "Switched off on this firmware; it stayed off only once the Xiaomi update service was also off.",
+          "source": "CleanYourTV device notes (Xiaomi Mi Box S)",
+          "licence": "MIT",
+          "provenance": "Reported by the CleanYourTV project from five Mi Box S units on this firmware. Summarised in Doctor Dudu's own words; not yet confirmed by Doctor Dudu on your box.",
+          "url": "https://github.com/Gathin23/CleanYourTV/blob/3de030ded68a046cd45a79aab9e53fb031ce639b/examples/xiaomi-mi-box-s/debloat.txt",
+          "revision": "3de030ded68a046cd45a79aab9e53fb031ce639b",
+          "appliesToBuild": "Xiaomi/oneday/oneday:9/PI/3933:user/release-keys"
+        },
+        {
+          "id": "tvs:com.mitv.tvhome.atv:1",
+          "claim": "Xiaomi's own launcher, unused while another home screen is active.",
+          "source": "TV Slim catalogue",
+          "licence": "Apache-2.0",
+          "provenance": "General entry in the TV Slim catalogue (not specific to the Mi Box). Summarised in Doctor Dudu's own words.",
+          "url": "https://github.com/jolabs40/TVSlim/blob/c7a7f468b74ea5e0e03ddb3be25db556494b869d/TVSlim/core/src/main/assets/catalogue.json",
+          "revision": "c7a7f468b74ea5e0e03ddb3be25db556494b869d"
+        }
+      ]
+    },
+    {
+      "packageId": "com.mitv.tvhome.michannel",
+      "label": "Mi Channel rows",
+      "purpose": "Xiaomi promotion rows on the home screen.",
+      "whatYouLose": "Those promotion rows.",
+      "risk": "Optional",
+      "protected": false,
+      "dependsOn": [],
+      "neededBy": [],
+      "evidence": [
+        {
+          "id": "cyt:com.mitv.tvhome.michannel:0",
+          "claim": "Switched off on this firmware with no reported side effects.",
+          "source": "CleanYourTV device notes (Xiaomi Mi Box S)",
+          "licence": "MIT",
+          "provenance": "Reported by the CleanYourTV project from five Mi Box S units on this firmware. Summarised in Doctor Dudu's own words; not yet confirmed by Doctor Dudu on your box.",
+          "url": "https://github.com/Gathin23/CleanYourTV/blob/3de030ded68a046cd45a79aab9e53fb031ce639b/examples/xiaomi-mi-box-s/debloat.txt",
+          "revision": "3de030ded68a046cd45a79aab9e53fb031ce639b",
+          "appliesToBuild": "Xiaomi/oneday/oneday:9/PI/3933:user/release-keys"
+        },
+        {
+          "id": "tvs:com.mitv.tvhome.michannel:1",
+          "claim": "Recommendation and promotion rows from Xiaomi.",
+          "source": "TV Slim catalogue",
+          "licence": "Apache-2.0",
+          "provenance": "General entry in the TV Slim catalogue (not specific to the Mi Box). Summarised in Doctor Dudu's own words.",
+          "url": "https://github.com/jolabs40/TVSlim/blob/c7a7f468b74ea5e0e03ddb3be25db556494b869d/TVSlim/core/src/main/assets/catalogue.json",
+          "revision": "c7a7f468b74ea5e0e03ddb3be25db556494b869d"
+        }
+      ]
+    },
+    {
+      "packageId": "com.xm.webcontent",
+      "label": "Xiaomi web promotions",
+      "purpose": "Xiaomi web promotional content.",
+      "whatYouLose": "Xiaomi promotions.",
+      "risk": "Optional",
+      "protected": false,
+      "dependsOn": [],
+      "neededBy": [],
+      "evidence": [
+        {
+          "id": "cyt:com.xm.webcontent:0",
+          "claim": "Switched off on this firmware with no reported side effects.",
+          "source": "CleanYourTV device notes (Xiaomi Mi Box S)",
+          "licence": "MIT",
+          "provenance": "Reported by the CleanYourTV project from five Mi Box S units on this firmware. Summarised in Doctor Dudu's own words; not yet confirmed by Doctor Dudu on your box.",
+          "url": "https://github.com/Gathin23/CleanYourTV/blob/3de030ded68a046cd45a79aab9e53fb031ce639b/examples/xiaomi-mi-box-s/debloat.txt",
+          "revision": "3de030ded68a046cd45a79aab9e53fb031ce639b",
+          "appliesToBuild": "Xiaomi/oneday/oneday:9/PI/3933:user/release-keys"
+        }
+      ]
+    },
+    {
+      "packageId": "android.autoinstalls.config.xioami.mibox3",
+      "label": "Partner auto-installs",
+      "purpose": "Chooses apps the Play Store installs automatically on first start.",
+      "whatYouLose": "Automatic partner app installs. Turn it back on before a factory reset if you want the original apps.",
+      "risk": "Optional",
+      "protected": false,
+      "dependsOn": [],
+      "neededBy": [],
+      "evidence": [
+        {
+          "id": "cyt:android.autoinstalls.config.xioami.mibox3:0",
+          "claim": "Play auto-install of partner apps; switched off on this firmware with no reported side effects.",
+          "source": "CleanYourTV device notes (Xiaomi Mi Box S)",
+          "licence": "MIT",
+          "provenance": "Reported by the CleanYourTV project from five Mi Box S units on this firmware. Summarised in Doctor Dudu's own words; not yet confirmed by Doctor Dudu on your box.",
+          "url": "https://github.com/Gathin23/CleanYourTV/blob/3de030ded68a046cd45a79aab9e53fb031ce639b/examples/xiaomi-mi-box-s/debloat.txt",
+          "revision": "3de030ded68a046cd45a79aab9e53fb031ce639b",
+          "appliesToBuild": "Xiaomi/oneday/oneday:9/PI/3933:user/release-keys"
+        },
+        {
+          "id": "tvs:android.autoinstalls.config.xioami.mibox3:1",
+          "claim": "Re-enable before a factory reset to get the original app set.",
+          "source": "TV Slim catalogue",
+          "licence": "Apache-2.0",
+          "provenance": "General entry in the TV Slim catalogue (not specific to the Mi Box). Summarised in Doctor Dudu's own words.",
+          "url": "https://github.com/jolabs40/TVSlim/blob/c7a7f468b74ea5e0e03ddb3be25db556494b869d/TVSlim/core/src/main/assets/catalogue.json",
+          "revision": "c7a7f468b74ea5e0e03ddb3be25db556494b869d"
+        }
+      ]
+    },
+    {
+      "packageId": "com.mitv.milinkservice",
+      "label": "Mi cast (MiLink)",
+      "purpose": "Casting from Xiaomi phones.",
+      "whatYouLose": "Casting from Xiaomi phones. Chromecast is not affected.",
+      "risk": "Caution",
+      "protected": false,
+      "dependsOn": [
+        {
+          "packageId": "com.mitv.videoplayer",
+          "reason": "Plays cast videos through it."
+        }
+      ],
+      "neededBy": [],
+      "evidence": [
+        {
+          "id": "cyt:com.mitv.milinkservice:0",
+          "claim": "Personal choice on this firmware: switching it off ends Mi casting.",
+          "source": "CleanYourTV device notes (Xiaomi Mi Box S)",
+          "licence": "MIT",
+          "provenance": "Reported by the CleanYourTV project from five Mi Box S units on this firmware. Summarised in Doctor Dudu's own words; not yet confirmed by Doctor Dudu on your box.",
+          "url": "https://github.com/Gathin23/CleanYourTV/blob/3de030ded68a046cd45a79aab9e53fb031ce639b/examples/xiaomi-mi-box-s/debloat.txt",
+          "revision": "3de030ded68a046cd45a79aab9e53fb031ce639b",
+          "appliesToBuild": "Xiaomi/oneday/oneday:9/PI/3933:user/release-keys"
+        },
+        {
+          "id": "tvs:com.mitv.milinkservice:1",
+          "claim": "Ends casting from Xiaomi phones; Chromecast is unaffected.",
+          "source": "TV Slim catalogue",
+          "licence": "Apache-2.0",
+          "provenance": "General entry in the TV Slim catalogue (not specific to the Mi Box). Summarised in Doctor Dudu's own words.",
+          "url": "https://github.com/jolabs40/TVSlim/blob/c7a7f468b74ea5e0e03ddb3be25db556494b869d/TVSlim/core/src/main/assets/catalogue.json",
+          "revision": "c7a7f468b74ea5e0e03ddb3be25db556494b869d"
+        }
+      ]
+    },
+    {
+      "packageId": "com.mitv.videoplayer",
+      "label": "Mi video player",
+      "purpose": "Xiaomi's video player; Mi cast uses it.",
+      "whatYouLose": "The Xiaomi player and Mi casting. Another player (VLC, MX Player) can play your files.",
+      "risk": "Caution",
+      "protected": false,
+      "dependsOn": [],
+      "neededBy": [
+        {
+          "packageId": "com.mitv.milinkservice",
+          "reason": "Plays cast videos through it."
+        }
+      ],
+      "evidence": [
+        {
+          "id": "cyt:com.mitv.videoplayer:0",
+          "claim": "Used by MiLink on this firmware.",
+          "source": "CleanYourTV device notes (Xiaomi Mi Box S)",
+          "licence": "MIT",
+          "provenance": "Reported by the CleanYourTV project from five Mi Box S units on this firmware. Summarised in Doctor Dudu's own words; not yet confirmed by Doctor Dudu on your box.",
+          "url": "https://github.com/Gathin23/CleanYourTV/blob/3de030ded68a046cd45a79aab9e53fb031ce639b/examples/xiaomi-mi-box-s/debloat.txt",
+          "revision": "3de030ded68a046cd45a79aab9e53fb031ce639b",
+          "appliesToBuild": "Xiaomi/oneday/oneday:9/PI/3933:user/release-keys"
+        }
+      ]
+    },
+    {
+      "packageId": "com.amazon.amazonvideo.livingroom",
+      "label": "Prime Video",
+      "purpose": "Amazon's Prime Video app.",
+      "whatYouLose": "Prime Video. Keep it if you use it.",
+      "risk": "Optional",
+      "protected": false,
+      "dependsOn": [],
+      "neededBy": [],
+      "evidence": [
+        {
+          "id": "cyt:com.amazon.amazonvideo.livingroom:0",
+          "claim": "Switched off on Mi Box S units on this firmware with no reported side effects; kept where the owner uses it.",
+          "source": "CleanYourTV device notes (Xiaomi Mi Box S)",
+          "licence": "MIT",
+          "provenance": "Reported by the CleanYourTV project from five Mi Box S units on this firmware. Summarised in Doctor Dudu's own words; not yet confirmed by Doctor Dudu on your box.",
+          "url": "https://github.com/Gathin23/CleanYourTV/blob/3de030ded68a046cd45a79aab9e53fb031ce639b/examples/xiaomi-mi-box-s/debloat.txt",
+          "revision": "3de030ded68a046cd45a79aab9e53fb031ce639b",
+          "appliesToBuild": "Xiaomi/oneday/oneday:9/PI/3933:user/release-keys"
+        },
+        {
+          "id": "tvs:com.amazon.amazonvideo.livingroom:1",
+          "claim": "A remote's Prime Video key stops working without it.",
+          "source": "TV Slim catalogue",
+          "licence": "Apache-2.0",
+          "provenance": "General entry in the TV Slim catalogue (not specific to the Mi Box). Summarised in Doctor Dudu's own words.",
+          "url": "https://github.com/jolabs40/TVSlim/blob/c7a7f468b74ea5e0e03ddb3be25db556494b869d/TVSlim/core/src/main/assets/catalogue.json",
+          "revision": "c7a7f468b74ea5e0e03ddb3be25db556494b869d"
+        }
+      ]
+    },
+    {
+      "packageId": "com.netflix.ninja",
+      "label": "Netflix",
+      "purpose": "The Netflix app.",
+      "whatYouLose": "Netflix, and the remote's Netflix button.",
+      "risk": "Optional",
+      "protected": false,
+      "dependsOn": [],
+      "neededBy": [],
+      "evidence": [
+        {
+          "id": "tvs:com.netflix.ninja:0",
+          "claim": "The remote's Netflix key stops working without it.",
+          "source": "TV Slim catalogue",
+          "licence": "Apache-2.0",
+          "provenance": "General entry in the TV Slim catalogue (not specific to the Mi Box). Summarised in Doctor Dudu's own words.",
+          "url": "https://github.com/jolabs40/TVSlim/blob/c7a7f468b74ea5e0e03ddb3be25db556494b869d/TVSlim/core/src/main/assets/catalogue.json",
+          "revision": "c7a7f468b74ea5e0e03ddb3be25db556494b869d"
+        }
+      ]
+    }
+  ]
+}

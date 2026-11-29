@@ -8,5 +8,6 @@
   </ItemGroup>
   <ItemGroup>
     <EmbeddedResource Include="Data\catalogue.g1.json" LogicalName="DoctorDudu.Knowledge.catalogue.g1.json" />
+    <EmbeddedResource Include="Data\catalogue.v1.json" LogicalName="DoctorDudu.Knowledge.catalogue.v1.json" />
   </ItemGroup>
 </Project>

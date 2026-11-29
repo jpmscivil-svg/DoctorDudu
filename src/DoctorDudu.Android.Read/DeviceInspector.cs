@@ -85,9 +85,10 @@ public sealed class DeviceInspector(IReadExecutor executor, TimeProvider clock)
             : Observation<StorageSnapshot>.Missing("storage", dfOut.Usable ? ObservationStatus.ParseError : StatusFor(dfOut), "df /data", now);
 
         var thermalOut = await Run(new ReadRequest.Thermal(), ct);
-        var thermal = thermalOut.Usable && thermalOut.Stdout.Length > 0
+        // A clean exit with no output means the service exists but reports nothing (seen on a real Android 9 box): unsupported, not unreadable.
+        var thermal = thermalOut.Usable && thermalOut.Stdout.Trim().Length > 0
             ? Observation<string>.Of("thermal", FirstStatusLine(thermalOut.Stdout), "dumpsys thermalservice", now)
-            : Observation<string>.Missing("thermal", StatusFor(thermalOut), "dumpsys thermalservice", now);
+            : Observation<string>.Missing("thermal", thermalOut.Usable ? ObservationStatus.Unsupported : StatusFor(thermalOut), "dumpsys thermalservice", now);
 
         return new DeviceSnapshot(now, manufacturer, model, fingerprint, release, sdk, serialPlaceholder,
             rows, settings, mem, storage, thermal, userId);

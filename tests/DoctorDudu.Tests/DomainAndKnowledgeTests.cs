@@ -1,3 +1,4 @@
+using DoctorDudu.Android.Read;
 using DoctorDudu.Advisory;
 using DoctorDudu.Domain;
 using DoctorDudu.Knowledge;
@@ -128,5 +129,75 @@ public static class DomainAndKnowledgeTests
         var known = await explainer.ExplainAsync("com.demo.oem.analytics", rec, default);
         Check.True(known.VerifiedClaims.Count >= 3 && known.RejectedClaims.Count == 0, "catalogue claims verify against catalogue documents");
         Check.Contains("not an investigation", known.Limitation);
+    }
+}
+
+public static class KnowledgeCatalogueTests
+{
+    private const string MiBoxBuild = "Xiaomi/oneday/oneday:9/PI/3933:user/release-keys";
+
+    private static PackageObservation Sys(string id) =>
+        new(id, 0, EnabledState.Default, true, true, "1", 1, "test", DateTimeOffset.UnixEpoch);
+
+    [Test("G2")]
+    public static void Knowledge_catalogue_is_sourced_pinned_and_free_of_demo_text()
+    {
+        var c = Knowledge.Catalogue.LoadEmbeddedKnowledge();
+        Check.True(c.Entries.Count >= 80, "covers the Mi Box S");
+        foreach (var e in c.Entries)
+        {
+            Check.True(PackageId.IsValid(e.PackageId), e.PackageId);
+            Check.True(e.Evidence.Count > 0, "evidence for " + e.PackageId);
+            foreach (var text in new[] { e.Label, e.Purpose, e.WhatYouLose }.Concat(e.Evidence.Select(x => x.Claim)))
+                Check.DoesNotContain("SIMULATED", text, e.PackageId);
+            foreach (var ev in e.Evidence)
+            {
+                Check.True(ev.SourceName.Length > 0 && ev.Licence.Length > 0 && ev.Provenance.Length > 0, "source/licence/provenance " + ev.EvidenceId);
+                if (ev.SourceUrl is not null)
+                {
+                    Check.True(ev.Revision is { Length: 40 } && ev.SourceUrl.Contains(ev.Revision, StringComparison.Ordinal), "pinned url " + ev.EvidenceId);
+                    Check.True(ev.SourceUrl.StartsWith("https://github.com/Gathin23/CleanYourTV/", StringComparison.Ordinal) ||
+                               ev.SourceUrl.StartsWith("https://github.com/jolabs40/TVSlim/", StringComparison.Ordinal), "reviewed source " + ev.EvidenceId);
+                }
+                Check.True(ev.Licence is "MIT" or "Apache-2.0" or "Doctor Dudu - all rights reserved", "allowed licence " + ev.EvidenceId);
+            }
+        }
+    }
+
+    [Test("G2")]
+    public static void Mi_box_s_recommendations_follow_evidence_scope_and_never_touch_core_parts()
+    {
+        var c = Knowledge.Catalogue.LoadEmbeddedKnowledge();
+        var r = new Knowledge.Recommender(c);
+        var installed = c.Entries.Select(e => e.PackageId).ToHashSet();
+        SuggestedDecision On(string pkg, string build) => r.Recommend(pkg, Sys(pkg), "MIBOX4", build, installed).Suggestion;
+
+        Check.Equal(SuggestedDecision.DisableCandidate, On("com.miui.tv.analytics", MiBoxBuild), "telemetry on this firmware");
+        Check.Equal(SuggestedDecision.DisableCandidate, On("tv.alphonso.alphonso_eula", MiBoxBuild), "ad tracking on this firmware");
+        Check.Equal(SuggestedDecision.Investigate, On("com.miui.tv.analytics", "Xiaomi/oneday/oneday:9/PI/9999:user/release-keys"), "other firmware is not enough");
+        foreach (var keep in new[] { "com.google.android.tvlauncher", "com.android.shell", "com.android.bluetooth", "com.droidlogic", "mitv.service",
+                                     "com.xiaomi.mitv.updateservice", "com.google.android.katniss", "com.google.android.apps.mediashell", "com.google.android.backdrop" })
+            Check.Equal(SuggestedDecision.Keep, On(keep, MiBoxBuild), keep);
+        Check.Equal(SuggestedDecision.Investigate, On("com.netflix.ninja", MiBoxBuild), "generic evidence only");
+        Check.Equal(SuggestedDecision.Investigate, On("com.example.not.in.catalogue", MiBoxBuild), "unknown");
+    }
+}
+
+public static class RealBoxQuirkTests
+{
+    private sealed class EmptyThermal(IReadExecutor inner) : IReadExecutor
+    {
+        public Task<ReadOutput> ExecuteAsync(Transport.Adb.ShellCommand command, CancellationToken ct) =>
+            command.TemplateId == "thermal"
+                ? Task.FromResult(new ReadOutput(Transport.Adb.ShellOutcome.Exited, "", "", 0, null))
+                : inner.ExecuteAsync(command, ct);
+    }
+
+    [Test("G2")]
+    public static async Task Empty_thermal_output_with_clean_exit_is_unsupported_not_unreadable()
+    {
+        var sources = Simulation.DemoFleet.CreateSources(TimeProvider.System, out _);
+        var snap = await new DeviceInspector(new EmptyThermal(sources[0].Reader), TimeProvider.System).SnapshotAsync(0, CancellationToken.None);
+        Check.Equal(ObservationStatus.Unsupported, snap.Thermal.Status, "seen on a real Android 9 Mi Box S");
     }
 }

@@ -173,6 +173,10 @@ public static class Formatting
         },
         s.Status == ObservationStatus.Observed ? Tone.Neutral : Tone.Warning);
 
+    /// <summary>Source, licence and pinned revision of a piece of evidence, e.g. "CleanYourTV device notes · MIT · 3de030d".</summary>
+    public static string SourceLine(EvidenceItem e) =>
+        string.Join(" · ", new[] { e.SourceName, e.Licence, e.Revision is { Length: >= 7 } r ? r[..7] : null }.Where(x => !string.IsNullOrEmpty(x)));
+
     /// <summary>Human-readable value; the raw value stays visible in the explanation line.</summary>
     public static string SettingValue(string key, string raw) => key switch
     {
