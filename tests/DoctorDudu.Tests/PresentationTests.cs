@@ -133,4 +133,20 @@ public static class PresentationTests
             Check.True(events.Any(e => e.Kind == "Added" && e.Summary.Contains("simulated", StringComparison.Ordinal)), "demo labelled in history");
         }
     }
+
+    [Test]
+    public static void Raw_values_are_shown_in_plain_words_with_the_raw_value_kept()
+    {
+        Check.Equal("30 min", Formatting.SettingValue("screen_off_timeout", "1800000"));
+        Check.Equal("Never", Formatting.SettingValue("screen_off_timeout", "2147483647"));
+        Check.Equal("Off", Formatting.SettingValue("stay_on_while_plugged_in", "0"));
+        Check.Equal("On: AC, USB", Formatting.SettingValue("stay_on_while_plugged_in", "3"));
+        Check.Equal("1.0×", Formatting.SettingValue("window_animation_scale", "1.0"));
+        Check.Equal("0.5×", Formatting.SettingValue("window_animation_scale", "0.5"));
+        Check.Equal("Off", Formatting.SettingValue("window_animation_scale", "0"));
+        Check.Equal("weird", Formatting.SettingValue("screen_off_timeout", "weird"));
+        Check.Equal("Normal", Formatting.Thermal("Thermal Status: 0").Value);
+        Check.Equal("Severe", Formatting.Thermal("Thermal Status: 3").Value);
+        Check.Equal("odd text", Formatting.Thermal("odd text").Value);
+    }
 }

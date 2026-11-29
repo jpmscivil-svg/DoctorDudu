@@ -223,12 +223,16 @@
           <DataTemplate>
             <Border Style="{StaticResource Card}" Width="320" MinHeight="150" Margin="0,0,16,16">
               <StackPanel>
-                <DockPanel>
-                  <Border DockPanel.Dock="Right" Style="{StaticResource Badge}" Background="{Binding Tone, Converter={StaticResource ToneBrush}, ConverterParameter=bg}">
-                    <TextBlock Text="{Binding Status}" Style="{StaticResource BadgeText}" Foreground="{Binding Tone, Converter={StaticResource ToneBrush}}" />
+                <Grid>
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                  </Grid.ColumnDefinitions>
+                  <TextBlock Text="{Binding Title}" Style="{StaticResource Muted}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="0,0,8,0" />
+                  <Border Grid.Column="1" Style="{StaticResource Badge}" MaxWidth="150" Background="{Binding Tone, Converter={StaticResource ToneBrush}, ConverterParameter=bg}">
+                    <TextBlock Text="{Binding Status}" Style="{StaticResource BadgeText}" TextTrimming="CharacterEllipsis" Foreground="{Binding Tone, Converter={StaticResource ToneBrush}}" />
                   </Border>
-                  <TextBlock Text="{Binding Title}" Style="{StaticResource Muted}" VerticalAlignment="Center" />
-                </DockPanel>
+                </Grid>
                 <TextBlock Text="{Binding Value}" Style="{StaticResource H1}" Margin="0,12,0,0" TextWrapping="Wrap" />
                 <TextBlock Text="{Binding Detail}" Style="{StaticResource Caption}" Margin="0,8,0,0" />
               </StackPanel>

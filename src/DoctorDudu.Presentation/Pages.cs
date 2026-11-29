@@ -43,12 +43,15 @@ public sealed class HealthPageViewModel : PageViewModel
         }
         else Cards.Add(new("App storage free", "-", "", ObservationStatusText.Describe(s.Storage.Status), Tone.Warning));
 
-        Cards.Add(s.Thermal.Status == ObservationStatus.Observed
-            ? new("Thermal status", s.Thermal.Value ?? "", "As reported by the device's thermal service.", "Observed", Tone.Neutral)
-            : new("Thermal status", "Not available", "This device does not expose a thermal service.", ObservationStatusText.Describe(s.Thermal.Status), Tone.Warning));
+        if (s.Thermal.Status == ObservationStatus.Observed)
+        {
+            var (value, detail, tone) = Formatting.Thermal(s.Thermal.Value ?? "");
+            Cards.Add(new("Thermal status", value, detail, "Observed", tone));
+        }
+        else Cards.Add(new("Thermal status", "Not available", "This device does not expose a thermal service.", ObservationStatusText.Describe(s.Thermal.Status), Tone.Warning));
 
         Cards.Add(new("Firmware", v.Device.Firmware.Short, v.Device.Firmware.BuildFingerprint, "Observed", Tone.Neutral));
-        Cards.Add(new("Identity", $"Tier {v.Device.Tier}", v.IdentityExplanation, IdentityTierText.Describe(v.Device.Tier), v.Device.Tier == IdentityTier.C ? Tone.Warning : Tone.Neutral));
+        Cards.Add(new("Identity", $"Tier {v.Device.Tier}", v.IdentityExplanation, v.Device.Tier switch { IdentityTier.A => "Strong", IdentityTier.B => "Good", _ => "Read-only" }, v.Device.Tier == IdentityTier.C ? Tone.Warning : Tone.Neutral));
         var clean = s.Packages.Count(p => p.Status == ObservationStatus.Observed);
         Cards.Add(new("Scan coverage", $"{clean} of {s.Packages.Count} packages", "Packages that could not be read cleanly are shown with their status, never guessed.",
             clean == s.Packages.Count ? "Complete" : "Partial", clean == s.Packages.Count ? Tone.Good : Tone.Caution));

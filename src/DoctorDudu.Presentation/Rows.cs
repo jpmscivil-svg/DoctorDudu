@@ -152,7 +152,7 @@ public static class Formatting
     public static SettingRowViewModel Setting(SettingRow s) => new(
         SettingName(s.Key),
         $"{(s.Namespace == SettingsNamespace.Global ? "global" : "system")} / {s.Key}",
-        s.Status == ObservationStatus.Observed ? s.Value ?? "" : "-",
+        s.Status == ObservationStatus.Observed ? SettingValue(s.Key, s.Value ?? "") : "-",
         ObservationStatusText.Describe(s.Status),
         s.Status switch
         {
@@ -160,7 +160,62 @@ public static class Formatting
             ObservationStatus.Unsupported => "This device does not answer this read.",
             ObservationStatus.Observed when s.Key.Contains("animation", StringComparison.Ordinal) || s.Key.Contains("animator", StringComparison.Ordinal)
                 => "Shorter animations feel snappier but do not make apps faster.",
+            ObservationStatus.Observed when s.Key == "screen_off_timeout" => $"Raw value {s.Value} ms.",
+            ObservationStatus.Observed when s.Key == "stay_on_while_plugged_in" => $"Raw value {s.Value} (a set of power sources that keep the screen on).",
             _ => "",
         },
         s.Status == ObservationStatus.Observed ? Tone.Neutral : Tone.Warning);
+
+    /// <summary>Human-readable value; the raw value stays visible in the explanation line.</summary>
+    public static string SettingValue(string key, string raw) => key switch
+    {
+        "screen_off_timeout" when long.TryParse(raw, NumberStyles.None, CultureInfo.InvariantCulture, out var ms) => Duration(ms),
+        "stay_on_while_plugged_in" when int.TryParse(raw, NumberStyles.None, CultureInfo.InvariantCulture, out var bits) => StayOn(bits),
+        _ when key.EndsWith("_scale", StringComparison.Ordinal) && double.TryParse(raw, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var x)
+            => x == 0 ? "Off" : x.ToString("0.0#", CultureInfo.InvariantCulture) + "×",
+        _ => raw,
+    };
+
+    private static string Duration(long ms)
+    {
+        if (ms <= 0 || ms >= int.MaxValue) return "Never";
+        var t = TimeSpan.FromMilliseconds(ms);
+        if (t.TotalHours >= 1 && t.TotalMinutes % 60 == 0) return $"{(int)t.TotalHours} h";
+        if (t.TotalMinutes >= 1 && t.TotalSeconds % 60 == 0) return $"{(int)t.TotalMinutes} min";
+        return $"{(int)t.TotalSeconds} s";
+    }
+
+    private static string StayOn(int bits)
+    {
+        if (bits == 0) return "Off";
+        var parts = new List<string>();
+        if ((bits & 1) != 0) parts.Add("AC");
+        if ((bits & 2) != 0) parts.Add("USB");
+        if ((bits & 4) != 0) parts.Add("Wireless");
+        if ((bits & 8) != 0) parts.Add("Dock");
+        return parts.Count == 0 ? bits.ToString(CultureInfo.InvariantCulture) : "On: " + string.Join(", ", parts);
+    }
+
+    /// <summary>Maps "Thermal Status: N" (android.os.PowerManager THERMAL_STATUS_*) to words; anything else is shown as read.</summary>
+    public static (string Value, string Detail, Tone Tone) Thermal(string raw)
+    {
+        const string prefix = "Thermal Status:";
+        if (raw.StartsWith(prefix, StringComparison.Ordinal) &&
+            int.TryParse(raw[prefix.Length..].Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out var n))
+        {
+            var (word, tone) = n switch
+            {
+                0 => ("Normal", Tone.Good),
+                1 => ("Light", Tone.Neutral),
+                2 => ("Moderate", Tone.Caution),
+                3 => ("Severe", Tone.Warning),
+                4 => ("Critical", Tone.Warning),
+                5 => ("Emergency", Tone.Warning),
+                6 => ("Shutdown", Tone.Warning),
+                _ => ($"Status {n}", Tone.Neutral),
+            };
+            return (word, $"Android thermal status {n}, as reported by the device's thermal service.", tone);
+        }
+        return (raw, "As reported by the device's thermal service.", Tone.Neutral);
+    }
 }
