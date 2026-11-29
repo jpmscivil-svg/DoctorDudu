@@ -645,6 +645,14 @@ public sealed class MainViewModel : ObservableObject
         if (_device is null || IsBusy || !_views.TryGetValue(_device.DeviceId, out var view)) return;
         var count = AppsPage.InvestigateCount;
         if (count == 0) { StatusText = "Nothing left to investigate."; return; }
+        // Every bulk look-up is asked for, with the count and where it goes, whether research is on or not (DD-075).
+        if (InvestigatePage.OnlineEnabled)
+        {
+            var each = new ChangeConfirmation($"Look up {count} apps online?",
+                $"Doctor Dudu will send these {count} app ids, one request each, to Google Play (play.google.com), and fetch TV Slim and CleanYourTV's public lists for your box model from GitHub. " +
+                "Those sites can see which apps you asked about. Nothing else about your box, network or PC is sent, and nothing on the box is changed.", false);
+            if (ConfirmChange is null || !ConfirmChange(each)) { StatusText = "Nothing was looked up."; return; }
+        }
         if (!InvestigatePage.OnlineEnabled)
         {
             var ask = new ChangeConfirmation("Switch on online research?",
