@@ -12,6 +12,9 @@ public sealed class TestAttribute(string gate = "G1") : Attribute
 
 public sealed class CheckFailedException(string message) : Exception(message);
 
+/// <summary>Thrown by a test that cannot run here (e.g. needs Windows or a real shell): reported as SKIP, never as PASS.</summary>
+public sealed class SkipException(string why) : Exception(why);
+
 public static class Check
 {
     public static void True(bool condition, string what = "condition")
@@ -74,6 +77,7 @@ public static class Runner
             .ToList();
 
         var failed = new List<string>();
+        var skipped = new List<string>();
         var watch = Stopwatch.StartNew();
         foreach (var (method, gate, name) in tests)
         {
@@ -90,6 +94,11 @@ public static class Runner
                 }
                 Console.WriteLine($"PASS  [{gate}] {name} ({sw.ElapsedMilliseconds} ms)");
             }
+            catch (Exception ex) when ((ex is TargetInvocationException { InnerException: SkipException } ? ex.InnerException : ex) is SkipException skip)
+            {
+                skipped.Add(name);
+                Console.WriteLine($"SKIP  [{gate}] {name}: {skip.Message}");
+            }
             catch (Exception ex)
             {
                 var inner = ex is TargetInvocationException { InnerException: { } ie } ? ie : ex;
@@ -99,9 +108,10 @@ public static class Runner
         }
 
         Console.WriteLine();
-        Console.WriteLine($"{tests.Count - failed.Count} passed, {failed.Count} failed, {tests.Count} total in {watch.Elapsed.TotalSeconds:F1} s");
+        Console.WriteLine($"{tests.Count - failed.Count - skipped.Count} passed, {failed.Count} failed, {skipped.Count} skipped, {tests.Count} total in {watch.Elapsed.TotalSeconds:F1} s");
         foreach (var g in tests.GroupBy(t => t.Gate).OrderBy(g => g.Key, StringComparer.Ordinal))
-            Console.WriteLine($"  gate {g.Key}: {g.Count(t => !failed.Contains(t.Name))}/{g.Count()} passed");
+            Console.WriteLine($"  gate {g.Key}: {g.Count(t => !failed.Contains(t.Name) && !skipped.Contains(t.Name))}/{g.Count()} passed" +
+                              (g.Count(t => skipped.Contains(t.Name)) is > 0 and var k ? $", {k} skipped" : ""));
         return failed.Count == 0 ? 0 : 1;
     }
 }

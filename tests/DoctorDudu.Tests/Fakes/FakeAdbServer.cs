@@ -220,7 +220,8 @@ public sealed class FakeAdbServer
             {
                 lock (_gate) ChangeCommands.Add(text);
                 await server.WriteAsync(Encoding.ASCII.GetBytes("OKAY"));
-                await RunGuardedSessionAsync(server, transport, text);
+                if (Shell is { } real) await RunInRealShellAsync(server, transport, text, real);
+                else await RunGuardedSessionAsync(server, transport, text);
                 return;
             }
             if (!ReadRegistry.TryRecogniseText(text, out var request))
@@ -257,6 +258,77 @@ public sealed class FakeAdbServer
     public List<string> GuardAnswers { get; } = [];
     /// <summary>Lets a test change the box after it showed the app's state and before the host's answer arrives.</summary>
     public Action<FakeTransport>? WhileWaitingForCommit { get; set; }
+
+    /// <summary>When set, guarded sessions run in a real mksh over stub tools instead of being emulated (G4c lab).</summary>
+    public RealShell? Shell { get; set; }
+
+    /// <summary>
+    /// Bridges one shell-v2 session to a real mksh process: stdout and stderr become packets, stdin packets go to the
+    /// process, close-stdin closes its stdin, and its exit code becomes the exit packet. The test hook runs just before
+    /// the ready line is passed on. Afterwards the simulated box takes the app's state from the stub files.
+    /// </summary>
+    private async Task RunInRealShellAsync(PipeEnd server, FakeTransport transport, string text, RealShell real)
+    {
+        using var p = System.Diagnostics.Process.Start(real.StartInfo(text))!;
+        var stdinDone = Task.Run(async () =>
+        {
+            var header = new byte[5];
+            try
+            {
+                while (await ReadExactAsync(server, header))
+                {
+                    var len = BitConverter.ToInt32(header, 1);
+                    var payload = new byte[len];
+                    if (len > 0 && !await ReadExactAsync(server, payload)) break;
+                    if ((ShellPacketId)header[0] == ShellPacketId.CloseStdin) break;
+                    if ((ShellPacketId)header[0] != ShellPacketId.Stdin) continue;
+                    var answer = Encoding.ASCII.GetString(payload);
+                    lock (_gate) GuardAnswers.Add(answer.TrimEnd('\n'));
+                    await p.StandardInput.BaseStream.WriteAsync(payload);
+                    await p.StandardInput.BaseStream.FlushAsync();
+                }
+            }
+            catch (Exception) { /* connection dropped */ }
+            try { p.StandardInput.Close(); } catch (IOException) { }
+        });
+        var errTask = p.StandardError.ReadToEndAsync();
+        var buffer = new byte[4096];
+        var line = new StringBuilder();
+        var hooked = false;
+        var dropped = false;
+        while (true)
+        {
+            var n = await p.StandardOutput.BaseStream.ReadAsync(buffer);
+            if (n == 0) break;
+            var chunk = buffer.AsSpan(0, n).ToArray();
+            if (!hooked)
+            {
+                line.Append(Encoding.ASCII.GetString(chunk));
+                if (line.ToString().Contains("\nDD_READY_", StringComparison.Ordinal)) { hooked = true; WhileWaitingForCommit?.Invoke(transport); }
+            }
+            if (Fault == FakeFault.DropAfterChange && Encoding.ASCII.GetString(chunk).Contains("DD_POST_", StringComparison.Ordinal)) { dropped = true; server.Dispose(); }
+            if (!dropped) await WritePacketsAsync(server, ShellPacketId.Stdout, chunk);
+        }
+        await p.WaitForExitAsync();
+        var err = await errTask;
+        LastRealExit = p.ExitCode;
+        lock (_gate)
+            transport.Device = transport.Device with
+            {
+                Packages = transport.Device.Packages.Select(x => real.TryApp(x.PackageId) is var (en, v)
+                    ? x with { State = (EnabledState)en, VersionCode = v } : x).ToList(),
+            };
+        if (!dropped)
+        {
+            if (err.Length > 0) await server.WriteAsync(ShellV2.Encode(ShellPacketId.Stderr, Encoding.UTF8.GetBytes(err)));
+            await server.WriteAsync(ShellV2.Encode(ShellPacketId.Exit, [(byte)p.ExitCode]));
+            server.CloseOutput();
+        }
+        await Task.WhenAny(stdinDone, Task.Delay(1000));
+    }
+
+    /// <summary>The real shell's exit code in the last bridged session.</summary>
+    public int? LastRealExit { get; private set; }
 
     /// <summary>Lets a test change the box after its re-check passed and before the change runs (the documented residual gap).</summary>
     public Action<FakeTransport>? AfterRecheck { get; set; }
