@@ -73,7 +73,8 @@ public sealed partial class Workspace
 
         return new NetworkReport(net.ReadAt, net.Traffic.Value?.Since, apps,
             net.Traffic.Value is null ? "Android's traffic records could not be read: " + Domain.ObservationStatusText.Describe(net.Traffic.Status) : null,
-            net.Connections.Value is null ? "Open connections could not be read: " + Domain.ObservationStatusText.Describe(net.Connections.Status) : null);
+            net.Connections.Value is null ? "Open connections could not be read: " + Domain.ObservationStatusText.Describe(net.Connections.Status)
+            : net.TablesRead < net.TablesTotal ? $"Only {net.TablesRead} of {net.TablesTotal} connection tables could be read, so some connections may be missing." : null);
     }
 
     /// <summary>Re-reads traffic records and open connections only (quick), keeping the rest of the scan.</summary>

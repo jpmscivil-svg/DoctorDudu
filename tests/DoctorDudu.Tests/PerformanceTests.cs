@@ -99,6 +99,26 @@ public static class PerformanceTests
         Check.True((await inspector.ReadMemoryByProcessAsync(CancellationToken.None)).Value is { Count: > 0 }, "read on request");
     }
 
+    [Test("DD-100")]
+    public static async Task One_by_one_reads_stop_at_the_scan_budget_and_say_so()
+    {
+        var old = DeviceInspector.FallbackBudget;
+        DeviceInspector.FallbackBudget = TimeSpan.Zero;
+        try
+        {
+            // The bulk read fails, so every app would be read on its own: the budget stops that at once.
+            var reads = new Counting(Sim(DemoFleet.CreateBoxA()), r => r is ReadRequest.DumpAllPackages);
+            var snap = await new DeviceInspector(reads, TimeProvider.System).SnapshotAsync(0, CancellationToken.None);
+            Check.True(reads.Templates.Count(t => t == "dumpsys-package") <= 1, "no long tail of one-by-one reads");
+            Check.True(snap.Packages.All(p => p.Status == ObservationStatus.Observed || p.Problem?.Contains("time budget", StringComparison.Ordinal) == true || p.Status != ObservationStatus.Observed), "unread apps are shown as not read");
+            Check.True(snap.Packages.Any(p => p.Problem?.Contains("time budget", StringComparison.Ordinal) == true), "said, not hidden");
+        }
+        finally
+        {
+            DeviceInspector.FallbackBudget = old;
+        }
+    }
+
     [Test("G4b")]
     public static async Task Scans_do_not_read_network_use_until_the_network_page_asks()
     {

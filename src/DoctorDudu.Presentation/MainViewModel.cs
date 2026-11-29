@@ -324,8 +324,12 @@ public sealed class MainViewModel : ObservableObject
     /// <summary>True when the device with this id is the one on screen now (the owner may switch while a read runs).</summary>
     private bool IsShowing(Guid deviceId) => _device?.DeviceId == deviceId;
 
+    /// <summary>Called with click-to-shown time after each scan (the desktop app logs it; the benchmark collects it) (DD-099).</summary>
+    public Action<TimeSpan>? ScanShown { get; set; }
+
     public async Task RescanAsync()
     {
+        var clicked = System.Diagnostics.Stopwatch.GetTimestamp();
         // The card is captured: the owner may select another device while this read runs, and the result
         // must land on the device that was read, never on whichever one is selected when it finishes.
         var card = _device;
@@ -344,6 +348,7 @@ public sealed class MainViewModel : ObservableObject
                 Show(view);
                 OnPropertyChanged(nameof(DeviceSubheader));
             }
+            ScanShown?.Invoke(System.Diagnostics.Stopwatch.GetElapsedTime(clicked));
             StatusText = view.FirmwareChanged is { } fc
                 ? $"{card.Alias} has new firmware ({FirmwareChange.BuildPart(fc.ToFingerprint)}). Every app was re-read" + (fc.Undone.Count == 0 ? "; your switch-offs and removals are still in place." : $"; {fc.Undone.Count} app(s) you switched off or removed are back - see Health > Firmware.")
                 : $"{card.Alias} read at {DateTime.Now:HH:mm}. No changes were made.";
@@ -368,21 +373,33 @@ public sealed class MainViewModel : ObservableObject
         if (unread) await RescanAsync();
     }
 
+    private readonly HashSet<Guid> _processReads = [];
+
+    /// <summary>
+    /// Per-app memory for the Memory panel: one read per box at a time (repeat clicks do nothing), and the result
+    /// is merged into the box's current view only if that view is still the same scan (DD-099).
+    /// </summary>
     private async Task ReadProcessesAsync()
     {
-        if (_device is null || _device.IsLgTv || !_views.TryGetValue(_device.DeviceId, out var view) || view.Device.IsSimulated && view.Snapshot.MemoryByProcess is not null) return;
+        if (_device is null || _device.IsLgTv || !_views.TryGetValue(_device.DeviceId, out var view)) return;
         var id = view.Device.DeviceId;
+        if (!_processReads.Add(id)) return;
         StatusText = "Reading which apps use memory...";
         try
         {
             var updated = await _workspace.ReadMemoryByProcessAsync(view, CancellationToken.None);
             if (!_views.TryGetValue(id, out var current) || current.Snapshot.TakenAt != view.Snapshot.TakenAt) return; // rescanned meanwhile
-            _views[id] = updated;
-            if (IsShowing(id)) Show(updated, AppsPage.SelectedRow?.PackageId);
+            var merged = current with { Snapshot = current.Snapshot with { MemoryByProcess = updated.Snapshot.MemoryByProcess } };
+            _views[id] = merged;
+            if (IsShowing(id)) Show(merged, AppsPage.SelectedRow?.PackageId);
             StatusText = $"Memory use read at {DateTime.Now:HH:mm}. Nothing was changed.";
         }
         catch (InvalidOperationException ex) { StatusText = ex.Message; }
+        finally { _processReads.Remove(id); }
     }
+
+    /// <summary>For the benchmark: per-app memory read for the selected box, timed by the caller.</summary>
+    public Task ReadMemoryPanelAsync() => ReadProcessesAsync();
 
     private async Task RefreshNetworkAsync()
     {

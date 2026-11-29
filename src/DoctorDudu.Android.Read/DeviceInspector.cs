@@ -10,7 +10,12 @@ public sealed record PackageRow(string PackageId, ObservationStatus Status, Pack
 }
 
 /// <summary>What the box is doing on the network: Android's traffic records, and the connections open right now.</summary>
-public sealed record NetworkSnapshot(DateTimeOffset ReadAt, Observation<NetworkTraffic> Traffic, Observation<IReadOnlyList<SocketConnection>> Connections);
+public sealed record NetworkSnapshot(DateTimeOffset ReadAt, Observation<NetworkTraffic> Traffic, Observation<IReadOnlyList<SocketConnection>> Connections)
+{
+    /// <summary>How many of the connection tables (TCP, TCP6, UDP, UDP6) were read: fewer than all is partial coverage.</summary>
+    public int TablesRead { get; init; }
+    public int TablesTotal { get; init; }
+}
 
 public sealed record SettingRow(SettingsNamespace Namespace, string Key, ObservationStatus Status, string? Value);
 
@@ -44,6 +49,9 @@ public sealed record DeviceSnapshot(
 /// <summary>Collects a read-only snapshot through the registry. Works with any IReadExecutor.</summary>
 public sealed class DeviceInspector(IReadExecutor executor, TimeProvider clock)
 {
+    /// <summary>Total time allowed for apps read one by one when the bulk read did not settle them.</summary>
+    public static TimeSpan FallbackBudget { get; set; } = TimeSpan.FromSeconds(90);
+
     /// <param name="includeNetwork">Network use is read only when the Network page is opened (lazy), unless asked for here.</param>
     /// <param name="includeProcesses">Per-app memory ("dumpsys meminfo", about 5 s on a Mi Box) is read when the Memory panel is opened, unless asked for here.</param>
     public async Task<DeviceSnapshot> SnapshotAsync(int userId, CancellationToken ct, bool includeNetwork = false, bool includeProcesses = false)
@@ -93,11 +101,19 @@ public sealed class DeviceInspector(IReadExecutor executor, TimeProvider clock)
                 var all = await Run(new ReadRequest.DumpAllPackages(), ct);
                 if (all.Usable) bulk = PackageDumpParser.ParseAll(all.Stdout, ids, userId, "dumpsys package", now);
             }
+            // Apps the bulk read did not settle are read one by one, within an overall budget, so a box whose bulk
+            // format is unknown cannot make a scan run for an hour; what is left is shown as not read (DD-100).
+            var budgetEnds = System.Diagnostics.Stopwatch.GetTimestamp() + (long)(FallbackBudget.TotalSeconds * System.Diagnostics.Stopwatch.Frequency);
             foreach (var id in ids)
             {
                 if (bulk is not null && bulk.TryGetValue(id, out var fast) && fast.Status == ObservationStatus.Observed)
                 {
                     rows.Add(new PackageRow(id, fast.Status, fast.Package, fast.Problem) { Uid = fast.Uid });
+                    continue;
+                }
+                if (System.Diagnostics.Stopwatch.GetTimestamp() > budgetEnds)
+                {
+                    rows.Add(new PackageRow(id, ObservationStatus.Stale, null, "Not read: the scan's time budget for one-by-one reads ran out. Rescan to try again."));
                     continue;
                 }
                 var dump = await Run(new ReadRequest.DumpPackage(id), ct);
@@ -224,17 +240,20 @@ public sealed class DeviceInspector(IReadExecutor executor, TimeProvider clock)
 
         var all = new List<SocketConnection>();
         var anyRead = false;
+        var read = 0;
         var worst = ObservationStatus.Observed;
         foreach (var table in Enum.GetValues<SocketTable>())
         {
             var o = await Run(new ReadRequest.Sockets(table), ct).ConfigureAwait(false);
-            if (o.Usable && SocketTableParser.Parse(o.Stdout, table) is { } list) { all.AddRange(list); anyRead = true; }
+            if (o.Usable && SocketTableParser.Parse(o.Stdout, table) is { } list) { all.AddRange(list); anyRead = true; read++; }
             else worst = o.Usable ? ObservationStatus.ParseError : StatusFor(o);
         }
+        var tables = Enum.GetValues<SocketTable>().Length;
         var connections = anyRead
             ? Observation<IReadOnlyList<SocketConnection>>.Of("connections", all, "/proc/net", now)
             : Observation<IReadOnlyList<SocketConnection>>.Missing("connections", worst, "/proc/net", now);
-        return new NetworkSnapshot(now, traffic, connections);
+        // Partial coverage is said, not hidden behind "Observed" (DD-100).
+        return new NetworkSnapshot(now, traffic, connections) { TablesRead = read, TablesTotal = tables };
     }
 
     /// <summary>Free space on /data in KB now, or null.</summary>

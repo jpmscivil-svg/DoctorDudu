@@ -135,8 +135,23 @@ public partial class App : System.Windows.Application
         }
         var window = new MainWindow { DataContext = vm };
         MainWindow = window;
+        // Benchmark modes (Run Benchmark.cmd only): numbers to a folder the owner chose, nothing else (DD-099).
+        var benchOut = PathArg(e.Args, "--bench-out");
+        if (benchOut is not null && e.Args.Contains("--bench-coldstart"))
+            window.ContentRendered += (_, _) =>
+            {
+                Benchmark.RecordColdStart(benchOut);
+                Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(() => Shutdown()));
+            };
         window.Show();
         await vm.InitializeAsync();
+        var runsIndex = Array.IndexOf(e.Args, "--bench-runs");
+        if (benchOut is not null && _workspace is not null && runsIndex >= 0 && runsIndex + 1 < e.Args.Length
+            && int.TryParse(e.Args[runsIndex + 1], System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var runs) && runs is > 0 and <= 100)
+        {
+            await new Benchmark(vm, _workspace, benchOut, runs).RunAsync();
+            Shutdown();
+        }
     }
 
     private AdbHostClient? _adbClient;
