@@ -50,6 +50,7 @@ public enum ConnectionKind
     Simulated,
     WirelessTls,
     LegacyTcpPlaintext,
+    Usb,
 }
 
 /// <summary>A device record. DeviceId is a random local key, never derived from an identifier.</summary>

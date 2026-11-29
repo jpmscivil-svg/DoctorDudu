@@ -1,3 +1,6 @@
+using System.Globalization;
+using System.Text.RegularExpressions;
+
 namespace DoctorDudu.Transport.Adb;
 
 /// <summary>
@@ -6,7 +9,7 @@ namespace DoctorDudu.Transport.Adb;
 /// space and . _ - : / = ,. No quotes, $, `, ;, |, &amp;, &lt;, &gt;, *, ?, backslash, newline or NUL.
 /// Callers build commands from constant templates plus strictly validated arguments (DD-057).
 /// </summary>
-public sealed record ShellCommand
+public sealed partial record ShellCommand
 {
     public const int MaxLength = 1024;
 
@@ -16,7 +19,7 @@ public sealed record ShellCommand
     public ShellCommand(string templateId, string text)
     {
         if (string.IsNullOrWhiteSpace(templateId)) throw new ArgumentException("Template id required.", nameof(templateId));
-        if (!IsSafe(text)) throw new ArgumentException("Command contains characters outside the safe set.", nameof(text));
+        if (!IsAcceptable(text)) throw new ArgumentException("Command contains characters outside the safe set.", nameof(text));
         TemplateId = templateId;
         Text = text;
     }
@@ -33,6 +36,32 @@ public sealed record ShellCommand
         }
         return true;
     }
+
+    /// <summary>
+    /// The one command allowed outside the safe character set (ADR-I3, OD-1): the device hashes its own
+    /// Android ID with an installation salt, so the raw ID never leaves the device. The text is a fixed
+    /// constant; only a 64-character lowercase hex salt and a user number are substituted, and the whole
+    /// text must match <see cref="IdentityDigestPattern"/> exactly.
+    /// </summary>
+    public static ShellCommand IdentityDigest(string saltHex, int userId)
+    {
+        ArgumentNullException.ThrowIfNull(saltHex);
+        if (userId is < 0 or > 1000) throw new ArgumentOutOfRangeException(nameof(userId));
+        var u = userId.ToString(CultureInfo.InvariantCulture);
+        var text = $"printf %s \"{IdentityPrefix}|user={u}|salt={saltHex}|id=$(settings get --user {u} secure android_id)\" | sha256sum";
+        return new ShellCommand("identity-digest", text);
+    }
+
+    /// <summary>The preimage the device hashes; exposed so the host can recognise digests of empty or null IDs.</summary>
+    public static string IdentityPreimage(string saltHex, int userId, string androidId) =>
+        $"{IdentityPrefix}|user={userId.ToString(CultureInfo.InvariantCulture)}|salt={saltHex}|id={androidId}";
+
+    public const string IdentityPrefix = "DoctorDudu/identity/v2";
+
+    public static bool IsAcceptable(string? text) => IsSafe(text) || (text is not null && IdentityDigestPattern().IsMatch(text));
+
+    [GeneratedRegex(@"\Aprintf %s ""DoctorDudu/identity/v2\|user=(?<u>0|[1-9][0-9]{0,3})\|salt=(?<salt>[0-9a-f]{64})\|id=\$\(settings get --user \k<u> secure android_id\)"" \| sha256sum\z", RegexOptions.CultureInvariant)]
+    public static partial Regex IdentityDigestPattern();
 
     /// <summary>Raw (non-PTY) shell with the v2 protocol: separate stdout/stderr and an exit code.</summary>
     public string ToServiceString() => "shell,v2,raw:" + Text;

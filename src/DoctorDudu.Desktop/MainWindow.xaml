@@ -31,6 +31,9 @@
           <Border Style="{StaticResource Badge}" Background="{StaticResource CautionSoftBrush}" Visibility="{Binding IsDemo, Converter={StaticResource Visible}}">
             <TextBlock Text="DEMO MODE" Style="{StaticResource BadgeText}" Foreground="{StaticResource CautionBrush}" />
           </Border>
+          <Border Style="{StaticResource Badge}" Background="{StaticResource GoodSoftBrush}" Visibility="{Binding IsLive, Converter={StaticResource Visible}}">
+            <TextBlock Text="LIVE · READ-ONLY" Style="{StaticResource BadgeText}" Foreground="{StaticResource GoodBrush}" />
+          </Border>
           <TextBlock Text="{Binding BuildLabel}" Style="{StaticResource Caption}" Margin="0,8,0,0" />
         </StackPanel>
 
@@ -59,8 +62,8 @@
         <RowDefinition Height="Auto" />
       </Grid.RowDefinitions>
 
-      <!-- Demo banner: always visible in G1 -->
-      <Border Background="{StaticResource DemoBannerBrush}" Padding="32,9" Visibility="{Binding IsDemo, Converter={StaticResource Visible}}">
+      <!-- Mode banner: DEMO or LIVE read-only, always visible -->
+      <Border Background="{StaticResource DemoBannerBrush}" Padding="32,9">
         <StackPanel Orientation="Horizontal">
           <TextBlock Text="&#xE7BA;" Style="{StaticResource Icon}" FontSize="14" Foreground="{StaticResource CautionBrush}" Margin="0,0,10,0" />
           <TextBlock Text="{Binding DemoBanner}" Style="{StaticResource Caption}" Foreground="{StaticResource CautionBrush}" FontWeight="SemiBold" VerticalAlignment="Center" />

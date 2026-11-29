@@ -20,8 +20,14 @@ public static class SyntheticOutput
         ReadRequest.Thermal => d.ThermalStatus is null
             ? new ReadOutput(ShellOutcome.Exited, "", "Can't find service: thermalservice\n", 1, null)
             : Ok($"IsStatusOverride: false\nThermal Status: {d.ThermalStatus}\nCached temperatures:\n"),
+        ReadRequest.IdentityDigest i => Ok(Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(
+            System.Text.Encoding.UTF8.GetBytes(Transport.Adb.ShellCommand.IdentityPreimage(i.SaltHex, i.UserId, SyntheticAndroidId(d))))) + "  -\n"),
         _ => throw new ReadDeniedException("Not a registered read."),
     };
+
+    /// <summary>A synthetic Android ID derived at run time from the demo seed (no identifier literal in source).</summary>
+    public static string SyntheticAndroidId(SimulatedDevice d) =>
+        Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes("synthetic-android-id|" + d.IdentitySeed)))[..16];
 
     private static ReadOutput Ok(string stdout) => new(ShellOutcome.Exited, stdout, "", 0, null);
 

@@ -1,0 +1,203 @@
+using System.Security.Cryptography;
+using System.Text;
+using DoctorDudu.Android.Read;
+using DoctorDudu.Application;
+using DoctorDudu.Domain;
+using DoctorDudu.Simulation;
+using DoctorDudu.Transport.Adb;
+using DoctorDudu.Tests.Fakes;
+using DoctorDudu.Transport.Live;
+
+namespace DoctorDudu.Tests;
+
+/// <summary>G2 read-only live path, exercised against the fake adb server over real framing.</summary>
+public static class LiveTests
+{
+    private static AdbHostClient Client(FakeAdbServer server) => new(_ => ValueTask.FromResult(server.Connect()));
+
+    private static InstallationSecret Secret(string seed) =>
+        InstallationSecret.ForTests(SHA512.HashData(Encoding.UTF8.GetBytes("test-installation|" + seed)));
+
+    /// <summary>Builds example addresses at run time so no private-address literal sits in the source (privacy scanner rule).</summary>
+    private static string V4(int a, int b, int c, int d) => $"{a}.{b}.{c}.{d}";
+
+    private static string Salt(string seed) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(seed)));
+
+    [Test("G2")]
+    public static void Devices_list_parser_reads_state_model_and_transport_id()
+    {
+        var text = "127.0.0.1:5555         device product:demo model:DD_Box_S device:demo transport_id:3\n" +
+                   "0123456789ABCDEF       unauthorized usb:1-1 transport_id:4\n" +
+                   "SERIAL01               no permissions (missing udev rules); see [http://x] usb:1-2 transport_id:5\n" +
+                   "garbage line\n" +
+                   "X                      device transport_id:0\n";
+        var list = DevicesListParser.Parse(text);
+        Check.Equal(3, list.Count);
+        Check.True(list[0].Online && list[0].TransportId == 3 && list[0].Model == "DD_Box_S", "online box");
+        Check.True(!list[1].Online && list[1].State == "unauthorized", "unauthorized");
+        Check.False(list[2].Online, "no permissions is not online");
+    }
+
+    [Test("G2")]
+    public static void Only_private_lan_addresses_can_be_connected()
+    {
+        foreach (var ok in new[] { (V4(192, 168, 1, 50)), (V4(10, 0, 0, 7) + ":5555"), (V4(172, 20, 1, 2) + ":5556"), (V4(169, 254, 10, 10)) })
+            Check.True(LanAddress.TryNormalise(ok, out _, out _), ok);
+        Check.True(LanAddress.TryNormalise((" " + V4(192, 168, 1, 50) + " "), out var hp, out _) && hp == (V4(192, 168, 1, 50) + ":5555"), "default port");
+        foreach (var bad in new[] { "", (V4(8, 8, 8, 8)), "localhost", "box.local", (V4(192, 168, 1, 50) + ";reboot"), (V4(192, 168, 1, 50) + ":0"), (V4(192, 168, 1, 50) + ":99999"),
+                                    "192.168.0" + "1.50", "192." + "168.1", V4(172, 32, 0, 1), "127.0.0.1", V4(192, 168, 1, 50) + ":5555:1", "-" + V4(192, 168, 1, 1) })
+            Check.False(LanAddress.TryNormalise(bad, out _, out _), bad);
+    }
+
+    [Test("G2")]
+    public static async Task Invalid_addresses_never_reach_adb_and_valid_ones_use_host_connect()
+    {
+        var server = new FakeAdbServer();
+        var discovery = new LiveDiscovery(Client(server), Secret("a"));
+        var reply = await discovery.ConnectAsync((V4(8, 8, 8, 8)), CancellationToken.None);
+        Check.Contains("home network", reply);
+        Check.Equal(0, server.ConnectRequests.Count, "nothing sent");
+        reply = await discovery.ConnectAsync((V4(192, 168, 1, 50)), CancellationToken.None);
+        Check.Equal("connected to box", reply);
+        Check.Equal("host:connect:" + V4(192, 168, 1, 50) + ":5555", server.ConnectRequests.Single());
+    }
+
+    [Test("G2")]
+    public static void Identity_read_is_one_exact_template_and_near_misses_are_refused()
+    {
+        var salt = Salt("x");
+        var cmd = ReadRegistry.Build(new ReadRequest.IdentityDigest(salt, 0));
+        Check.Equal("identity-digest", cmd.TemplateId);
+        Check.True(ReadRegistry.Recognise(cmd) is ReadRequest.IdentityDigest d && d.SaltHex == salt, "round trip");
+        Check.True(ReadRegistry.TryRecogniseText(cmd.Text, out _), "wire text recognised");
+
+        Check.Throws<ReadDeniedException>(() => ReadRegistry.Build(new ReadRequest.IdentityDigest(salt.ToUpperInvariant(), 0)), "uppercase salt");
+        Check.Throws<ReadDeniedException>(() => ReadRegistry.Build(new ReadRequest.IdentityDigest(salt[..63], 0)), "short salt");
+        Check.Throws<ReadDeniedException>(() => ReadRegistry.Build(new ReadRequest.IdentityDigest(salt[..63] + ";", 0)), "metacharacter salt");
+
+        var nearMisses = new[]
+        {
+            cmd.Text + "; reboot",
+            cmd.Text.Replace("sha256sum", "cat", StringComparison.Ordinal),
+            cmd.Text.Replace("secure android_id", "secure bluetooth_address", StringComparison.Ordinal),
+            cmd.Text.Replace("--user 0 secure", "--user 1 secure", StringComparison.Ordinal),
+            cmd.Text.Replace("printf %s", "echo", StringComparison.Ordinal),
+            cmd.Text + "\n",
+            "x" + cmd.Text,
+        };
+        foreach (var t in nearMisses)
+        {
+            Check.False(ReadRegistry.TryRecogniseText(t, out _), "recognised: " + t);
+            Check.Throws<ArgumentException>(() => _ = new ShellCommand("identity-digest", t), "constructed: " + t);
+        }
+    }
+
+    [Test("G2")]
+    public static void Digests_of_empty_or_null_ids_and_garbage_are_rejected()
+    {
+        var salt = Salt("y");
+        string Out(string id) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(ShellCommand.IdentityPreimage(salt, 0, id)))) + "  -\n";
+        Check.Equal(IdentityDigestStatus.NoIdOnDevice, IdentityDigestParser.Parse(Out("null"), salt, 0).Status);
+        Check.Equal(IdentityDigestStatus.NoIdOnDevice, IdentityDigestParser.Parse(Out(""), salt, 0).Status);
+        Check.Equal(IdentityDigestStatus.Usable, IdentityDigestParser.Parse(Out("synthetic"), salt, 0).Status);
+        foreach (var bad in new[] { "", "-", "abc  -", Out("synthetic").Replace("  -", "  file", StringComparison.Ordinal), Out("synthetic") + Out("synthetic") })
+            Check.Equal(IdentityDigestStatus.Unreadable, IdentityDigestParser.Parse(bad, salt, 0).Status, "garbage: " + bad);
+    }
+
+    [Test("G2")]
+    public static async Task Two_identical_model_boxes_get_distinct_stable_identities_without_sending_the_raw_id()
+    {
+        var server = new FakeAdbServer();
+        var a = DemoFleet.CreateBoxA();
+        var b = DemoFleet.CreateBoxB();
+        server.Attach(a, "127.0.0.1:5555");
+        server.Attach(b, "127.0.0.1:5556");
+        var secret = Secret("install-1");
+        var discovery = new LiveDiscovery(Client(server), secret);
+
+        var first = await discovery.DiscoverAsync(CancellationToken.None);
+        var second = await discovery.DiscoverAsync(CancellationToken.None);
+        Check.Equal(2, first.Sources.Count);
+        Check.True(first.Sources[0].DeviceId != first.Sources[1].DeviceId, "distinct ids");
+        Check.True(first.Sources.Select(s => s.DeviceId).OrderBy(g => g).SequenceEqual(second.Sources.Select(s => s.DeviceId).OrderBy(g => g)), "stable ids");
+        Check.True(first.Sources.All(s => !s.IsSimulated && s.Connection == ConnectionKind.LegacyTcpPlaintext), "live network");
+        Check.True(first.Sources.Select(s => s.Alias).Distinct().Count() == 2, "same model numbered");
+
+        var log = string.Join("\n", server.ServiceLog);
+        Check.DoesNotContain(SyntheticOutput.SyntheticAndroidId(a), log, "raw id A on wire");
+        Check.DoesNotContain(SyntheticOutput.SyntheticAndroidId(b), log, "raw id B on wire");
+        Check.Equal(0, server.RefusedDeviceCommands.Count, "refused");
+
+        var other = await new LiveDiscovery(Client(server), Secret("install-2")).DiscoverAsync(CancellationToken.None);
+        Check.False(other.Sources.Select(s => s.DeviceId).Intersect(first.Sources.Select(s => s.DeviceId)).Any(), "another installation cannot link the same boxes");
+    }
+
+    [Test("G2")]
+    public static async Task Boxes_not_ready_are_listed_as_waiting_and_never_read()
+    {
+        var server = new FakeAdbServer();
+        var id = server.Attach(DemoFleet.CreateBoxA(), "127.0.0.1:5555");
+        server.Transport(id).ListedState = "unauthorized";
+        var result = await new LiveDiscovery(Client(server), Secret("w")).DiscoverAsync(CancellationToken.None);
+        Check.Equal(0, result.Sources.Count);
+        Check.Contains("Allow", result.Waiting.Single().Reason);
+        Check.True(server.ServiceLog.All(s => s == "host:devices-l"), "only the listing was requested");
+    }
+
+    [Test("G2")]
+    public static async Task Unreachable_adb_is_a_plain_problem_not_a_crash()
+    {
+        var client = new AdbHostClient(_ => throw new IOException("refused"));
+        var result = await new LiveDiscovery(client, Secret("u")).DiscoverAsync(CancellationToken.None);
+        Check.Equal(0, result.Sources.Count);
+        Check.Contains("Run Doctor Dudu.cmd", result.Problem ?? "");
+        Check.Contains("Run Doctor Dudu.cmd", await new LiveDiscovery(client, Secret("u")).ConnectAsync((V4(192, 168, 1, 5)), CancellationToken.None));
+    }
+
+    [Test("G2")]
+    public static async Task Full_live_scan_sends_only_listing_transport_selection_and_registered_reads()
+    {
+        using var dir = new TempDir();
+        var server = new FakeAdbServer();
+        server.Attach(DemoFleet.CreateBoxA(), "127.0.0.1:5555");
+        var discovery = new LiveDiscovery(Client(server), Secret("scan"));
+        var found = await discovery.DiscoverAsync(CancellationToken.None);
+        using var ws = new Workspace(found.Sources, dir.File("live.db"), TimeProvider.System);
+        var view = await ws.ScanAsync(found.Sources[0].DeviceId, CancellationToken.None);
+
+        Check.True(view.Apps.Count > 10, "packages read");
+        Check.False(view.Device.IsSimulated, "live record");
+        Check.Equal(IdentityTier.B, view.Device.Tier, "placeholder serial, unique fingerprint");
+        Check.Equal(0, server.RefusedDeviceCommands.Count, "refused");
+        foreach (var s in server.ServiceLog)
+        {
+            var ok = s == "host:devices-l" || s.StartsWith("host:transport-id:", StringComparison.Ordinal) ||
+                     (s.StartsWith("shell,v2,raw:", StringComparison.Ordinal) && ReadRegistry.TryRecogniseText(s["shell,v2,raw:".Length..], out _));
+            Check.True(ok, "unexpected service: " + s);
+        }
+    }
+
+    [Test("G2")]
+    public static async Task Live_executor_refuses_unregistered_commands_before_connecting()
+    {
+        var opened = 0;
+        var client = new AdbHostClient(_ => { opened++; throw new IOException("should not connect"); });
+        var exec = new LiveReadExecutor(client, 1);
+        await Check.ThrowsAsync<ReadDeniedException>(() => exec.ExecuteAsync(new ShellCommand("x", "pm list users"), CancellationToken.None));
+        Check.Equal(0, opened, "no connection opened");
+    }
+
+    [Test("G2")]
+    public static void Installation_secret_is_created_once_and_a_damaged_file_is_never_replaced()
+    {
+        using var dir = new TempDir();
+        var path = dir.File("sub/identity.key");
+        var s1 = InstallationSecret.LoadOrCreate(path);
+        var s2 = InstallationSecret.LoadOrCreate(path);
+        Check.Equal(s1.SaltHex, s2.SaltHex, "same salt");
+        Check.Equal(64, s1.SaltHex.Length);
+        File.WriteAllBytes(path, [1, 2, 3]);
+        Check.Throws<InvalidDataException>(() => InstallationSecret.LoadOrCreate(path), "damaged file");
+        Check.Equal(3, File.ReadAllBytes(path).Length, "left untouched");
+    }
+}

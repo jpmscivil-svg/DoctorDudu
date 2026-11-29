@@ -178,7 +178,7 @@
                 <StackPanel>
                   <DockPanel>
                     <Border DockPanel.Dock="Right" Style="{StaticResource Badge}" Background="{StaticResource CautionSoftBrush}">
-                      <TextBlock Text="{Binding ConnectionLabel}" Style="{StaticResource BadgeText}" Foreground="{StaticResource CautionBrush}" />
+                      <TextBlock Text="{Binding ConnectionLabel}" Style="{StaticResource BadgeText}" Foreground="{StaticResource CautionBrush}" TextTrimming="CharacterEllipsis" />
                     </Border>
                     <StackPanel Orientation="Horizontal">
                       <TextBlock Text="&#xE7F4;" Style="{StaticResource Icon}" FontSize="22" Foreground="{StaticResource AccentBrush}" Margin="0,0,10,0" />
@@ -200,12 +200,45 @@
         </ItemsControl>
         <Border Style="{StaticResource Card}" Width="360" Margin="0,0,16,16" BorderBrush="{StaticResource StrokeBrush}" Background="Transparent">
           <StackPanel>
-            <TextBlock Text="Add a real device" Style="{StaticResource H2}" />
+            <TextBlock Text="Add a box" Style="{StaticResource H2}" />
             <TextBlock Text="{Binding AddDeviceReason}" Style="{StaticResource Muted}" Margin="0,10,0,0" />
+            <StackPanel Visibility="{Binding IsLive, Converter={StaticResource Visible}}" Margin="0,14,0,0">
+              <TextBox Style="{StaticResource SearchBox}" Tag="Box IP address (box Settings &gt; Network)" Text="{Binding Main.ConnectAddress, UpdateSourceTrigger=PropertyChanged}"
+                       AutomationProperties.Name="Box IP address" />
+              <WrapPanel Margin="0,10,0,0">
+                <Button Content="Connect" Command="{Binding Main.ConnectCommand}" Style="{StaticResource PrimaryButton}" AutomationProperties.Name="Connect to box" />
+                <Button Content="Find boxes" Command="{Binding Main.FindDevicesCommand}" Style="{StaticResource SecondaryButton}" AutomationProperties.Name="Look for boxes again" />
+              </WrapPanel>
+              <TextBlock Text="{Binding Main.ConnectResult}" Style="{StaticResource Caption}" Margin="0,8,0,0" Visibility="{Binding Main.ConnectResult, Converter={StaticResource Visible}}" />
+              <TextBlock Text="{Binding Main.DiscoveryProblem}" Style="{StaticResource Caption}" Foreground="{StaticResource WarningBrush}" Margin="0,8,0,0"
+                         Visibility="{Binding Main.DiscoveryProblem, Converter={StaticResource Visible}}" />
+            </StackPanel>
             <Button Content="Add device" IsEnabled="False" Margin="0,14,0,0" HorizontalAlignment="Left" Style="{StaticResource SecondaryButton}"
-                    ToolTip="{Binding AddDeviceReason}" ToolTipService.ShowOnDisabled="True" />
+                    Visibility="{Binding IsLive, Converter={StaticResource Hidden}}" ToolTip="{Binding AddDeviceReason}" ToolTipService.ShowOnDisabled="True" />
           </StackPanel>
         </Border>
+        <ItemsControl ItemsSource="{Binding Main.Waiting}">
+          <ItemsControl.ItemsPanel>
+            <ItemsPanelTemplate>
+              <WrapPanel />
+            </ItemsPanelTemplate>
+          </ItemsControl.ItemsPanel>
+          <ItemsControl.ItemTemplate>
+            <DataTemplate>
+              <Border Style="{StaticResource Card}" Width="360" Margin="0,0,16,16">
+                <StackPanel>
+                  <DockPanel>
+                    <Border DockPanel.Dock="Right" Style="{StaticResource Badge}" Background="{StaticResource CautionSoftBrush}">
+                      <TextBlock Text="Waiting" Style="{StaticResource BadgeText}" Foreground="{StaticResource CautionBrush}" />
+                    </Border>
+                    <TextBlock Text="{Binding Label}" Style="{StaticResource H2}" />
+                  </DockPanel>
+                  <TextBlock Text="{Binding Reason}" Style="{StaticResource Muted}" Margin="0,10,0,0" />
+                </StackPanel>
+              </Border>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
       </WrapPanel>
     </ScrollViewer>
   </DataTemplate>

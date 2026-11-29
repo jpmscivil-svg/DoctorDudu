@@ -4,6 +4,7 @@ using System.Windows.Threading;
 using DoctorDudu.Application;
 using DoctorDudu.Presentation;
 using DoctorDudu.Simulation;
+using DoctorDudu.Transport.Live;
 
 namespace DoctorDudu.Desktop;
 
@@ -24,13 +25,28 @@ public partial class App : System.Windows.Application
             foreach (var key in contrast.Keys) theme[key] = contrast[key];
         }
 
-        // G1: simulated devices only. The demo record is kept apart from any future real-device data.
-        var folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DoctorDudu", "demo");
-        Directory.CreateDirectory(folder);
-        var sources = DemoFleet.CreateSources(TimeProvider.System, out _);
-        _workspace = new Workspace(sources, Path.Combine(folder, "medical-record-demo.db"), TimeProvider.System);
+        // Demo mode (--demo): the two simulated boxes, kept in their own record.
+        // Live mode (default): read-only boxes through the adb server on this PC; a separate record that never mixes with the demo.
+        var demo = e.Args.Any(a => string.Equals(a, "--demo", StringComparison.OrdinalIgnoreCase));
+        var root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DoctorDudu");
+        MainViewModel vm;
+        if (demo)
+        {
+            var folder = Path.Combine(root, "demo");
+            Directory.CreateDirectory(folder);
+            var sources = DemoFleet.CreateSources(TimeProvider.System, out _);
+            _workspace = new Workspace(sources, Path.Combine(folder, "medical-record-demo.db"), TimeProvider.System);
+            vm = new MainViewModel(_workspace, new DemoDiscovery(sources));
+        }
+        else
+        {
+            var folder = Path.Combine(root, "live");
+            Directory.CreateDirectory(folder);
+            var secret = InstallationSecret.LoadOrCreate(Path.Combine(folder, "installation-identity.key"));
+            _workspace = new Workspace([], Path.Combine(folder, "medical-record.db"), TimeProvider.System);
+            vm = new MainViewModel(_workspace, new LiveDiscovery(AdbHostClient.Loopback(), secret));
+        }
 
-        var vm = new MainViewModel(_workspace);
         var window = new MainWindow { DataContext = vm };
         MainWindow = window;
         window.Show();

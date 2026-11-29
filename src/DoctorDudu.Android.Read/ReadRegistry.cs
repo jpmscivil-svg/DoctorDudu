@@ -20,11 +20,14 @@ public abstract record ReadRequest
     public sealed record MemInfo : ReadRequest;
     public sealed record DataStorage : ReadRequest;
     public sealed record Thermal : ReadRequest;
+    /// <summary>On-device SHA-256 of the installation salt and Android ID. The raw ID is never returned.</summary>
+    public sealed record IdentityDigest(string SaltHex, int UserId) : ReadRequest;
 }
 
 /// <summary>
 /// The allowlisted read registry. Every command is a constant template plus validated arguments.
-/// There are no write templates in this assembly, and secure settings are not readable here.
+/// There are no write templates in this assembly. Secure settings are not readable here, except that the
+/// device may hash its own Android ID (IdentityDigest); the raw value never crosses the wire.
 /// </summary>
 public static class ReadRegistry
 {
@@ -63,6 +66,8 @@ public static class ReadRegistry
         ReadRequest.MemInfo => new("meminfo", "cat /proc/meminfo"),
         ReadRequest.DataStorage => new("df-data", "df -k /data"),
         ReadRequest.Thermal => new("thermal", "dumpsys thermalservice"),
+        ReadRequest.IdentityDigest i when ValidUser(i.UserId) && IsSaltHex(i.SaltHex)
+            => ShellCommand.IdentityDigest(i.SaltHex, i.UserId),
         _ => throw new ReadDeniedException($"Read request not in registry: {request}"),
     };
 
@@ -83,7 +88,7 @@ public static class ReadRegistry
     public static bool TryRecogniseText(string text, out ReadRequest? request)
     {
         request = null;
-        if (!ShellCommand.IsSafe(text)) return false;
+        if (!ShellCommand.IsAcceptable(text)) return false;
         var candidate = Match(text);
         if (candidate is null) return false;
         try
@@ -100,6 +105,9 @@ public static class ReadRegistry
 
     private static ReadRequest? Match(string text)
     {
+        var identity = ShellCommand.IdentityDigestPattern().Match(text);
+        if (identity.Success && TryUser(identity.Groups["u"].Value, out var iu))
+            return new ReadRequest.IdentityDigest(identity.Groups["salt"].Value, iu);
         var parts = text.Split(' ');
         return parts switch
         {
@@ -114,6 +122,8 @@ public static class ReadRegistry
             _ => null,
         };
     }
+
+    private static bool IsSaltHex(string? s) => s is { Length: 64 } && s.All(c => c is (>= '0' and <= '9') or (>= 'a' and <= 'f'));
 
     private static bool ValidUser(int userId) => userId is >= 0 and <= MaxUserId;
     private static string I(int v) => v.ToString(CultureInfo.InvariantCulture);

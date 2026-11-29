@@ -41,9 +41,9 @@ public static class TransitionPolicy
 public static class BuildCapabilities
 {
     public const bool DeviceWritesCompiledIn = false;
-    public const bool LiveTransportCompiledIn = false;
+    public const bool LiveTransportCompiledIn = true;
     public const bool WebFetchCompiledIn = false;
-    public const string Stage = "G1 simulation";
+    public const string Stage = "G2 read-only";
 }
 
 public enum DeviceAction
@@ -83,6 +83,6 @@ public static class ActionGate
         }
 
         // Build reason last: true for every package in G1.
-        return new(action, false, "Changes are switched off in this simulation build. Real changes need the G3 safety tests to pass first.");
+        return new(action, false, "Changes are switched off in this build: it can only read. Real changes need the G3 safety tests to pass first.");
     }
 }

@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>DoctorDudu.Transport.Live</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="DoctorDudu.Tests" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\DoctorDudu.Domain\DoctorDudu.Domain.csproj" />
+    <ProjectReference Include="..\DoctorDudu.Transport.Adb\DoctorDudu.Transport.Adb.csproj" />
+    <ProjectReference Include="..\DoctorDudu.Android.Read\DoctorDudu.Android.Read.csproj" />
+    <ProjectReference Include="..\DoctorDudu.Application\DoctorDudu.Application.csproj" />
+  </ItemGroup>
+</Project>

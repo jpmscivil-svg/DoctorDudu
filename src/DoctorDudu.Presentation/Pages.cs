@@ -15,10 +15,16 @@ public abstract class PageViewModel : ObservableObject
 public sealed class DevicesPageViewModel(MainViewModel main) : PageViewModel
 {
     public override string Title => "Devices";
-    public override string Subtitle => "Two simulated boxes of the same model. Real devices are added in a later, separately approved stage.";
+    public override string Subtitle => main.IsLive
+        ? "Boxes adb can see on this PC. Doctor Dudu only reads them."
+        : "Two simulated boxes of the same model. Start Doctor Dudu without --demo to read a real box.";
     public ObservableCollection<DeviceCardViewModel> Devices => main.Devices;
     public RelayCommand<DeviceCardViewModel> SelectCommand => main.SelectDeviceCommand;
-    public string AddDeviceReason => "Connecting real devices needs the G2 transport tests and your consent for each box.";
+    public bool IsLive => main.IsLive;
+    public string AddDeviceReason => main.IsLive
+        ? "Type the box's IP address (Settings > Network on the box). The TV will ask you to allow debugging the first time."
+        : "Demo mode: connecting to real boxes is switched off.";
+    public MainViewModel Main => main;
 }
 
 public sealed class HealthPageViewModel : PageViewModel
@@ -55,7 +61,9 @@ public sealed class HealthPageViewModel : PageViewModel
         var clean = s.Packages.Count(p => p.Status == ObservationStatus.Observed);
         Cards.Add(new("Scan coverage", $"{clean} of {s.Packages.Count} packages", "Packages that could not be read cleanly are shown with their status, never guessed.",
             clean == s.Packages.Count ? "Complete" : "Partial", clean == s.Packages.Count ? Tone.Good : Tone.Caution));
-        Cards.Add(new("Connection", v.Device.IsSimulated ? "Simulated" : v.Device.Connection.ToString(), "This build cannot connect to or change real devices.", "Demo", Tone.Info));
+        Cards.Add(v.Device.IsSimulated
+            ? new("Connection", "Simulated", "Demo data. Nothing here comes from a real box.", "Demo", Tone.Info)
+            : new("Connection", v.Device.Connection == ConnectionKind.Usb ? "USB" : "Network", "Read-only: Doctor Dudu can read this box but has no way to change it.", "Live", Tone.Good));
         Cards.Add(new("Medical record storage", "Durable", storageStatus, "Verified", Tone.Good));
     }
 }

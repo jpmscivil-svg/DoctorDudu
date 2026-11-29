@@ -50,6 +50,16 @@ public static class SmartSocket
         return new SmartSocketStatus.Fail(Encoding.UTF8.GetString(reason));
     }
 
+    /// <summary>Reads an adb "protocol string": a 4-hex-digit length then that many bytes (adb_io.cpp SendProtocolString).</summary>
+    public static async ValueTask<string> ReadProtocolStringAsync(Stream stream, int maxBytes, CancellationToken ct)
+    {
+        var length = await ReadHexLengthAsync(stream, ct).ConfigureAwait(false);
+        if (length > maxBytes) throw new AdbProtocolException("adb reply too long.");
+        var body = new byte[length];
+        await StreamIo.ReadExactlyAsync(stream, body, ct).ConfigureAwait(false);
+        return Encoding.UTF8.GetString(body);
+    }
+
     /// <summary>Reads a 4-character lowercase-or-uppercase hex length.</summary>
     public static async ValueTask<int> ReadHexLengthAsync(Stream stream, CancellationToken ct)
     {

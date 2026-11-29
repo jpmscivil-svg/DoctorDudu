@@ -34,7 +34,14 @@ public sealed class DeviceCardViewModel(Guid id, string alias) : ObservableObjec
         Firmware = v.Device.Firmware.Short;
         IdentityLabel = $"Identity tier {v.Device.Tier}";
         IdentityDetail = v.IdentityExplanation;
-        ConnectionLabel = v.Device.IsSimulated ? "Simulated (demo)" : v.Device.Connection.ToString();
+        ConnectionLabel = v.Device.Connection switch
+        {
+            ConnectionKind.Simulated => "Simulated (demo)",
+            ConnectionKind.LegacyTcpPlaintext => "Live · network (read-only)",
+            ConnectionKind.WirelessTls => "Live · wireless debugging (read-only)",
+            ConnectionKind.Usb => "Live · USB (read-only)",
+            _ => v.Device.Connection.ToString(),
+        };
         LastScan = "Scanned " + v.Snapshot.TakenAt.ToLocalTime().ToString("HH:mm", CultureInfo.InvariantCulture);
         OnPropertyChanged(nameof(ConnectionLabel));
     }

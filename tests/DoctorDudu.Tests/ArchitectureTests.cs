@@ -6,7 +6,7 @@ using DoctorDudu.Domain;
 
 namespace DoctorDudu.Tests;
 
-/// <summary>T15 artifact audit for the G1 build: no live transport, no write program, no network in shipped assemblies.</summary>
+/// <summary>T15 artifact audit for the G2 build: no write program; the only network code is the loopback adb client in Transport.Live.</summary>
 public static class ArchitectureTests
 {
     public static readonly Assembly[] Shipped =
@@ -21,7 +21,13 @@ public static class ArchitectureTests
         typeof(Application.Workspace).Assembly,
         typeof(Simulation.DemoFleet).Assembly,
         typeof(Presentation.MainViewModel).Assembly,
+        typeof(Transport.Live.AdbHostClient).Assembly,
     ];
+
+    private static readonly Assembly Live = typeof(Transport.Live.AdbHostClient).Assembly;
+
+    /// <summary>The only network types the live transport may use: a client connection to the local adb server.</summary>
+    private static readonly string[] LiveAllowedTypes = ["System.Net.Sockets.TcpClient", "System.Net.Sockets.NetworkStream"];
 
     private static readonly string[] ForbiddenTypes =
     [
@@ -40,11 +46,12 @@ public static class ArchitectureTests
     }
 
     [Test("T15")]
-    public static void G1_build_flags_say_no_writes_no_live_transport_no_fetch()
+    public static void G2_build_flags_say_no_writes_read_only_transport_no_fetch()
     {
         Check.False(BuildCapabilities.DeviceWritesCompiledIn, "writes");
-        Check.False(BuildCapabilities.LiveTransportCompiledIn, "transport");
+        Check.True(BuildCapabilities.LiveTransportCompiledIn, "read-only transport");
         Check.False(BuildCapabilities.WebFetchCompiledIn, "fetch");
+        Check.Equal("G2 read-only", BuildCapabilities.Stage);
     }
 
     [Test("T15")]
@@ -59,6 +66,7 @@ public static class ArchitectureTests
                 {
                     var t = md.GetTypeReference(h);
                     var full = md.GetString(t.Namespace) + "." + md.GetString(t.Name);
+                    if (a == Live && LiveAllowedTypes.Contains(full)) continue;
                     Check.False(ForbiddenTypes.Contains(full), $"{a.GetName().Name} references {full}");
                 }
             }
@@ -95,7 +103,10 @@ public static class ArchitectureTests
         Check.Equal(0, Refs(typeof(Evidence.Fetch.UrlGate).Assembly).Count, "Fetch refs");
         Check.Equal(0, Refs(typeof(Transport.Adb.SmartSocket).Assembly).Count, "Transport refs");
         Check.True(Refs(typeof(Storage.MedicalRecordStore).Assembly).SetEquals(["DoctorDudu.Domain"]), "Storage refs");
-        Check.False(Refs(typeof(Presentation.MainViewModel).Assembly).Contains("DoctorDudu.Transport.Adb"), "Presentation must not reference transport");
+        Check.False(Refs(typeof(Presentation.MainViewModel).Assembly).Overlaps(["DoctorDudu.Transport.Adb", "DoctorDudu.Transport.Live"]), "Presentation must not reference transport");
+        Check.True(Refs(Live).SetEquals(["DoctorDudu.Domain", "DoctorDudu.Transport.Adb", "DoctorDudu.Android.Read", "DoctorDudu.Application"]), "Live refs");
+        foreach (var a in Shipped.Where(a => a != Live))
+            Check.False(Refs(a).Contains("DoctorDudu.Transport.Live"), $"{a.GetName().Name} must not reference the live transport");
     }
 
     [Test("T15")]
@@ -112,10 +123,35 @@ public static class ArchitectureTests
     }
 
     [Test("T15")]
-    public static void Every_shipped_device_source_is_simulated()
+    public static void Device_sources_are_only_the_demo_boxes_and_the_live_read_only_source()
     {
-        var sources = Simulation.DemoFleet.CreateSources(TimeProvider.System, out _);
-        Check.Equal(2, sources.Count);
-        Check.True(sources.All(s => s.IsSimulated && s.Connection == ConnectionKind.Simulated), "simulated only");
+        var sources = Shipped.SelectMany(a => a.GetTypes()).Where(t => typeof(Application.IDeviceSource).IsAssignableFrom(t) && !t.IsInterface).ToList();
+        Check.True(sources.All(t => t.Assembly == typeof(Simulation.DemoFleet).Assembly || t == typeof(Transport.Live.LiveDeviceSource)),
+            "unexpected device source: " + string.Join(", ", sources.Select(t => t.FullName)));
+        var demo = Simulation.DemoFleet.CreateSources(TimeProvider.System, out _);
+        Check.True(demo.All(s => s.IsSimulated && s.Connection == ConnectionKind.Simulated), "demo is simulated");
+    }
+
+    [Test("T15")]
+    public static void Live_transport_talks_only_to_the_local_adb_server_with_allowed_host_services()
+    {
+        Check.Equal(5037, Transport.Live.AdbHostClient.ServerPort);
+        var md = Reader(Live, out var pe);
+        using (pe)
+        {
+            var strings = new List<string>();
+            var handle = MetadataTokens.UserStringHandle(1);
+            var heapSize = md.GetHeapSize(HeapIndex.UserString);
+            while (!handle.IsNil && MetadataTokens.GetHeapOffset(handle) < heapSize)
+            {
+                strings.Add(md.GetUserString(handle));
+                handle = md.GetNextHandle(handle);
+            }
+            var hostServices = strings.Where(s => s.StartsWith("host", StringComparison.Ordinal) && s.Contains(':', StringComparison.Ordinal)).ToList();
+            Check.True(hostServices.All(s => s is "host:devices-l" or "host:connect:"), "host services: " + string.Join(", ", hostServices));
+            Check.False(strings.Any(s => System.Text.RegularExpressions.Regex.IsMatch(s, @"\d+\.\d+\.\d+\.\d+")), "no IP literal in the live transport");
+            Check.False(strings.Any(s => s.Contains("ADB_SERVER_SOCKET", StringComparison.Ordinal) || s.Contains("kill", StringComparison.Ordinal) ||
+                                         s.Contains("tcpip", StringComparison.Ordinal) || s.Contains("root", StringComparison.Ordinal)), "no server-control services");
+        }
     }
 }

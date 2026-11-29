@@ -10,6 +10,7 @@ public sealed record SectionItem(string Key, string Title, string Glyph);
 public sealed class MainViewModel : ObservableObject
 {
     private readonly Workspace _workspace;
+    private readonly IDeviceDiscovery _discovery;
     private readonly Dictionary<Guid, DeviceView> _views = new();
     private SectionItem _section;
     private PageViewModel _page;
@@ -17,9 +18,10 @@ public sealed class MainViewModel : ObservableObject
     private string _status = "Starting...";
     private bool _busy;
 
-    public MainViewModel(Workspace workspace)
+    public MainViewModel(Workspace workspace, IDeviceDiscovery? discovery = null)
     {
         _workspace = workspace;
+        _discovery = discovery ?? new FixedDiscovery(workspace.Sources);
         Sections =
         [
             new("devices", "Devices", ""),
@@ -32,6 +34,8 @@ public sealed class MainViewModel : ObservableObject
         Devices = new ObservableCollection<DeviceCardViewModel>(workspace.Sources.Select(s => new DeviceCardViewModel(s.DeviceId, s.Alias)));
         SelectDeviceCommand = new RelayCommand<DeviceCardViewModel>(d => { if (d is not null) SelectedDevice = d; });
         RescanCommand = new RelayCommand(async () => await RescanAsync());
+        FindDevicesCommand = new RelayCommand(async () => await FindDevicesAsync());
+        ConnectCommand = new RelayCommand(async () => await ConnectAsync());
         DevicesPage = new DevicesPageViewModel(this);
         HealthPage = new HealthPageViewModel();
         AppsPage = new AppsPageViewModel(Decide, row => _ = InvestigateAsync(row));
@@ -44,14 +48,27 @@ public sealed class MainViewModel : ObservableObject
 
     public string ProductName => "Doctor Dudu";
     public string Tagline => "Diagnose. Optimise. Take control.";
-    public bool IsDemo => _workspace.Sources.All(s => s.IsSimulated);
-    public string DemoBanner => "DEMO - simulated devices only. This build cannot connect to or change real devices.";
-    public string BuildLabel => $"{BuildCapabilities.Stage} · read-only";
+    public bool IsLive => _discovery.IsLive;
+    public bool IsDemo => !_discovery.IsLive;
+    public string DemoBanner => IsLive
+        ? "LIVE - read-only. Doctor Dudu reads your box over adb. It has no way to change anything on it."
+        : "DEMO - simulated devices only. Nothing here comes from or goes to a real device.";
+    public string BuildLabel => IsLive ? $"{BuildCapabilities.Stage} · live" : $"{BuildCapabilities.Stage} · demo";
 
     public ObservableCollection<SectionItem> Sections { get; }
     public ObservableCollection<DeviceCardViewModel> Devices { get; }
     public RelayCommand<DeviceCardViewModel> SelectDeviceCommand { get; }
     public RelayCommand RescanCommand { get; }
+    public RelayCommand FindDevicesCommand { get; }
+    public RelayCommand ConnectCommand { get; }
+
+    private string _connectAddress = "";
+    private string _connectResult = "";
+    private string _discoveryProblem = "";
+    public string ConnectAddress { get => _connectAddress; set => Set(ref _connectAddress, value ?? ""); }
+    public string ConnectResult { get => _connectResult; private set => Set(ref _connectResult, value); }
+    public string DiscoveryProblem { get => _discoveryProblem; private set => Set(ref _discoveryProblem, value); }
+    public ObservableCollection<WaitingDevice> Waiting { get; } = [];
 
     public DevicesPageViewModel DevicesPage { get; }
     public HealthPageViewModel HealthPage { get; }
@@ -102,21 +119,89 @@ public sealed class MainViewModel : ObservableObject
 
     public async Task InitializeAsync()
     {
-        foreach (var card in Devices)
+        if (!IsLive)
         {
-            var view = await _workspace.ScanAsync(card.DeviceId, CancellationToken.None);
-            _views[card.DeviceId] = view;
-            card.Update(view);
+            foreach (var card in Devices)
+            {
+                var view = await _workspace.ScanAsync(card.DeviceId, CancellationToken.None);
+                _views[card.DeviceId] = view;
+                card.Update(view);
+            }
+            SelectedDevice = Devices.FirstOrDefault();
+            StatusText = "Ready. Read-only simulation.";
+            return;
         }
-        SelectedDevice = Devices.FirstOrDefault();
-        StatusText = "Ready. Read-only simulation.";
+        await FindDevicesAsync();
     }
+
+    /// <summary>Live mode: asks adb which boxes are attached. Boxes that are not ready are listed with the reason.</summary>
+    public async Task FindDevicesAsync()
+    {
+        if (IsBusy) return;
+        IsBusy = true;
+        StatusText = "Looking for boxes...";
+        DiscoveryResult result;
+        try
+        {
+            result = await _discovery.DiscoverAsync(CancellationToken.None);
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+        _workspace.SetSources(result.Sources);
+        var previous = _device?.DeviceId;
+        Devices.Clear();
+        foreach (var s in result.Sources)
+        {
+            var card = new DeviceCardViewModel(s.DeviceId, s.Alias);
+            if (_views.TryGetValue(s.DeviceId, out var v)) card.Update(v);
+            Devices.Add(card);
+        }
+        Waiting.Clear();
+        foreach (var w in result.Waiting) Waiting.Add(w);
+        DiscoveryProblem = result.Problem ?? "";
+        OnPropertyChanged(nameof(HasDevices));
+        OnPropertyChanged(nameof(HasWaiting));
+
+        _device = null;
+        var pick = Devices.FirstOrDefault(d => d.DeviceId == previous) ?? Devices.FirstOrDefault();
+        if (pick is not null) SelectedDevice = pick;
+        else
+        {
+            OnPropertyChanged(nameof(DeviceHeader));
+            OnPropertyChanged(nameof(DeviceSubheader));
+            SelectedSection = Sections[0];
+        }
+        StatusText = result.Problem ?? (Devices.Count == 0
+            ? (Waiting.Count > 0 ? "A box is waiting for approval on the TV." : "No box found yet. Type its IP address on the Devices page.")
+            : $"Found {Devices.Count} box{(Devices.Count == 1 ? "" : "es")}.");
+    }
+
+    public async Task ConnectAsync()
+    {
+        if (!IsLive || IsBusy || string.IsNullOrWhiteSpace(ConnectAddress)) return;
+        IsBusy = true;
+        try
+        {
+            ConnectResult = "Connecting...";
+            ConnectResult = await _discovery.ConnectAsync(ConnectAddress, CancellationToken.None);
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+        await FindDevicesAsync();
+    }
+
+    public bool HasDevices => Devices.Count > 0;
+    public bool HasWaiting => Waiting.Count > 0;
 
     public async Task RescanAsync()
     {
         if (_device is null || IsBusy) return;
         IsBusy = true;
-        StatusText = $"Reading {_device.Alias} (simulated)...";
+        StatusText = IsLive ? $"Reading {_device.Alias}... a real box can take a minute. Nothing is changed." : $"Reading {_device.Alias} (simulated)...";
         try
         {
             var view = await _workspace.ScanAsync(_device.DeviceId, CancellationToken.None);
@@ -124,6 +209,10 @@ public sealed class MainViewModel : ObservableObject
             _device.Update(view);
             Show(view);
             StatusText = $"{_device.Alias} read at {DateTime.Now:HH:mm}. No changes were made.";
+        }
+        catch (InvalidOperationException)
+        {
+            StatusText = "That box is no longer listed. Use Find boxes on the Devices page.";
         }
         finally
         {
@@ -158,4 +247,12 @@ public sealed class MainViewModel : ObservableObject
         await InvestigatePage.LoadAsync(row.Item);
         SelectedSection = Sections.First(s => s.Key == "investigate");
     }
+}
+
+/// <summary>Used when no discovery is supplied: the workspace's own (simulated) sources.</summary>
+internal sealed class FixedDiscovery(IReadOnlyList<IDeviceSource> sources) : IDeviceDiscovery
+{
+    public bool IsLive => false;
+    public Task<DiscoveryResult> DiscoverAsync(CancellationToken ct) => Task.FromResult(new DiscoveryResult(sources, [], null));
+    public Task<string> ConnectAsync(string address, CancellationToken ct) => Task.FromResult("Demo mode cannot connect to real devices.");
 }

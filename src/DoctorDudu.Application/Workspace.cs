@@ -8,7 +8,7 @@ using DoctorDudu.Storage;
 
 namespace DoctorDudu.Application;
 
-/// <summary>A device the app can read from. G1 provides only simulated sources.</summary>
+/// <summary>A device the app can read from: simulated (demo) or live read-only (G2).</summary>
 public interface IDeviceSource
 {
     Guid DeviceId { get; }
@@ -44,7 +44,7 @@ public sealed class Workspace : IDisposable
 {
     public const int UserId = 0;
 
-    private readonly IReadOnlyList<IDeviceSource> _sources;
+    private IReadOnlyList<IDeviceSource> _sources;
     private readonly MedicalRecordStore _store;
     private readonly Catalogue _catalogue;
     private readonly Recommender _recommender;
@@ -69,6 +69,9 @@ public sealed class Workspace : IDisposable
     }
 
     public IReadOnlyList<IDeviceSource> Sources => _sources;
+
+    /// <summary>Replaces the device list after a fresh discovery (live mode). History stays keyed by device id.</summary>
+    public void SetSources(IReadOnlyList<IDeviceSource> sources) => _sources = sources ?? throw new ArgumentNullException(nameof(sources));
 
     public DurabilityCheck StorageDurability => _store.Durability;
 

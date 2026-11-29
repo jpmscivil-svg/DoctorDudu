@@ -35,6 +35,8 @@ public sealed class FakeAdbServer
         public string Serial { get; } = serial;
         public SimulatedDevice Device { get; set; } = device;
         public bool Online { get; set; } = true;
+        /// <summary>Overrides the state shown by host:devices-l (e.g. "unauthorized").</summary>
+        public string? ListedState { get; set; }
         public List<PipeEnd> OpenStreams { get; } = [];
     }
 
@@ -47,6 +49,8 @@ public sealed class FakeAdbServer
     public FakeFault Fault { get; set; }
     public List<string> ServiceLog { get; } = [];
     public List<string> RefusedDeviceCommands { get; } = [];
+    public List<string> ConnectRequests { get; } = [];
+    public string ConnectReply { get; set; } = "connected to box";
     public bool FragmentWrites { get; set; }
 
     public long Attach(SimulatedDevice device, string serial)
@@ -61,6 +65,8 @@ public sealed class FakeAdbServer
     }
 
     /// <summary>TCP reconnect behind the same address: the same transport object and id now reach another device.</summary>
+    public FakeTransport Transport(long id) { lock (_gate) return _transports[id]; }
+
     public void ReplaceDeviceBehindTransport(long id, SimulatedDevice replacement)
     {
         lock (_gate) _transports[id].Device = replacement;
@@ -120,6 +126,27 @@ public sealed class FakeAdbServer
                 return;
             }
 
+            if (first == "host:devices-l")
+            {
+                string listing;
+                lock (_gate)
+                {
+                    listing = string.Concat(_transports.Values.OrderBy(t => t.Id).Select(t =>
+                        $"{t.Serial,-22} {t.ListedState ?? (t.Online ? "device" : "offline")} product:demo model:{t.Device.Model.Replace(' ', '_')} device:demo transport_id:{t.Id}\n"));
+                }
+                await server.WriteAsync(Encoding.ASCII.GetBytes("OKAY"));
+                await WriteProtocolStringAsync(server, listing);
+                return;
+            }
+
+            if (first.StartsWith("host:connect:", StringComparison.Ordinal))
+            {
+                lock (_gate) ConnectRequests.Add(first);
+                await server.WriteAsync(Encoding.ASCII.GetBytes("OKAY"));
+                await WriteProtocolStringAsync(server, ConnectReply);
+                return;
+            }
+
             if (!first.StartsWith("host:transport-id:", StringComparison.Ordinal))
             {
                 await Fail(server, first.StartsWith("shell", StringComparison.Ordinal) ? "no transport selected" : "unknown host service");
@@ -161,6 +188,14 @@ public sealed class FakeAdbServer
         {
             // Closed by an offline/restart event or the client: nothing else to do.
         }
+    }
+
+    private static async Task WriteProtocolStringAsync(PipeEnd s, string text)
+    {
+        var body = Encoding.UTF8.GetBytes(text);
+        await s.WriteAsync(Encoding.ASCII.GetBytes(body.Length.ToString("x4", System.Globalization.CultureInfo.InvariantCulture)));
+        await s.WriteAsync(body);
+        s.Dispose();
     }
 
     private async Task WriteShellAsync(PipeEnd s, ReadOutput output)

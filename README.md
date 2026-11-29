@@ -2,7 +2,7 @@
 
 **Diagnose. Optimise. Take control.** A Windows desktop "device doctor" for Android TV and Google TV boxes.
 
-> **Status: G1, simulation only.** This build shows two *simulated* boxes. It contains no code that connects to, or changes, a real device. Real read-only diagnostics (G2) and real changes (G3) each need their own safety tests and the owner's approval.
+> **Status: G2, read-only.** Doctor Dudu can now *read* a real box through Google's adb on your PC. It has no code that can change a box: Disable / Restore / Remove stay switched off until G3 and its own safety tests. The two simulated boxes are still available with `--demo`.
 
 No licence: all rights reserved. See [NOTICE.md](NOTICE.md).
 
@@ -16,14 +16,19 @@ No licence: all rights reserved. See [NOTICE.md](NOTICE.md).
 - Online research is **off**. Only the reviewed allowlist is displayed; the shipped fetcher never touches the network.
 
 ## Build and run (Windows)
-Requires the .NET 10 SDK.
+Requires the .NET 10 SDK. For live mode, also Google's Android platform-tools (adb) in `Documents\platform-tools` or on PATH; it is never bundled.
+
+Double-click **Run Doctor Dudu.cmd** (live, read-only) or **Run Doctor Dudu (demo).cmd** (simulated boxes). Or by hand:
 
 ```powershell
 dotnet build DoctorDudu.sln -c Release
 dotnet run --project src/DoctorDudu.Desktop -c Release
 ```
 
-The demo record lives in `%LOCALAPPDATA%\DoctorDudu\demo\`. Delete that folder to reset the demo.
+Records live in `%LOCALAPPDATA%\DoctorDudu\demo\` and `%LOCALAPPDATA%\DoctorDudu\live\` (kept apart). Real-device data never goes in the repository.
+
+### How live mode identifies a box without seeing its ID
+The box hashes its own Android ID with a random salt from this PC (`sha256sum` on the box), and only the hash comes back. The PC then applies its own secret key (HMAC). Two boxes of the same model with a placeholder serial still get different identities, and another PC's installation cannot link them.
 
 ## Tests
 The tests are a self-contained console runner (no NuGet packages):
@@ -55,7 +60,8 @@ git config core.hooksPath .githooks
 | `Advisory` | Catalogue explainer and claim validator (no device, storage or network access) |
 | `Evidence.Fetch` | Allowlist, URL and address rules; disabled fetcher |
 | `Application` | Workflows |
-| `Simulation` | The two demo boxes (shipped, clearly labelled) |
+| `Simulation` | The two demo boxes (used only with `--demo`) |
+| `Transport.Live` | The only network code: talks to adb on this PC (127.0.0.1:5037) using listing, connect (home-network addresses only) and registered reads |
 | `Presentation` | View models (OS-independent) |
 | `Desktop` | WPF views |
 

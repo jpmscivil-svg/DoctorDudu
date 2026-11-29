@@ -38,7 +38,7 @@ public static class DomainAndKnowledgeTests
             Check.False(a.Available, action.ToString());
             Check.True(a.Reason.Length > 20, "reason given");
         }
-        Check.Contains("simulation build", ActionGate.For(DeviceAction.Disable, optional, state).Reason);
+        Check.Contains("it can only read", ActionGate.For(DeviceAction.Disable, optional, state).Reason);
         Check.Contains("Protected", ActionGate.For(DeviceAction.Disable, catalogue.Find("com.android.systemui"), state).Reason);
         Check.Contains("Unknown package", ActionGate.For(DeviceAction.Disable, null, state).Reason);
         var observeOnly = state with { EnabledState = EnabledState.Disabled };
