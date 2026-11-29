@@ -24,7 +24,13 @@ public static class ArchitectureTests
         typeof(Transport.Live.AdbHostClient).Assembly,
         typeof(Device.Write.GuardedCommand).Assembly,
         typeof(Evidence.Web.HttpEvidenceFetcher).Assembly,
+        typeof(Transport.WebOS.WebOsConnector).Assembly,
     ];
+
+    private static readonly Assembly WebOs = typeof(Transport.WebOS.WebOsConnector).Assembly;
+
+    /// <summary>The LG module may open WebSockets to a TV on the home network, and nothing else.</summary>
+    private static readonly string[] WebOsAllowedTypes = ["System.Net.WebSockets.ClientWebSocket", "System.Net.WebSockets.ClientWebSocketOptions"];
 
     private static readonly Assembly Web = typeof(Evidence.Web.HttpEvidenceFetcher).Assembly;
 
@@ -51,6 +57,7 @@ public static class ArchitectureTests
         "System.Net.Sockets.Socket", "System.Net.Sockets.TcpClient", "System.Net.Sockets.TcpListener", "System.Net.Sockets.UdpClient",
         "System.Net.Sockets.NetworkStream", "System.Net.Http.HttpClient", "System.Net.Http.HttpMessageHandler", "System.Net.Http.SocketsHttpHandler",
         "System.Net.Dns", "System.Net.WebRequest", "System.Net.WebClient", "System.Diagnostics.Process", "System.Diagnostics.ProcessStartInfo",
+        "System.Net.WebSockets.ClientWebSocket", "System.Net.WebSockets.ClientWebSocketOptions",
     ];
 
     private static readonly string[] ForbiddenLiterals =
@@ -85,6 +92,7 @@ public static class ArchitectureTests
                     var full = md.GetString(t.Namespace) + "." + md.GetString(t.Name);
                     if (a == Live && LiveAllowedTypes.Contains(full)) continue;
                     if (a == Web && WebAllowedTypes.Contains(full)) continue;
+                    if (a == WebOs && WebOsAllowedTypes.Contains(full)) continue;
                     Check.False(ForbiddenTypes.Contains(full), $"{a.GetName().Name} references {full}");
                 }
             }
@@ -134,6 +142,33 @@ public static class ArchitectureTests
             Check.False(Refs(a).Contains("DoctorDudu.Evidence.Web"), $"{a.GetName().Name} must not reference the web fetcher");
         foreach (var a in Shipped.Where(a => a != Write))
             Check.False(Refs(a).Contains("DoctorDudu.Device.Write"), $"{a.GetName().Name} must not reference the write module");
+        Check.True(Refs(WebOs).SetEquals(["DoctorDudu.Application"]), "the LG module knows nothing about adb, storage or changes");
+        foreach (var a in Shipped.Where(a => a != WebOs))
+            Check.False(Refs(a).Contains("DoctorDudu.Transport.WebOS"), $"{a.GetName().Name} must not reference the LG module");
+    }
+
+    [Test("T15")]
+    public static void LG_module_sends_only_read_requests_and_opening_settings()
+    {
+        var md = Reader(WebOs, out var pe);
+        using (pe)
+        {
+            var strings = new List<string>();
+            var handle = MetadataTokens.UserStringHandle(1);
+            var heapSize = md.GetHeapSize(HeapIndex.UserString);
+            while (!handle.IsNil && MetadataTokens.GetHeapOffset(handle) < heapSize)
+            {
+                strings.Add(md.GetUserString(handle));
+                handle = md.GetNextHandle(handle);
+            }
+            var uris = strings.Where(s => s.StartsWith("ssap://", StringComparison.Ordinal)).ToHashSet();
+            Check.True(uris.SetEquals(Transport.WebOS.WebOsProtocol.Allowed.Keys), "ssap requests: " + string.Join(", ", uris));
+            foreach (var bad in new[] { "luna://", "turnOff", "createAlert", "setSystemSettings", "setConfigs", "CONTROL_", "WRITE_", "installApp", "removeApp", "uninstall" })
+                Check.False(strings.Any(s => s.Contains(bad, StringComparison.Ordinal)), "LG module contains " + bad);
+            Check.False(strings.Any(s => System.Text.RegularExpressions.Regex.IsMatch(s, @"\d+\.\d+\.\d+\.\d+")), "no IP literal in the LG module");
+        }
+        Check.True(Transport.WebOS.WebOsProtocol.Permissions.All(p => p.StartsWith("READ_", StringComparison.Ordinal) || p == "LAUNCH"), "read permissions plus LAUNCH");
+        Check.Throws<ArgumentException>(() => Transport.WebOS.WebOsProtocol.Request("x", "ssap://system/turnOff"));
     }
 
     [Test("T15")]

@@ -1,0 +1,303 @@
+using System.Net.Security;
+using System.Net.WebSockets;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using DoctorDudu.Application;
+
+namespace DoctorDudu.Transport.WebOS;
+
+/// <summary>A text-message connection to the TV (a WebSocket in real use; in memory in tests).</summary>
+public interface IWebOsChannel : IAsyncDisposable
+{
+    bool Encrypted { get; }
+    Task SendAsync(string message, CancellationToken ct);
+    /// <summary>The next message, or null when the TV closed the connection.</summary>
+    Task<string?> ReceiveAsync(CancellationToken ct);
+}
+
+/// <summary>What Doctor Dudu remembers about a paired TV: the key the TV issued, and its certificate (pinned on first pairing).</summary>
+public sealed record WebOsPairing(string ClientKey, string? CertificateSha256);
+
+public interface IWebOsPairingStore
+{
+    WebOsPairing? Load(string address);
+    void Save(string address, WebOsPairing pairing);
+}
+
+/// <summary>Opens the connection: wss on 3001 first (pinned certificate), plain ws on 3000 only for older TVs never paired over wss.</summary>
+public interface IWebOsChannelFactory
+{
+    Task<IWebOsChannel> OpenAsync(string address, string? pinnedCertificate, CancellationToken ct);
+}
+
+
+public sealed class WebOsConnector(IWebOsChannelFactory channels, IWebOsPairingStore pairings, Action<string, string>? saveRaw = null) : ILgTvConnector
+{
+    private static readonly TimeSpan ReplyTimeout = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan PairingTimeout = TimeSpan.FromSeconds(90);
+    private const int MaxMessage = 4 * 1024 * 1024;
+
+    public async Task<LgTvReport> ReadAsync(string address, IProgress<string>? progress, CancellationToken ct)
+    {
+        if (!WebOsProtocol.IsHomeNetworkAddress(address, out _))
+            throw new LgTvConnectionException("Doctor Dudu only connects to TVs on your home network (a private address like the one in the TV's Network settings).");
+        var problems = new List<string>();
+        progress?.Report("Connecting to the TV...");
+        await using var ch = await OpenAsync(address, ct).ConfigureAwait(false);
+        var n = 0;
+        string Id() => "dd" + (++n).ToString(System.Globalization.CultureInfo.InvariantCulture);
+
+        // Hello: the TV says which webOS it runs (no pairing needed).
+        var hello = await AskAsync(ch, Id(), WebOsProtocol.Hello, ReplyTimeout, ct, quiet: true).ConfigureAwait(false);
+        Raw("hello", hello);
+        string? webOs = WebOsParsers.Str(hello?["payload"], "deviceOSReleaseVersion");
+
+        // Newer firmware answers system info only before registering.
+        JsonNode? system = await AskAsync(ch, Id(), id => WebOsProtocol.Request(id, WebOsProtocol.SystemInfo), ReplyTimeout, ct, quiet: true).ConfigureAwait(false);
+        if (system?["type"]?.GetValue<string>() != "response") system = null;
+
+        await RegisterAsync(ch, address, Id(), progress, ct).ConfigureAwait(false);
+        progress?.Report("Reading the TV...");
+
+        system ??= await RequestAsync(ch, Id(), WebOsProtocol.SystemInfo, problems, "model", ct).ConfigureAwait(false);
+        Raw("system-info", system);
+        var software = await RequestAsync(ch, Id(), WebOsProtocol.SoftwareInfo, problems, "firmware version", ct).ConfigureAwait(false);
+        Raw("software-info", software);
+        var apps = await RequestAsync(ch, Id(), WebOsProtocol.ListApps, problems, "app list", ct).ConfigureAwait(false);
+        Raw("apps", apps);
+        var fg = await RequestAsync(ch, Id(), WebOsProtocol.ForegroundApp, problems, "app on screen", ct).ConfigureAwait(false);
+
+        var sp = software?["payload"];
+        webOs ??= WebOsParsers.Str(sp, "product_name");
+        return new LgTvReport(address, WebOsParsers.Str(system?["payload"], "modelName"), webOs, WebOsParsers.Firmware(sp),
+            WebOsParsers.Str(sp, "country"), WebOsParsers.Apps(apps?["payload"]), WebOsParsers.Str(fg?["payload"], "appId"),
+            ch.Encrypted, problems, DateTimeOffset.Now);
+    }
+
+    public async Task<string> OpenSettingsAsync(string address, CancellationToken ct)
+    {
+        if (!WebOsProtocol.IsHomeNetworkAddress(address, out _)) return "Not a home-network address.";
+        if (pairings.Load(address) is null) return "Read the TV first, so it can be paired.";
+        await using var ch = await OpenAsync(address, ct).ConfigureAwait(false);
+        await RegisterAsync(ch, address, "dd1", null, ct).ConfigureAwait(false);
+        var r = await AskAsync(ch, "dd2", id => WebOsProtocol.Request(id, WebOsProtocol.Launch), ReplyTimeout, ct, quiet: true).ConfigureAwait(false);
+        return r?["type"]?.GetValue<string>() == "response" && WebOsParsers.Bool(r["payload"], "returnValue")
+            ? "Settings is open on the TV."
+            : "The TV did not open Settings" + (WebOsParsers.Str(r, "error") is { } e ? $" ({e})." : ".") + " Use the Settings button on the remote.";
+    }
+
+    private async Task<IWebOsChannel> OpenAsync(string address, CancellationToken ct)
+    {
+        try
+        {
+            return await channels.OpenAsync(address, pairings.Load(address)?.CertificateSha256, ct).ConfigureAwait(false);
+        }
+        catch (TvCertificateChangedException ex)
+        {
+            throw new LgTvConnectionException(ex.Message);
+        }
+        catch (Exception ex) when (ex is WebSocketException or IOException or OperationCanceledException or System.Net.Sockets.SocketException)
+        {
+            throw new LgTvConnectionException("Could not reach the TV. Check that it is on, on the same network, and that \"LG Connect Apps\" (or \"TV On With Mobile\") is switched on in its settings.");
+        }
+    }
+
+    private async Task RegisterAsync(IWebOsChannel ch, string address, string id, IProgress<string>? progress, CancellationToken ct)
+    {
+        var known = pairings.Load(address);
+        await ch.SendAsync(WebOsProtocol.Register(id, known?.ClientKey), ct).ConfigureAwait(false);
+        var first = await WaitAsync(ch, id, ReplyTimeout, ct).ConfigureAwait(false)
+            ?? throw new LgTvConnectionException("The TV did not answer the pairing request.");
+        var reply = first;
+        if (Type(first) == "response" && WebOsParsers.Str(first["payload"], "pairingType") == "PROMPT")
+        {
+            progress?.Report("Look at the TV: it is asking whether to allow Doctor Dudu. Choose Accept (or Allow) with the remote.");
+            reply = await WaitAsync(ch, id, PairingTimeout, ct).ConfigureAwait(false)
+                ?? throw new LgTvConnectionException("No answer on the TV within 90 seconds. Try again and choose Accept on the TV.");
+        }
+        if (Type(reply) == "error")
+            throw new LgTvConnectionException("The TV refused the connection" + (WebOsParsers.Str(reply, "error") is { } e ? $" ({e})." : ".") + " If you chose Decline, try again and choose Accept.");
+        if (Type(reply) != "registered" || WebOsParsers.Str(reply["payload"], "client-key") is not { } key)
+            throw new LgTvConnectionException("The TV did not complete pairing.");
+        var pin = ch is WebSocketChannel ws ? ws.CertificateSha256 : known?.CertificateSha256;
+        if (known is null || known.ClientKey != key || known.CertificateSha256 != pin) pairings.Save(address, new WebOsPairing(key, pin));
+    }
+
+    private static async Task<JsonNode?> RequestAsync(IWebOsChannel ch, string id, string uri, List<string> problems, string what, CancellationToken ct)
+    {
+        await ch.SendAsync(WebOsProtocol.Request(id, uri), ct).ConfigureAwait(false);
+        var r = await WaitAsync(ch, id, ReplyTimeout, ct).ConfigureAwait(false);
+        if (r is null) { problems.Add($"The TV did not answer when asked for its {what}."); return null; }
+        if (Type(r) == "error" || !WebOsParsers.Bool(r["payload"], "returnValue"))
+        {
+            problems.Add($"The TV would not give its {what}" + (WebOsParsers.Str(r, "error") is { } e ? $" ({e})." : "."));
+            return null;
+        }
+        return r;
+    }
+
+    private static async Task<JsonNode?> AskAsync(IWebOsChannel ch, string id, Func<string, string> build, TimeSpan timeout, CancellationToken ct, bool quiet)
+    {
+        await ch.SendAsync(build(id), ct).ConfigureAwait(false);
+        return await WaitAsync(ch, id, timeout, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>Reads messages until the reply with this id (others, such as status pushes, are skipped).</summary>
+    private static async Task<JsonNode?> WaitAsync(IWebOsChannel ch, string id, TimeSpan timeout, CancellationToken ct)
+    {
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        cts.CancelAfter(timeout);
+        try
+        {
+            while (true)
+            {
+                var text = await ch.ReceiveAsync(cts.Token).ConfigureAwait(false);
+                if (text is null) return null;
+                if (text.Length > MaxMessage) continue;
+                JsonNode? node;
+                try { node = JsonNode.Parse(text); }
+                catch (JsonException) { continue; }
+                if (node?["id"] is JsonValue v && v.TryGetValue<string>(out var got) && got == id) return node;
+            }
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            return null;
+        }
+    }
+
+    private static string? Type(JsonNode? n) => n?["type"] is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
+
+    private void Raw(string name, JsonNode? node)
+    {
+        if (saveRaw is not null && node is not null) saveRaw("lg-" + name, WebOsProtocol.Scrub(node.ToJsonString()));
+    }
+}
+
+/// <summary>A real WebSocket to the TV. TLS uses the TV's own self-signed certificate, pinned the first time it pairs.</summary>
+public sealed class WebSocketChannel : IWebOsChannel
+{
+    private readonly ClientWebSocket _ws;
+    private readonly byte[] _buffer = new byte[64 * 1024];
+
+    private WebSocketChannel(ClientWebSocket ws, bool encrypted, string? cert)
+    {
+        _ws = ws;
+        Encrypted = encrypted;
+        CertificateSha256 = cert;
+    }
+
+    public bool Encrypted { get; }
+    public string? CertificateSha256 { get; }
+
+    public static async Task<WebSocketChannel> ConnectAsync(Uri uri, string? pinned, CancellationToken ct)
+    {
+        string? seen = null;
+        var ws = new ClientWebSocket();
+        ws.Options.Proxy = null;
+        ws.Options.KeepAliveInterval = TimeSpan.FromSeconds(20);
+        if (uri.Scheme == "wss")
+            ws.Options.RemoteCertificateValidationCallback = (_, cert, _, _) =>
+            {
+                if (cert is null) return false;
+                seen = Convert.ToHexStringLower(SHA256.HashData(cert.GetRawCertData()));
+                return pinned is null || CryptographicOperations.FixedTimeEquals(Encoding.ASCII.GetBytes(seen), Encoding.ASCII.GetBytes(pinned));
+            };
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        cts.CancelAfter(TimeSpan.FromSeconds(8));
+        try
+        {
+            await ws.ConnectAsync(uri, cts.Token).ConfigureAwait(false);
+        }
+        catch
+        {
+            ws.Dispose();
+            if (pinned is not null && seen is not null && seen != pinned)
+                throw new TvCertificateChangedException("The TV's certificate changed since it was paired, so Doctor Dudu did not connect. If the TV was reset or replaced, forget it and pair again.");
+            throw;
+        }
+        return new WebSocketChannel(ws, uri.Scheme == "wss", seen);
+    }
+
+    public Task SendAsync(string message, CancellationToken ct) =>
+        _ws.SendAsync(Encoding.UTF8.GetBytes(message), WebSocketMessageType.Text, true, ct);
+
+    public async Task<string?> ReceiveAsync(CancellationToken ct)
+    {
+        using var ms = new MemoryStream();
+        while (true)
+        {
+            var r = await _ws.ReceiveAsync(_buffer, ct).ConfigureAwait(false);
+            if (r.MessageType == WebSocketMessageType.Close) return null;
+            ms.Write(_buffer, 0, r.Count);
+            if (ms.Length > 4 * 1024 * 1024) throw new IOException("Message too large.");
+            if (r.EndOfMessage) return Encoding.UTF8.GetString(ms.ToArray());
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        try
+        {
+            if (_ws.State == WebSocketState.Open)
+                await _ws.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "", CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is WebSocketException or IOException) { }
+        _ws.Dispose();
+    }
+}
+
+public sealed class TvCertificateChangedException(string message) : Exception(message);
+
+/// <summary>wss://TV:3001 first. Plain ws://TV:3000 only for a TV never paired over wss (older webOS).</summary>
+public sealed class WebSocketChannelFactory : IWebOsChannelFactory
+{
+    public async Task<IWebOsChannel> OpenAsync(string address, string? pinnedCertificate, CancellationToken ct)
+    {
+        try
+        {
+            return await WebSocketChannel.ConnectAsync(new Uri($"wss://{address}:3001"), pinnedCertificate, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (pinnedCertificate is null && ex is WebSocketException or IOException or System.Net.Sockets.SocketException)
+        {
+            return await WebSocketChannel.ConnectAsync(new Uri($"ws://{address}:3000"), null, ct).ConfigureAwait(false);
+        }
+    }
+}
+
+/// <summary>Pairings kept in a small JSON file next to the medical record (never in the repository).</summary>
+public sealed class FilePairingStore(string path) : IWebOsPairingStore
+{
+    private readonly object _gate = new();
+
+    public WebOsPairing? Load(string address)
+    {
+        lock (_gate) return Read().GetValueOrDefault(address);
+    }
+
+    public void Save(string address, WebOsPairing pairing)
+    {
+        lock (_gate)
+        {
+            var all = Read();
+            all[address] = pairing;
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.WriteAllText(path, JsonSerializer.Serialize(all));
+        }
+    }
+
+    private Dictionary<string, WebOsPairing> Read()
+    {
+        try
+        {
+            return File.Exists(path) ? JsonSerializer.Deserialize<Dictionary<string, WebOsPairing>>(File.ReadAllText(path)) ?? [] : [];
+        }
+        catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException)
+        {
+            return [];
+        }
+    }
+}

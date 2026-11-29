@@ -6,7 +6,7 @@ namespace DoctorDudu.Desktop;
 /// <summary>The owner's few remembered choices. Online research stays off unless the owner switched it on.</summary>
 internal static class Settings
 {
-    private sealed record File1(bool OnlineResearch, bool NameLookup = false);
+    private sealed record File1(bool OnlineResearch, bool NameLookup = false, string? LgTvAddress = null);
 
     private static File1 Load(string path)
     {
@@ -24,6 +24,8 @@ internal static class Settings
     public static bool LoadNameLookup(string path) => Load(path).NameLookup;
     public static void SaveOnlineResearch(string path, bool on) => Save(path, Load(path) with { OnlineResearch = on });
     public static void SaveNameLookup(string path, bool on) => Save(path, Load(path) with { NameLookup = on });
+    public static string? LoadLgTvAddress(string path) => Load(path).LgTvAddress;
+    public static void SaveLgTvAddress(string path, string address) => Save(path, Load(path) with { LgTvAddress = address });
 
     private static void Save(string path, File1 value)
     {

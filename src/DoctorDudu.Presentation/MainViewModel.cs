@@ -24,7 +24,7 @@ public sealed class MainViewModel : ObservableObject
     /// <summary>Called after each successful scan (the desktop app keeps a local copy of live scans for diagnostics).</summary>
     public Action<DeviceView>? Scanned { get; set; }
 
-    public MainViewModel(Workspace workspace, IDeviceDiscovery? discovery = null)
+    public MainViewModel(Workspace workspace, IDeviceDiscovery? discovery = null, ILgTvConnector? lgTvs = null, string? lastLgAddress = null)
     {
         _workspace = workspace;
         _discovery = discovery ?? new FixedDiscovery(workspace.Sources);
@@ -34,6 +34,7 @@ public sealed class MainViewModel : ObservableObject
             new("health", "Health", ""),
             new("apps", "Apps & Services", ""),
             new("network", "Network", "\uE968"),
+            new("lgtv", "LG TVs", "\uE7F4"),
             new("config", "Configurations", ""),
             new("investigate", "Investigate", ""),
             new("record", "Medical Record", ""),
@@ -45,6 +46,7 @@ public sealed class MainViewModel : ObservableObject
         ConnectCommand = new RelayCommand(async () => await ConnectAsync());
         DevicesPage = new DevicesPageViewModel(this);
         HealthPage = new HealthPageViewModel();
+        LgTvPage = new LgTvPageViewModel(lgTvs, lastLgAddress);
         NetworkPage = new NetworkPageViewModel(workspace) { RefreshCommand = new RelayCommand(async () => await RefreshNetworkAsync()) };
         AppsPage = new AppsPageViewModel(Decide, row => _ = InvestigateAsync(row), (row, action) => _ = ChangeAsync(row, action));
         AppsPage.InvestigateAllCommand = new RelayCommand(async () => await InvestigateAllAsync());
@@ -96,6 +98,7 @@ public sealed class MainViewModel : ObservableObject
     public DevicesPageViewModel DevicesPage { get; }
     public HealthPageViewModel HealthPage { get; }
     public NetworkPageViewModel NetworkPage { get; }
+    public LgTvPageViewModel LgTvPage { get; }
     public AppsPageViewModel AppsPage { get; }
     public SettingsPageViewModel SettingsPage { get; }
     public InvestigatePageViewModel InvestigatePage { get; }
@@ -112,6 +115,7 @@ public sealed class MainViewModel : ObservableObject
                 "devices" => DevicesPage,
                 "health" => HealthPage,
                 "network" => NetworkPage,
+                "lgtv" => LgTvPage,
                 "config" => SettingsPage,
                 "investigate" => InvestigatePage,
                 "record" => RecordPage,

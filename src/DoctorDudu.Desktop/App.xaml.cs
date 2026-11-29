@@ -8,6 +8,7 @@ using DoctorDudu.Simulation;
 using DoctorDudu.Transport.Live;
 using DoctorDudu.Device.Write;
 using DoctorDudu.Evidence.Web;
+using DoctorDudu.Transport.WebOS;
 
 namespace DoctorDudu.Desktop;
 
@@ -69,7 +70,9 @@ public partial class App : System.Windows.Application
             var settingsFile = Path.Combine(folder, "settings.json");
             _workspace.FetchSettings.Enabled = Settings.LoadOnlineResearch(settingsFile);
             _workspace.NameLookup.Enabled = Settings.LoadNameLookup(settingsFile);
-            vm = new MainViewModel(_workspace, new LiveDiscovery(AdbHostClient.Loopback(), secret, log))
+            var lg = new WebOsConnector(new WebSocketChannelFactory(), new FilePairingStore(Path.Combine(folder, "lg-tv-pairings.json")),
+                (name, json) => SaveDiagnostic(diagnostics, name, json));
+            vm = new MainViewModel(_workspace, new LiveDiscovery(AdbHostClient.Loopback(), secret, log), lg, Settings.LoadLgTvAddress(settingsFile))
             {
                 // A local copy of the latest scan per box, for diagnostics and building app knowledge. Never in the repository.
                 Scanned = view => LastScan.Save(diagnostics, view),
@@ -82,6 +85,7 @@ public partial class App : System.Windows.Application
         if (!demo)
         {
             vm.InvestigatePage.OnlineChanged = on => Settings.SaveOnlineResearch(Path.Combine(root, "live", "settings.json"), on);
+            vm.LgTvPage.AddressChanged = a => Settings.SaveLgTvAddress(Path.Combine(root, "live", "settings.json"), a);
             vm.NetworkPage.NamesChanged = on => Settings.SaveNameLookup(Path.Combine(root, "live", "settings.json"), on);
         }
         var window = new MainWindow { DataContext = vm };
@@ -102,5 +106,18 @@ public partial class App : System.Windows.Application
         MessageBox.Show(MainWindow, "Doctor Dudu hit an unexpected problem. Nothing further will be changed on your box until you rescan.\n\n" + e.Exception.Message,
             "Doctor Dudu", MessageBoxButton.OK, MessageBoxImage.Warning);
         e.Handled = true;
+    }
+
+    /// <summary>Diagnostics only (the owner's chosen folder, never the repository). Identifying fields are already removed.</summary>
+    private static void SaveDiagnostic(string folder, string name, string text)
+    {
+        try
+        {
+            Directory.CreateDirectory(folder);
+            File.WriteAllText(Path.Combine(folder, "raw-" + name + ".json"), text);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+        }
     }
 }

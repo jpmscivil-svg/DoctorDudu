@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>DoctorDudu.Transport.WebOS</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="DoctorDudu.Tests" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\DoctorDudu.Application\DoctorDudu.Application.csproj" />
+  </ItemGroup>
+</Project>

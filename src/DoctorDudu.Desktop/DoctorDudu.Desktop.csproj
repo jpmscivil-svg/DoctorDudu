@@ -14,5 +14,6 @@
     <ProjectReference Include="..\DoctorDudu.Transport.Live\DoctorDudu.Transport.Live.csproj" />
     <ProjectReference Include="..\DoctorDudu.Device.Write\DoctorDudu.Device.Write.csproj" />
     <ProjectReference Include="..\DoctorDudu.Evidence.Web\DoctorDudu.Evidence.Web.csproj" />
+    <ProjectReference Include="..\DoctorDudu.Transport.WebOS\DoctorDudu.Transport.WebOS.csproj" />
   </ItemGroup>
 </Project>
