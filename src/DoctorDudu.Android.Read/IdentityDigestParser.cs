@@ -10,7 +10,7 @@ public enum IdentityDigestStatus { Usable, NoIdOnDevice, Unreadable }
 /// Parses the device's "sha256sum" output for the identity read. A digest of an empty or "null" ID is
 /// recognised (the host computes those itself) and rejected, so such boxes can never share an identity.
 /// </summary>
-public static class IdentityDigestParser
+public static partial class IdentityDigestParser
 {
     public static (IdentityDigestStatus Status, byte[]? Digest) Parse(string stdout, string saltHex, int userId)
     {
@@ -31,16 +31,25 @@ public static class IdentityDigestParser
     }
 
     /// <summary>
-    /// Splits an identity-bound read: the identity proof, then <see cref="ShellCommand.BoundMarker"/>, then the data.
-    /// Returns the digest status and the data text; a missing marker means the data cannot be trusted.
+    /// Splits an identity-bound read: the identity proof, <see cref="ShellCommand.BoundMarker"/>, the boot id line (empty
+    /// if the box does not let the shell read it), <see cref="ShellCommand.BootMarker"/>, then the data. Missing markers
+    /// mean the data cannot be trusted.
     /// </summary>
-    public static (IdentityDigestStatus Status, byte[]? Digest, string? Data) ParseBound(string stdout, string saltHex, int userId)
+    public static (IdentityDigestStatus Status, byte[]? Digest, string? BootId, string? Data) ParseBound(string stdout, string saltHex, int userId)
     {
         ArgumentNullException.ThrowIfNull(stdout);
         var text = stdout.Replace("\r", "", StringComparison.Ordinal);
         var marker = text.IndexOf(ShellCommand.BoundMarker + "\n", StringComparison.Ordinal);
-        if (marker < 0) return (IdentityDigestStatus.Unreadable, null, null);
+        if (marker < 0) return (IdentityDigestStatus.Unreadable, null, null, null);
+        var afterId = marker + ShellCommand.BoundMarker.Length + 1;
+        var boot = text.IndexOf(ShellCommand.BootMarker + "\n", afterId, StringComparison.Ordinal);
+        if (boot < 0) return (IdentityDigestStatus.Unreadable, null, null, null);
         var (status, digest) = Parse(text[..marker], saltHex, userId);
-        return (status, digest, text[(marker + ShellCommand.BoundMarker.Length + 1)..]);
+        var bootText = text[afterId..boot].Trim();
+        var bootId = BootIdShape().IsMatch(bootText) ? bootText : "";
+        return (status, digest, bootId, text[(boot + ShellCommand.BootMarker.Length + 1)..]);
     }
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"\A[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\z")]
+    private static partial System.Text.RegularExpressions.Regex BootIdShape();
 }

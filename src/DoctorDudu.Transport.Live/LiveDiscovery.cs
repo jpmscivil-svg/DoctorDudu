@@ -17,6 +17,8 @@ public sealed record LiveDeviceSource(Guid DeviceId, string Alias, IReadExecutor
     internal long TransportId { get; init; }
     internal string? SaltHex { get; init; }
     internal string? DeviceDigestHex { get; init; }
+    /// <summary>The boot id of this session (null until the first read; "" if the box hides it, which keeps it read-only).</summary>
+    internal string? BootId => (Reader as LiveReadExecutor)?.SessionBootId;
 }
 
 /// <summary>

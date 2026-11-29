@@ -45,7 +45,8 @@ public static class ArchitectureTests
     /// Change verbs that exist only in the write module. "am force-stop" is there only as part of the one
     /// keep-out-of-the-background template (owner request: keep an app out of memory until it is opened).
     /// </summary>
-    private static readonly string[] WriteOnlyLiterals = ["disable-user", "default-state", "am force-stop"];
+    // The write module holds the change verbs and the host COMMIT line of the guarded session (v0.4 protocol, DD-082).
+    private static readonly string[] WriteOnlyLiterals = ["disable-user", "default-state", "COMMIT "];
 
     private static readonly Assembly Live = typeof(Transport.Live.AdbHostClient).Assembly;
 
@@ -136,7 +137,9 @@ public static class ArchitectureTests
         Check.True(Refs(Live).SetEquals(["DoctorDudu.Domain", "DoctorDudu.Transport.Adb", "DoctorDudu.Android.Read", "DoctorDudu.Application"]), "Live refs");
         foreach (var a in Shipped.Where(a => a != Live && a != Write))
             Check.False(Refs(a).Contains("DoctorDudu.Transport.Live"), $"{a.GetName().Name} must not reference the live transport");
-        Check.True(Refs(Write).SetEquals(["DoctorDudu.Domain", "DoctorDudu.Transport.Adb", "DoctorDudu.Transport.Live", "DoctorDudu.Application"]), "Write refs");
+        // Android.Read: the guarded session is parsed with the same strict read-only parser as the scans (DD-081).
+        Check.True(Refs(Write).SetEquals(["DoctorDudu.Domain", "DoctorDudu.Android.Read", "DoctorDudu.Transport.Adb", "DoctorDudu.Transport.Live", "DoctorDudu.Application"]),
+            "Write refs: " + string.Join(",", Refs(Write)));
         Check.True(Refs(Web).SetEquals(["DoctorDudu.Evidence.Fetch"]), "the web fetcher knows nothing about boxes, storage or changes");
         foreach (var a in Shipped.Where(a => a != Web))
             Check.False(Refs(a).Contains("DoctorDudu.Evidence.Web"), $"{a.GetName().Name} must not reference the web fetcher");

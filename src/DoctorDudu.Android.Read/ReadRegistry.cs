@@ -16,6 +16,10 @@ public abstract record ReadRequest
     public sealed record GetProp(string Key) : ReadRequest;
     public sealed record ListPackages(int UserId, PackageListKind Kind) : ReadRequest;
     public sealed record DumpPackage(string PackageId) : ReadRequest;
+    /// <summary>Who holds a protected role (keyboard, accessibility service): read only before a change (DD-084).</summary>
+    public sealed record SecureRole(string Key, int UserId) : ReadRequest;
+    /// <summary>The app that answers the Home button: read only before a change (DD-084).</summary>
+    public sealed record HomeActivity(int UserId) : ReadRequest;
     /// <summary>Several system properties and settings in one shell session (G4b). Only GetProp and GetSetting parts.</summary>
     public sealed record Batch(IReadOnlyList<ReadRequest> Parts) : ReadRequest
     {
@@ -78,6 +82,9 @@ public static class ReadRegistry
 
     public const int MaxUserId = 1000;
 
+    /// <summary>Secure settings naming apps in protected roles (no identifiers, only component names).</summary>
+    public static readonly IReadOnlySet<string> RoleKeys = new HashSet<string>(StringComparer.Ordinal) { "default_input_method", "enabled_accessibility_services" };
+
     public static ShellCommand Build(ReadRequest request) => request switch
     {
         ReadRequest.GetProp p when AllowedProps.Contains(p.Key)
@@ -87,6 +94,10 @@ public static class ReadRegistry
         ReadRequest.DumpPackage d when PackageId.IsValid(d.PackageId)
             => new("dumpsys-package", $"dumpsys package {d.PackageId}"),
         ReadRequest.DumpAllPackages => new("dumpsys-packages", "dumpsys package packages"),
+        ReadRequest.SecureRole r when ValidUser(r.UserId) && RoleKeys.Contains(r.Key)
+            => new("role-setting", $"settings get --user {I(r.UserId)} secure {r.Key}"),
+        ReadRequest.HomeActivity h when ValidUser(h.UserId)
+            => new("home-activity", $"cmd package resolve-activity --brief --user {I(h.UserId)} -a android.intent.action.MAIN -c android.intent.category.HOME"),
         ReadRequest.Batch b when b.Parts.Count >= 2 && b.Parts.All(p => p is ReadRequest.GetProp or ReadRequest.GetSetting)
             => ShellCommand.Batch("batch", b.Parts.Select(Build).ToList()),
         ReadRequest.GetSetting s when ValidUser(s.UserId) && AllowedSettings.Contains((s.Namespace, s.Key))
@@ -162,6 +173,9 @@ public static class ReadRegistry
             ["pm", "list", "packages", "--user", var u, var f] when TryUser(u, out var uid) && TryKind(f, out var k) => new ReadRequest.ListPackages(uid, k),
             ["dumpsys", "package", "packages"] => new ReadRequest.DumpAllPackages(),
             ["dumpsys", "package", var pkg] => new ReadRequest.DumpPackage(pkg),
+            ["settings", "get", "--user", var u, "secure", var key] when TryUser(u, out var uid) => new ReadRequest.SecureRole(key, uid),
+            ["cmd", "package", "resolve-activity", "--brief", "--user", var u, "-a", "android.intent.action.MAIN", "-c", "android.intent.category.HOME"] when TryUser(u, out var uid)
+                => new ReadRequest.HomeActivity(uid),
             ["settings", "get", "--user", var u, var ns, var key] when TryUser(u, out var uid) && TryNs(ns, out var n) => new ReadRequest.GetSetting(n, key, uid),
             ["cat", "/proc/meminfo"] => new ReadRequest.MemInfo(),
             ["df", "-k", "/data"] => new ReadRequest.DataStorage(),

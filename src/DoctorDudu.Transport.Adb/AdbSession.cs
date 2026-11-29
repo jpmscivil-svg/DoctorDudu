@@ -84,6 +84,75 @@ public sealed class AdbSession(Stream stream) : IAsyncDisposable
         }
     }
 
+    /// <summary>
+    /// One guarded change with a host decision in the middle (v0.4 COMMIT protocol, DD-081/082): the command prints
+    /// what it checked followed by a line equal to <paramref name="readyMarker"/>, then waits on stdin. The host
+    /// looks at everything printed so far and answers once through <paramref name="decide"/> (one line, then stdin
+    /// is closed). If the host never answers (cancelled, timed out, connection lost) the box's read gets end-of-file
+    /// and changes nothing. Never retried.
+    /// </summary>
+    public async ValueTask<ShellResult> RunWithReplyAsync(ShellCommand command, ShellLimits limits, string readyMarker,
+        Func<byte[], string> decide, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(command);
+        ArgumentNullException.ThrowIfNull(decide);
+        if (_phase != Phase.TransportSelected) throw new InvalidOperationException("Select a transport first; each connection runs one command.");
+        _phase = Phase.Used;
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(limits.Timeout);
+        var decoder = new ShellV2Decoder(limits.MaxOutputBytes);
+        var marker = System.Text.Encoding.ASCII.GetBytes("\n" + readyMarker + "\n");
+        var answered = false;
+        try
+        {
+            await stream.WriteAsync(SmartSocket.EncodeRequest(command.ToServiceString()), timeout.Token).ConfigureAwait(false);
+            await stream.FlushAsync(timeout.Token).ConfigureAwait(false);
+            var status = await SmartSocket.ReadStatusAsync(stream, timeout.Token).ConfigureAwait(false);
+            if (status is SmartSocketStatus.Fail fail)
+                return new ShellResult(ShellOutcome.ProtocolError, [], [], null, "Service refused: " + fail.Reason);
+            var buffer = new byte[16 * 1024];
+            while (true)
+            {
+                var n = await stream.ReadAsync(buffer, timeout.Token).ConfigureAwait(false);
+                if (n == 0)
+                {
+                    if (decoder.Exited) return Result(ShellOutcome.Exited, decoder);
+                    return new ShellResult(ShellOutcome.EndedWithoutExit, decoder.Stdout, decoder.Stderr, null, decoder.InsidePacket ? "Stream ended inside a packet." : "Stream ended before exit.");
+                }
+                if (!decoder.Feed(buffer.AsSpan(0, n)))
+                {
+                    if (decoder.LimitExceeded) return Result(ShellOutcome.OutputLimitExceeded, decoder, "Output limit exceeded.");
+                    return Result(ShellOutcome.ProtocolError, decoder, decoder.Error);
+                }
+                if (!answered && !decoder.Exited)
+                {
+                    var so = decoder.Stdout;
+                    var at = so.AsSpan().IndexOf(marker);
+                    if (at >= 0)
+                    {
+                        answered = true;
+                        var reply = decide(so[..(at + 1)]);
+                        await stream.WriteAsync(ShellV2.Encode(ShellPacketId.Stdin, System.Text.Encoding.ASCII.GetBytes(reply + "\n")), timeout.Token).ConfigureAwait(false);
+                        await stream.WriteAsync(ShellV2.Encode(ShellPacketId.CloseStdin, []), timeout.Token).ConfigureAwait(false);
+                        await stream.FlushAsync(timeout.Token).ConfigureAwait(false);
+                    }
+                }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            return Result(ShellOutcome.Cancelled, decoder, ct.IsCancellationRequested ? "Cancelled." : "Timed out.");
+        }
+        catch (AdbProtocolException ex)
+        {
+            return Result(ShellOutcome.ProtocolError, decoder, ex.Message);
+        }
+        catch (IOException ex)
+        {
+            return Result(ShellOutcome.EndedWithoutExit, decoder, "Connection lost: " + ex.Message);
+        }
+    }
+
     private static ShellResult Result(ShellOutcome outcome, ShellV2Decoder d, string? error = null) =>
         new(outcome, d.Stdout, d.Stderr, d.ExitCode, error);
 

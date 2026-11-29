@@ -101,8 +101,11 @@ public enum QualifiedFeatures
     Background = 8,
     /// <summary>Box-wide cache trimming.</summary>
     FreeCaches = 16,
-    /// <summary>What this build allows on a box the owner has allowed changes on.</summary>
-    Default = SwitchOffOn | UninstallOwnApps,
+    /// <summary>
+    /// What this build allows without a recorded qualification: nothing (DD-083). Each kind of change is allowed only
+    /// on the box, firmware (and, for built-in apps, the app) it passed hardware qualification on.
+    /// </summary>
+    Default = None,
     All = SwitchOffOn | UninstallOwnApps | RemoveBuiltIn | Background | FreeCaches,
 }
 
@@ -123,7 +126,14 @@ public sealed record ChangeContext
     public EvidenceScope Evidence { get; init; } = EvidenceScope.Unknown;
     /// <summary>Doctor Dudu has a confirmed record of the app's state before it switched it off, on this firmware (DD-067).</summary>
     public bool ExactRestoreKnown { get; init; }
-    public QualifiedFeatures Qualified { get; init; } = QualifiedFeatures.Default;
+    /// <summary>The app holds a protected role now (keyboard, accessibility service, Home app), whatever its system flag (DD-084).</summary>
+    public bool InProtectedRole { get; init; }
+    /// <summary>Whether the protected roles were read: null when not checked (buttons), false when they could not be read (deny).</summary>
+    public bool? RolesKnown { get; init; }
+    /// <summary>A qualification record names this very app on this box and firmware (the G4c test app).</summary>
+    public bool PackageQualified { get; init; }
+    /// <summary>Kinds of change qualified for this box and firmware (never global, DD-083).</summary>
+    public QualifiedFeatures Qualified { get; init; } = QualifiedFeatures.None;
 }
 
 /// <summary>Decides, with a plain-English reason, whether a device-changing action may be offered.</summary>
@@ -150,14 +160,18 @@ public static class ActionGate
             return new(action, false, "You chose Keep for this app. Change your decision first if you want to change it.");
         if (!Reverse(action) && context.NeededByProtectedApp)
             return new(action, false, "A protected app on this box needs it, so it stays as it is.");
+        if (!Reverse(action) && context.InProtectedRole)
+            return new(action, false, "It is this box's keyboard, accessibility service or Home app, so it stays as it is.");
+        if (!Reverse(action) && context.RolesKnown == false)
+            return new(action, false, "Doctor Dudu could not read which apps are the box's keyboard, accessibility services and Home app, so nothing is changed.");
 
-        var held = "Held back in this version: not yet qualified on a test box.";
+        var held = "Not qualified on this box and firmware yet, so it stays off.";
         switch (action)
         {
             case DeviceAction.Disable or DeviceAction.Restore when state.Installed && !context.Qualified.HasFlag(QualifiedFeatures.SwitchOffOn):
                 return new(action, false, held);
-            case DeviceAction.Disable when state.IsSystem && context.Evidence is not (EvidenceScope.ExactBuild or EvidenceScope.SameModel):
-                return new(action, false, "The evidence about this built-in app is not for this model or firmware, so switching it off is blocked. Use Investigate.");
+            case DeviceAction.Disable when state.IsSystem && context.Evidence != EvidenceScope.ExactBuild && !context.PackageQualified:
+                return new(action, false, "Switching off a built-in app needs evidence for this exact firmware, or this app qualified on this box. Same-model evidence can only suggest it.");
             case DeviceAction.Remove when state.IsSystem && !context.Qualified.HasFlag(QualifiedFeatures.RemoveBuiltIn):
                 return new(action, false, held + " Switch off does the same job without deleting anything.");
             case DeviceAction.Remove when !state.IsSystem && !context.Qualified.HasFlag(QualifiedFeatures.UninstallOwnApps):

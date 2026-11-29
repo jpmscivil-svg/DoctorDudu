@@ -15,7 +15,12 @@ public static class SyntheticOutput
         ReadRequest.ListPackages l => Ok(ListPackages(d, l)),
         ReadRequest.DumpPackage dp => DumpPackage(d, dp.PackageId),
         ReadRequest.DumpAllPackages => DumpAllPackages(d),
-        ReadRequest.Batch b => Ok(string.Join(Transport.Adb.ShellCommand.BatchSeparator + "\n", b.Parts.Select(p => Render(d, p).Stdout))),
+        ReadRequest.SecureRole => Ok("null\n"),
+        ReadRequest.HomeActivity => Ok("priority=0 preferredOrder=0 match=0x108000 specificIndex=-1 isDefault=true\n" +
+            (d.Packages.FirstOrDefault(p => p.PackageId.Contains("launcher", StringComparison.Ordinal))?.PackageId ?? "com.android.settings") + "/.MainActivity\n"),
+        ReadRequest.Batch b => Ok(string.Concat(b.Parts.Select((p, i) => Render(d, p) is var o
+            ? o.Stdout + Transport.Adb.ShellCommand.BatchSeparator + (i + 1).ToString(CultureInfo.InvariantCulture) + " " + (o.ExitCode ?? 0).ToString(CultureInfo.InvariantCulture) + "\n"
+            : ""))),
         ReadRequest.GetSetting s => Setting(d, s),
         ReadRequest.MemInfo => Ok($"MemTotal:        {d.MemTotalKb} kB\nMemFree:          {d.MemAvailableKb / 3} kB\nMemAvailable:     {d.MemAvailableKb} kB\nBuffers:           20480 kB\nCached:           {d.MemAvailableKb / 2} kB\n"),
         ReadRequest.DataStorage => Ok($"Filesystem     1K-blocks    Used Available Use% Mounted on\n/dev/block/dm-2 {d.DataSizeKb} {d.DataUsedKb} {d.DataSizeKb - d.DataUsedKb} {d.DataUsedKb * 100 / d.DataSizeKb}% /data\n"),
@@ -31,7 +36,7 @@ public static class SyntheticOutput
         ReadRequest.IdentityDigest i => Ok(Digest(d, i.SaltHex, i.UserId)),
         // An identity-bound read: the proof, the marker, then the inner read's output (its exit code and stderr).
         ReadRequest.Bound b => Render(d, b.Inner) is var inner
-            ? inner with { Stdout = Digest(d, b.SaltHex, b.UserId) + Transport.Adb.ShellCommand.BoundMarker + "\n" + inner.Stdout }
+            ? inner with { Stdout = Digest(d, b.SaltHex, b.UserId) + Transport.Adb.ShellCommand.BoundMarker + "\n" + (d.BootId is { } boot ? boot + "\n" : "") + Transport.Adb.ShellCommand.BootMarker + "\n" + inner.Stdout }
             : throw new InvalidOperationException(),
         _ => throw new ReadDeniedException("Not a registered read."),
     };

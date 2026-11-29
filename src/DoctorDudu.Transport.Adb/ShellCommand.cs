@@ -62,8 +62,10 @@ public sealed partial record ShellCommand
                $"*) printf %s \"{IdentityPrefix}|user={u}|salt={saltHex}|id=$i\" | sha256sum;; esac";
     }
 
-    /// <summary>Marker printed between the identity proof and the data in an identity-bound read.</summary>
+    /// <summary>Marker printed between the identity proof and the boot id in an identity-bound read.</summary>
     public const string BoundMarker = "DD_ID_END";
+    /// <summary>Marker printed between the boot id and the data (DD-086: every read also proves which boot it came from).</summary>
+    public const string BootMarker = "DD_BOOT_END";
 
     /// <summary>
     /// An identity-bound read (DD-063): one stream that proves which box answered and then runs one registered
@@ -74,7 +76,7 @@ public sealed partial record ShellCommand
     {
         ArgumentNullException.ThrowIfNull(inner);
         if (!IsSafe(inner.Text) && !IsBatch(inner.Text)) throw new ArgumentException("Only a safe registered read can be bound.", nameof(inner));
-        return new ShellCommand("bound-" + inner.TemplateId, IdentityText(saltHex, userId) + "; echo " + BoundMarker + "; " + inner.Text);
+        return new ShellCommand("bound-" + inner.TemplateId, IdentityText(saltHex, userId) + "; echo " + BoundMarker + "; cat /proc/sys/kernel/random/boot_id; echo " + BootMarker + "; " + inner.Text);
     }
 
     /// <summary>The preimage the device hashes; exposed so the host can recognise digests of empty or null IDs.</summary>
@@ -105,27 +107,42 @@ public sealed partial record ShellCommand
         IsSafe(text) || IsBatch(text) || (text is not null && (IdentityDigestPattern().IsMatch(text) ||
             (BoundPattern().Match(text) is { Success: true } b && (IsSafe(b.Groups["inner"].Value) || IsBatch(b.Groups["inner"].Value)))));
 
-    /// <summary>Separator between the parts of a batch read, printed on its own line.</summary>
-    public const string BatchSeparator = "DD_SEP";
-    private const string BatchJoin = "; echo " + BatchSeparator + "; ";
+    /// <summary>Separator prefix: after part i the box prints "DD_SEP_i &lt;exit code&gt;" on its own line (DD-098).</summary>
+    public const string BatchSeparator = "DD_SEP_";
 
     /// <summary>
-    /// Several tiny reads in one shell session (G4b): each part must itself be a safe command, joined only by a
-    /// fixed separator echo. Saves a connection and an identity proof per part. Parts are split again by the reader.
+    /// Several tiny reads in one shell session (G4b): each part must itself be a safe command. After each part the
+    /// box prints a numbered separator with that part's own exit code, so a failing part is never mistaken for a
+    /// value and a shifted or missing separator is detected. Parts are split again by the reader.
     /// </summary>
     public static ShellCommand Batch(string templateId, IReadOnlyList<ShellCommand> parts)
     {
         ArgumentNullException.ThrowIfNull(parts);
         if (parts.Count < 2 || parts.Any(p => !IsSafe(p.Text))) throw new ArgumentException("A batch is two or more safe commands.", nameof(parts));
-        return new ShellCommand(templateId, string.Join(BatchJoin, parts.Select(p => p.Text)));
+        var text = string.Join("; ", parts.Select((p, i) => $"{p.Text}; echo {BatchSeparator}{(i + 1).ToString(CultureInfo.InvariantCulture)} $?"));
+        return new ShellCommand(templateId, text);
     }
 
-    /// <summary>The parts of a batch text, or null if it is not exactly safe parts joined by the separator.</summary>
+    /// <summary>The parts of a batch text, or null if it is not exactly safe parts each followed by its numbered separator.</summary>
     public static IReadOnlyList<string>? BatchParts(string? text)
     {
-        if (text is null || text.Length > MaxLength || !text.Contains(BatchJoin, StringComparison.Ordinal)) return null;
-        var parts = text.Split(BatchJoin);
-        return parts.Length >= 2 && parts.All(IsSafe) ? parts : null;
+        if (text is null || text.Length > MaxLength || !text.Contains("; echo " + BatchSeparator, StringComparison.Ordinal)) return null;
+        var parts = new List<string>();
+        var rest = text;
+        for (var n = 1; ; n++)
+        {
+            var sep = $"; echo {BatchSeparator}{n.ToString(CultureInfo.InvariantCulture)} $?";
+            var at = rest.IndexOf(sep, StringComparison.Ordinal);
+            if (at <= 0) return null;
+            var part = rest[..at];
+            if (!IsSafe(part)) return null;
+            parts.Add(part);
+            rest = rest[(at + sep.Length)..];
+            if (rest.Length == 0) break;
+            if (!rest.StartsWith("; ", StringComparison.Ordinal)) return null;
+            rest = rest[2..];
+        }
+        return parts.Count >= 2 ? parts : null;
     }
 
     private static bool IsBatch(string? text) => BatchParts(text) is not null;
@@ -137,7 +154,7 @@ public sealed partial record ShellCommand
     [GeneratedRegex(@"\A" + IdentityRegex + @"\z", RegexOptions.CultureInvariant)]
     public static partial Regex IdentityDigestPattern();
 
-    [GeneratedRegex(@"\A" + IdentityRegex + @"; echo DD_ID_END; (?<inner>[^|&$`\n]+)\z", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"\A" + IdentityRegex + @"; echo DD_ID_END; cat /proc/sys/kernel/random/boot_id; echo DD_BOOT_END; (?<inner>[^|&`\n]+)\z", RegexOptions.CultureInvariant)]
     public static partial Regex BoundPattern();
 
     /// <summary>Raw (non-PTY) shell with the v2 protocol: separate stdout/stderr and an exit code.</summary>

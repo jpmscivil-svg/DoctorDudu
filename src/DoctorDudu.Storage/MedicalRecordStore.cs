@@ -32,7 +32,15 @@ public enum ChangeOutcomeKind
 /// <summary>What a change was. For Background, from/to hold a <see cref="BackgroundMode"/> value (stored as an integer).</summary>
 public enum ChangeKind { State, Remove, PutBack, Background }
 
-public sealed record PendingChange(string Nonce, Guid DeviceId, int UserId, string PackageId, EnabledState From, EnabledState To, DateTimeOffset RequestedAt, ChangeKind Kind = ChangeKind.State);
+/// <summary>The exact approved state and action of an intent (v6, typed JSON).</summary>
+public sealed record IntentDetail(long? VersionCode, bool Installed, int EnabledValue, string Action);
+
+public sealed record PendingChange(string Nonce, Guid DeviceId, int UserId, string PackageId, EnabledState From, EnabledState To, DateTimeOffset RequestedAt, ChangeKind Kind = ChangeKind.State)
+{
+    /// <summary>The firmware the change was attempted on (null for records older than v5).</summary>
+    public string? Build { get; init; }
+    public IntentDetail? Detail { get; init; }
+}
 
 public sealed record RecordEvent(long Sequence, Guid DeviceId, DateTimeOffset At, RecordEventKind Kind, string Summary, string? Detail);
 
@@ -45,7 +53,7 @@ public sealed record StoredDecision(Guid DeviceId, int UserId, string PackageId,
 /// </summary>
 public sealed class MedicalRecordStore : IDisposable
 {
-    public const int SchemaVersion = 5;
+    public const int SchemaVersion = 6;
 
     private readonly SqliteDatabase _db;
     private readonly TimeProvider _clock;
@@ -177,6 +185,14 @@ public sealed class MedicalRecordStore : IDisposable
                     """);
                 _db.Execute("CREATE TRIGGER change_reconciliations_no_update BEFORE UPDATE ON change_reconciliations BEGIN SELECT RAISE(ABORT, 'change history is append-only'); END;");
                 _db.Execute("CREATE TRIGGER change_reconciliations_no_delete BEFORE DELETE ON change_reconciliations BEGIN SELECT RAISE(ABORT, 'change history is append-only'); END;");
+                _db.Execute("INSERT INTO schema_version (version) VALUES (5);");
+                current = 5;
+            }
+            if (current == 5)
+            {
+                // v6: a typed detail per intent (exact approved state and action, JSON), so reconciliation can match
+                // what was approved, not just a from/to pair. Older rows keep NULL and are never used for an exact restore.
+                _db.Execute("ALTER TABLE change_intents ADD COLUMN detail TEXT;");
                 _db.Execute("INSERT INTO schema_version (version) VALUES (?);", SchemaVersion);
             }
             else if (current != SchemaVersion)
@@ -295,13 +311,14 @@ public sealed class MedicalRecordStore : IDisposable
 
     /// <summary>Records the intent of a change and syncs it to disk before the caller sends anything (WAL + synchronous FULL).</summary>
     public void RecordChangeIntent(string nonce, Guid deviceId, int userId, string packageId, EnabledState from, EnabledState to, string summary,
-        ChangeKind kind = ChangeKind.State, string? build = null)
+        ChangeKind kind = ChangeKind.State, string? build = null, IntentDetail? detail = null)
     {
         PackageId.Require(packageId);
         _db.InTransaction(() =>
         {
-            _db.Execute("INSERT INTO change_intents (nonce, device_id, user_id, package_id, from_state, to_state, requested_at, action, build) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);",
-                nonce, deviceId.ToString("D"), userId, packageId, (int)from, (int)to, Now(), kind.ToString(), build);
+            _db.Execute("INSERT INTO change_intents (nonce, device_id, user_id, package_id, from_state, to_state, requested_at, action, build, detail) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);",
+                nonce, deviceId.ToString("D"), userId, packageId, (int)from, (int)to, Now(), kind.ToString(), build,
+                detail is null ? null : System.Text.Json.JsonSerializer.Serialize(detail));
             Append(deviceId, RecordEventKind.ChangeRequested, summary, nonce);
             return 0;
         });
@@ -338,14 +355,18 @@ public sealed class MedicalRecordStore : IDisposable
     /// </summary>
     public IReadOnlyList<PendingChange> PendingChanges(Guid deviceId) =>
         _db.Query("""
-                SELECT i.nonce, i.user_id, i.package_id, i.from_state, i.to_state, i.requested_at, i.action FROM change_intents i
+                SELECT i.nonce, i.user_id, i.package_id, i.from_state, i.to_state, i.requested_at, i.action, i.build, i.detail FROM change_intents i
                 LEFT JOIN change_outcomes o ON o.nonce = i.nonce
                 WHERE i.device_id = ? AND (o.nonce IS NULL OR (o.outcome = 'Unknown' AND NOT EXISTS (SELECT 1 FROM change_reconciliations r WHERE r.nonce = i.nonce)))
                 ORDER BY i.requested_at;
                 """, deviceId.ToString("D"))
             .Select(r => new PendingChange((string)r[0]!, deviceId, (int)(long)r[1]!, (string)r[2]!, (EnabledState)(long)r[3]!, (EnabledState)(long)r[4]!,
                 DateTimeOffset.Parse((string)r[5]!, CultureInfo.InvariantCulture),
-                Enum.TryParse<ChangeKind>((string)r[6]!, out var k) ? k : ChangeKind.State))
+                Enum.TryParse<ChangeKind>((string)r[6]!, out var k) ? k : ChangeKind.State)
+            {
+                Build = r[7] as string,
+                Detail = r[8] is string json ? System.Text.Json.JsonSerializer.Deserialize<IntentDetail>(json) : null,
+            })
             .ToList();
 
     /// <summary>
@@ -372,14 +393,17 @@ public sealed class MedicalRecordStore : IDisposable
     public bool HasUnresolvedChange(Guid deviceId, string packageId) => PendingChanges(deviceId).Any(p => p.PackageId == packageId);
 
     /// <summary>The background mode an app had before Doctor Dudu last kept it out of the background (confirmed changes only).</summary>
-    public BackgroundMode? ModeBeforeBlock(Guid deviceId, int userId, string packageId)
+    public BackgroundMode? ModeBeforeBlock(Guid deviceId, int userId, string packageId, string? build)
     {
-        var v = _db.Scalar("""
-            SELECT i.from_state FROM change_intents i JOIN change_outcomes o ON o.nonce = i.nonce
-            WHERE i.device_id = ? AND i.user_id = ? AND i.package_id = ? AND i.to_state = ? AND i.action = 'Background' AND o.outcome = 'Done'
+        // Only the latest background change, confirmed, on this firmware (DD-090).
+        if (build is null) return null;
+        var row = _db.Query("""
+            SELECT i.from_state, i.to_state, i.build, o.outcome FROM change_intents i JOIN change_outcomes o ON o.nonce = i.nonce
+            WHERE i.device_id = ? AND i.user_id = ? AND i.package_id = ? AND i.action = 'Background'
             ORDER BY i.requested_at DESC LIMIT 1;
-            """, deviceId.ToString("D"), userId, packageId, (int)BackgroundMode.Ignore);
-        return v is long l && Enum.IsDefined((BackgroundMode)l) ? (BackgroundMode)l : null;
+            """, deviceId.ToString("D"), userId, packageId).FirstOrDefault();
+        return row is not null && row[0] is long from && row[1] is long to && to == (long)BackgroundMode.Ignore && row[2] as string == build
+               && row[3] as string == nameof(ChangeOutcomeKind.Done) && Enum.IsDefined((BackgroundMode)from) ? (BackgroundMode)from : null;
     }
 
     /// <summary>Logs box-wide maintenance (e.g. freeing app caches) on the timeline.</summary>

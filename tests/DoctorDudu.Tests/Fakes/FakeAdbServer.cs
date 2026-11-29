@@ -217,11 +217,7 @@ public sealed class FakeAdbServer
             {
                 lock (_gate) ChangeCommands.Add(text);
                 await server.WriteAsync(Encoding.ASCII.GetBytes("OKAY"));
-                if (Fault == FakeFault.DropBeforeChange) { server.Dispose(); return; }
-                var reply = ApplyGuardedChange(transport, text);
-                AfterGuardedChange?.Invoke(transport);
-                if (Fault == FakeFault.DropAfterChange) { server.Dispose(); return; }
-                await WriteShellAsync(server, reply);
+                await RunGuardedSessionAsync(server, transport, text);
                 return;
             }
             if (!ReadRegistry.TryRecogniseText(text, out var request))
@@ -254,33 +250,107 @@ public sealed class FakeAdbServer
     /// <summary>Lets a test change the box between the change and Doctor Dudu's read-back.</summary>
     public Action<FakeTransport>? AfterGuardedChange { get; set; }
 
-    /// <summary>Emulates the on-box guard: identity and firmware, then the expected state (compare-and-set), then one change.</summary>
-    private ReadOutput ApplyGuardedChange(FakeTransport transport, string text)
+    /// <summary>What the host answered in each guarded session ("COMMIT nonce", "ABORT", or "" for end-of-file).</summary>
+    public List<string> GuardAnswers { get; } = [];
+    /// <summary>Lets a test change the box after it showed the app's state and before the host's answer arrives.</summary>
+    public Action<FakeTransport>? WhileWaitingForCommit { get; set; }
+
+    /// <summary>
+    /// Emulates the two-step guarded session: identity, firmware and boot check; print the app's block and DD_READY;
+    /// wait for one stdin line; only on the exact COMMIT line apply the change, then print DD_POST, the block again
+    /// and the listing count. Faults drop the connection before or after applying.
+    /// </summary>
+    private async Task RunGuardedSessionAsync(PipeEnd server, FakeTransport transport, string text)
     {
         BeforeGuardedChange?.Invoke(transport);
         var m = System.Text.RegularExpressions.Regex.Match(text,
-            @"salt=(?<salt>[0-9a-f]{64})\|.*\$\{d%% \*\}"" = ""(?<digest>[0-9a-f]{64})"" \] && \[ ""\$\(getprop ro\.build\.fingerprint\)"" = ""(?<fp>[^""]+)"" \]; " +
-            @"then if (?<expect>[^;]+); then (?:(?:pm |cmd package )(?<verb>[a-z-]+) --user (?<u>\d+) (?<pkg>[A-Za-z0-9_.]+)|(?<appops>cmd appops set) --user (?<u>\d+) (?<pkg>[A-Za-z0-9_.]+) RUN_ANY_IN_BACKGROUND (?<mode>allow|default|ignore)); echo DD_POST");
-        if (!m.Success) return new ReadOutput(ShellOutcome.Exited, "", "sh: syntax error\n", 2, null);
+            @"salt=(?<salt>[0-9a-f]{64})\|.*\$\{d%% \*\}"" = ""(?<digest>[0-9a-f]{64})"" \] && \[ ""\$\(getprop ro\.build\.fingerprint\)"" = ""(?<fp>[^""]+)"" \] && \[ ""\$\(cat /proc/sys/kernel/random/boot_id\)"" = ""(?<boot>[^""]+)"" \]; " +
+            @"then echo DD_STATE; dumpsys package (?<pkg>[A-Za-z0-9_.]+); echo DD_READY; read -r c; if \[ ""\$c"" = ""COMMIT (?<nonce>[0-9a-f]{32})"" \]; then " +
+            @"(?:(?:pm |cmd package )(?<verb>[a-z-]+) --user (?<u>\d+) [A-Za-z0-9_.]+|(?<appops>cmd appops set) --user (?<u>\d+) [A-Za-z0-9_.]+ RUN_ANY_IN_BACKGROUND (?<mode>allow|default|ignore)); echo DD_POST");
+        if (!m.Success) { await WriteShellAsync(server, new ReadOutput(ShellOutcome.Exited, "", "sh: syntax error\n", 2, null)); return; }
+        var pkg = m.Groups["pkg"].Value;
+        SimulatedDevice d;
+        lock (_gate) d = transport.Device;
+        var digest = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(
+            ShellCommand.IdentityPreimage(m.Groups["salt"].Value, int.Parse(m.Groups["u"].Value, System.Globalization.CultureInfo.InvariantCulture), SyntheticOutput.SyntheticAndroidId(d)))));
+        if (digest != m.Groups["digest"].Value || d.Fingerprint != m.Groups["fp"].Value || d.BootId != m.Groups["boot"].Value)
+        {
+            await WriteShellAsync(server, new ReadOutput(ShellOutcome.Exited, "DD_GUARD_MISMATCH\n", "", 3, null));
+            return;
+        }
+        var shown = "DD_STATE\n" + SyntheticOutput.Render(d, new ReadRequest.DumpPackage(pkg)).Stdout;
+        await WritePacketsAsync(server, ShellPacketId.Stdout, Encoding.UTF8.GetBytes(shown));
+        WhileWaitingForCommit?.Invoke(transport);
+        await WritePacketsAsync(server, ShellPacketId.Stdout, "DD_READY\n"u8.ToArray());
+        var answer = await ReadStdinLineAsync(server);
+        lock (_gate) GuardAnswers.Add(answer);
+        if (answer != "COMMIT " + m.Groups["nonce"].Value)
+        {
+            await FinishAsync(server, "DD_ABORTED\n", "", 5);
+            return;
+        }
+        if (Fault == FakeFault.DropBeforeChange) { server.Dispose(); return; }
+        string o, e;
+        int x;
         lock (_gate)
         {
-            var d = transport.Device;
-            var preimage = ShellCommand.IdentityPreimage(m.Groups["salt"].Value, int.Parse(m.Groups["u"].Value, System.Globalization.CultureInfo.InvariantCulture), SyntheticOutput.SyntheticAndroidId(d));
-            var digest = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(preimage)));
-            if (digest != m.Groups["digest"].Value || d.Fingerprint != m.Groups["fp"].Value)
-                return new ReadOutput(ShellOutcome.Exited, "DD_GUARD_MISMATCH\n", "", 3, null);
-            var pkg = m.Groups["pkg"].Value;
-            var target = d.Packages.FirstOrDefault(p => p.PackageId == pkg);
-            var expect = m.Groups["expect"].Value;
-            var holds = expect.StartsWith('!')
-                ? target is { Installed: false }
-                : target is { Installed: true } && (expect.Contains(" -e ", StringComparison.Ordinal)
-                    ? target.State is EnabledState.Default or EnabledState.Enabled
-                    : !expect.Contains(" -d ", StringComparison.Ordinal) || target.State is not (EnabledState.Default or EnabledState.Enabled));
-            if (!holds) return new ReadOutput(ShellOutcome.Exited, "DD_STATE_CHANGED\n", "", 4, null);
-            var (o, e, x) = Change(transport, d, m, pkg, target);
-            return new ReadOutput(ShellOutcome.Exited, o + $"DD_POST {x}\n", e, 0, null);
+            var cur = transport.Device;
+            (o, e, x) = Change(transport, cur, m, pkg, cur.Packages.FirstOrDefault(p => p.PackageId == pkg));
         }
+        AfterGuardedChange?.Invoke(transport);
+        if (Fault == FakeFault.DropAfterChange) { server.Dispose(); return; }
+        SimulatedDevice now;
+        lock (_gate) now = transport.Device;
+        var listed = SyntheticOutput.Render(now, new ReadRequest.ListPackages(0, PackageListKind.IncludingRemoved)).Stdout.Split('\n').Contains("package:" + pkg) ? "1" : "0";
+        var tail = o + $"DD_POST {x}\nDD_AFTER\n" + SyntheticOutput.Render(now, new ReadRequest.DumpPackage(pkg)).Stdout + "DD_LISTED\n" + listed + "\n";
+        await FinishAsync(server, tail, e, listed == "1" ? 0 : 1);
+    }
+
+    private static async Task WritePacketsAsync(PipeEnd s, ShellPacketId id, byte[] data)
+    {
+        for (var i = 0; i < data.Length; i += 97)
+            await s.WriteAsync(ShellV2.Encode(id, data.AsSpan(i, Math.Min(97, data.Length - i))));
+    }
+
+    private static async Task FinishAsync(PipeEnd s, string stdout, string stderr, int exit)
+    {
+        await WritePacketsAsync(s, ShellPacketId.Stdout, Encoding.UTF8.GetBytes(stdout));
+        if (stderr.Length > 0) await s.WriteAsync(ShellV2.Encode(ShellPacketId.Stderr, Encoding.UTF8.GetBytes(stderr)));
+        await s.WriteAsync(ShellV2.Encode(ShellPacketId.Exit, [(byte)exit]));
+        s.CloseOutput();
+    }
+
+    /// <summary>Reads shell-v2 stdin packets until a newline or close-stdin; "" means end-of-file.</summary>
+    private static async Task<string> ReadStdinLineAsync(Stream s)
+    {
+        var line = new List<byte>();
+        var header = new byte[5];
+        while (true)
+        {
+            if (!await ReadExactAsync(s, header)) return Encoding.ASCII.GetString(line.ToArray());
+            var len = BitConverter.ToInt32(header, 1);
+            var payload = new byte[len];
+            if (len > 0 && !await ReadExactAsync(s, payload)) return "";
+            if ((ShellPacketId)header[0] == ShellPacketId.CloseStdin) return Encoding.ASCII.GetString(line.ToArray()).TrimEnd('\n');
+            if ((ShellPacketId)header[0] != ShellPacketId.Stdin) continue;
+            foreach (var b in payload)
+            {
+                if (b == (byte)'\n') return Encoding.ASCII.GetString(line.ToArray());
+                line.Add(b);
+            }
+        }
+    }
+
+    private static async Task<bool> ReadExactAsync(Stream s, byte[] buffer)
+    {
+        var read = 0;
+        while (read < buffer.Length)
+        {
+            var n = await s.ReadAsync(buffer.AsMemory(read));
+            if (n == 0) return false;
+            read += n;
+        }
+        return true;
     }
 
     private static (string Out, string Err, int Exit) Change(FakeTransport transport, SimulatedDevice d, System.Text.RegularExpressions.Match m, string pkg, SimulatedPackage? target)

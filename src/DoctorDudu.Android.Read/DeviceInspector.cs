@@ -167,6 +167,42 @@ public sealed class DeviceInspector(IReadExecutor executor, TimeProvider clock)
         };
     }
 
+    /// <summary>
+    /// The apps installed for the user now, only if the list was read cleanly in full; otherwise null, and nothing may
+    /// depend on it (DD-084/087). With <paramref name="includeRemoved"/>, built-in apps removed for the user are included.
+    /// </summary>
+    public async Task<IReadOnlySet<string>?> ReadInstalledSetAsync(int userId, CancellationToken ct, bool includeRemoved = false)
+    {
+        var o = await Run(new ReadRequest.ListPackages(userId, includeRemoved ? PackageListKind.IncludingRemoved : PackageListKind.All), ct).ConfigureAwait(false);
+        if (!o.Usable) return null;
+        var list = PackageListParser.Parse(o.Stdout);
+        return list.RejectedLines == 0 && list.Packages.Count > 0 ? list.Packages.ToHashSet(StringComparer.Ordinal) : null;
+    }
+
+    /// <summary>
+    /// Apps holding a protected role now: the keyboard, accessibility services and the Home app. They are protected
+    /// whatever their system flag (DD-084). Null if any of the three could not be read.
+    /// </summary>
+    public async Task<IReadOnlySet<string>?> ReadProtectedRolesAsync(int userId, CancellationToken ct)
+    {
+        var roles = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var key in ReadRegistry.RoleKeys.Order(StringComparer.Ordinal))
+        {
+            var o = await Run(new ReadRequest.SecureRole(key, userId), ct).ConfigureAwait(false);
+            if (!o.Usable) return null;
+            var value = o.Stdout.Trim();
+            if (value is "null" or "") continue;
+            foreach (var component in value.Split(':', StringSplitOptions.RemoveEmptyEntries))
+                if (component.Split('/')[0] is var pkg && PackageId.IsValid(pkg)) roles.Add(pkg);
+        }
+        var home = await Run(new ReadRequest.HomeActivity(userId), ct).ConfigureAwait(false);
+        if (!home.Usable) return null;
+        var last = home.Stdout.Replace("\r", "", StringComparison.Ordinal).Split('\n', StringSplitOptions.RemoveEmptyEntries).LastOrDefault()?.Trim();
+        if (last is null || !last.Contains('/', StringComparison.Ordinal)) return null;
+        if (last.Split('/')[0] is var homePkg && PackageId.IsValid(homePkg)) roles.Add(homePkg);
+        return roles;
+    }
+
     /// <summary>Per-app memory now ("dumpsys meminfo"): slow on a TV box, so read when the Memory panel opens.</summary>
     public async Task<Observation<IReadOnlyList<ProcessMemory>>> ReadMemoryByProcessAsync(CancellationToken ct)
     {
@@ -243,13 +279,13 @@ public sealed class DeviceInspector(IReadExecutor executor, TimeProvider clock)
         var o = await executor.ExecuteAsync(ReadRegistry.Build(new ReadRequest.Batch(parts)), ct).ConfigureAwait(false);
         if (!o.Usable) return;
         var split = BatchOutput.Split(o.Stdout, parts.Count);
-        if (split is null) return;
+        if (split is null) return; // framing not exact: every part is read on its own
         for (var i = 0; i < parts.Count; i++)
         {
-            // "settings get" always prints something (a value or "null"); an empty part means that command failed
-            // (for example "settings: not found" went to stderr), so it is read on its own to get its real status.
-            if (parts[i] is ReadRequest.GetSetting && split[i].Trim().Length == 0) continue;
-            _prefetched[parts[i]] = new ReadOutput(ShellOutcome.Exited, split[i], "", 0, null);
+            // A part that failed (its own exit code), or a "settings get" that printed nothing, is read on its own,
+            // so its real status (unsupported, denied) is kept (DD-098).
+            if (split[i].ExitCode != 0 || (parts[i] is ReadRequest.GetSetting && split[i].Stdout.Trim().Length == 0)) continue;
+            _prefetched[parts[i]] = new ReadOutput(ShellOutcome.Exited, split[i].Stdout, "", 0, null);
         }
     }
 

@@ -93,7 +93,8 @@ public static class ParserTests
         var other = "  Package [com.demo.app.extra] (aaaaaaa):\n    pkgFlags=[ ]\n" + AospUser0.Replace("enabled=3", "enabled=1");
         var r = P(Dump(AospUser0, extraBlocks: other));
         Check.Equal(EnabledState.DisabledUser, r.Package!.EnabledState);
-        Check.Equal(ObservationStatus.Absent, P(Dump(AospUser0), pkg: "com.demo").Status, "prefix of a listed package is absent");
+        var prefix = P(Dump(AospUser0), pkg: "com.demo");
+        Check.True(prefix.Status == ObservationStatus.ParseError && prefix.NoBlock, "a prefix of a listed package has no block (never proof of absence, DD-087)");
     }
 
     [Test("T12")]
@@ -110,7 +111,10 @@ public static class ParserTests
     {
         Check.Equal(ObservationStatus.ParseError, P(Dump(AospUser0) + "\0").Status);
         Check.Equal(ObservationStatus.Observed, P(Dump(AospUser0).Replace("\n", "\r\n")).Status, "CRLF tolerated");
-        Check.Equal(ObservationStatus.Absent, P("Activity Resolver Table:\n\nDexopt state:\n").Status);
+        var none = P("Activity Resolver Table:\n\nDexopt state:\n");
+        Check.True(none.Status == ObservationStatus.ParseError && none.NoBlock, "no Packages: section is not proof the app is gone (DD-087)");
+        foreach (var odd in new[] { "", "\n", "Usage: dumpsys package [-h] ...\n", "Permission Denial: can't dump package\n" })
+            Check.True(P(odd).Status != ObservationStatus.Observed && P(odd).Status != ObservationStatus.Absent, "never absent: " + odd);
         Check.Equal(ObservationStatus.Ambiguous, P(Dump(AospUser0) + "Packages:\n").Status, "two Packages sections");
     }
 

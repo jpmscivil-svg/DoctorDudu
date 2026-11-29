@@ -21,29 +21,39 @@ public static class PolicyTests
         public DeviceView View { get; set; } = null!;
         public long Tid { get; private set; }
         public Guid Id => View.Device.DeviceId;
+        public ManualClock Clock { get; } = new(DateTimeOffset.UtcNow);
+        public bool QualifyApps { get; set; }
 
-        public static async Task<Box> StartAsync(bool allow, QualifiedFeatures qualified = QualifiedFeatures.Default, IChangeSender? sender = null)
+        public static async Task<Box> StartAsync(bool allow, QualifiedFeatures qualified = QualifiedFeatures.Default, IChangeSender? sender = null, bool qualifyApps = false)
         {
             var b = new Box();
             b.Tid = b.Server.Attach(DemoFleet.CreateBoxA(), "127.0.0.1:5555");
             var client = new AdbHostClient(_ => ValueTask.FromResult(b.Server.Connect()));
             var found = await new LiveDiscovery(client, InstallationSecret.ForTests(SHA512.HashData(Encoding.UTF8.GetBytes("policy"))), new MemoryEnrolment(addEverything: true))
                 .DiscoverAsync(CancellationToken.None);
-            b.Ws = new Workspace(found.Sources, b.Dir.File("p.db"), TimeProvider.System, null, sender ?? new ChangeSender());
-            b.Ws.Permissions.Qualified = qualified;
+            b.Ws = new Workspace(found.Sources, b.Dir.File("p.db"), b.Clock, null, sender ?? new ChangeSender());
             if (allow) b.Ws.Permissions.Set(found.Sources[0].DeviceId, true);
             b.View = await b.Ws.ScanAsync(found.Sources[0].DeviceId, CancellationToken.None);
+            if (qualified != QualifiedFeatures.None) b.Ws.Permissions.Qualify(new Qualification(b.Id, b.View.Device.Firmware.BuildFingerprint, qualified));
+            b.QualifyApps = qualifyApps;
+            b.View = b.Ws.Refresh(b.View);
             return b;
         }
 
         public ActionAvailability Offer(string pkg, DeviceAction a) => View.Apps.Single(x => x.PackageId == pkg).Actions.Single(x => x.Action == a);
 
+        /// <summary>The owner's path. A direct executor call needs an approval; without one nothing can even be attempted.</summary>
         public async Task<ChangeResult> Do(string pkg, DeviceAction a)
         {
-            var r = await Ws.ApplyChangeAsync(View, pkg, a, CancellationToken.None);
+            if (QualifyApps) { Ws.Permissions.Qualify(new Qualification(Id, View.Device.Firmware.BuildFingerprint, QualifiedFeatures.All, pkg)); View = Ws.Refresh(View); }
+            var (approval, why) = Ws.RequestApproval(View, pkg, a);
+            if (approval is null) return new ChangeResult(ChangeResultKind.Blocked, why, View);
+            var r = await Ws.ApplyChangeAsync(View, approval, CancellationToken.None);
             View = r.View;
             return r;
         }
+
+        public void Later() => Clock.Now += Workspace.SettleAfter + TimeSpan.FromSeconds(1);
 
         public void SetState(string pkg, EnabledState state) => Server.Transport(Tid).Device = Server.Transport(Tid).Device with
         {
@@ -72,7 +82,7 @@ public static class PolicyTests
     [Test("DD-065")]
     public static async Task Keep_blocks_every_change_except_undoing_one_even_when_called_directly()
     {
-        using var b = await Box.StartAsync(allow: true);
+        using var b = await Box.StartAsync(allow: true, QualifiedFeatures.All, qualifyApps: true);
         b.Ws.SetDecision(b.Id, Analytics, OwnerDecision.Keep);
         b.View = b.Ws.Refresh(b.View);
         Check.False(b.Offer(Analytics, DeviceAction.Disable).Available, "button");
@@ -84,23 +94,37 @@ public static class PolicyTests
         Check.Equal(0, b.Server.ChangeCommands.Count, "direct workspace calls are refused too");
     }
 
-    [Test("DD-067")]
-    public static async Task Built_in_removal_background_and_box_wide_caches_are_held_back_by_default()
+    [Test("DD-083")]
+    public static async Task The_production_default_offers_no_change_even_on_an_allowed_box()
     {
         using var b = await Box.StartAsync(allow: true);
-        Check.True(b.Offer(Analytics, DeviceAction.Disable).Available, b.Offer(Analytics, DeviceAction.Disable).Reason);
-        Check.Contains("Held back", b.Offer(Analytics, DeviceAction.Remove).Reason);
-        Check.Contains("Held back", b.Offer("com.example.demo.streamplayer", DeviceAction.KeepOutOfBackground).Reason);
-        Check.True(b.Offer("com.example.demo.streamplayer", DeviceAction.Remove).Available, "your own app can be uninstalled");
-        Check.Equal(ChangeResultKind.Blocked, (await b.Do(Analytics, DeviceAction.Remove)).Kind);
-        Check.Contains("Held back", await b.Ws.FreeAppCachesAsync(b.View, CancellationToken.None));
+        Check.True(b.View.Apps.SelectMany(a => a.Actions).All(a => !a.Available), "nothing offered before qualification");
+        Check.Contains("Not qualified on this box and firmware", b.Offer(Analytics, DeviceAction.Disable).Reason);
+        Check.Contains("Not qualified", await b.Ws.FreeAppCachesAsync(b.View, CancellationToken.None));
         Check.Equal(0, b.Server.ChangeCommands.Count, "nothing sent");
+    }
+
+    [Test("DD-083")]
+    public static async Task Qualification_is_per_box_firmware_and_feature_and_expires_on_an_update()
+    {
+        using var b = await Box.StartAsync(allow: true, QualifiedFeatures.SwitchOffOn | QualifiedFeatures.UninstallOwnApps);
+        Check.Contains("Not qualified", b.Offer(Analytics, DeviceAction.Remove).Reason, "built-in removal is its own gate");
+        Check.Contains("Not qualified", b.Offer("com.example.demo.streamplayer", DeviceAction.KeepOutOfBackground).Reason, "background is its own gate");
+        Check.True(b.Offer("com.example.demo.streamplayer", DeviceAction.Remove).Available, "your own app, once that gate passed");
+        Check.Contains("exact firmware", b.Offer(Analytics, DeviceAction.Disable).Reason, "a built-in app needs exact-build evidence or its own qualification");
+        b.Ws.Permissions.Qualify(new Qualification(b.Id, b.View.Device.Firmware.BuildFingerprint, QualifiedFeatures.SwitchOffOn, Analytics));
+        b.View = b.Ws.Refresh(b.View);
+        Check.True(b.Offer(Analytics, DeviceAction.Disable).Available, "the one qualified app");
+        // A firmware update: everything qualified on the old build stops applying.
+        b.Server.ReplaceDeviceBehindTransport(b.Tid, b.Server.Transport(b.Tid).Device with { Fingerprint = "doctordudu/ddbox/ddbox:9/PI.DEMO.A/0002:user/release-keys" });
+        b.View = await b.Ws.ScanAsync(b.Id, CancellationToken.None);
+        Check.True(b.View.Apps.SelectMany(a => a.Actions).All(a => !a.Available), "nothing after the update until it is qualified again");
     }
 
     [Test("DD-065")]
     public static async Task Evidence_for_another_model_never_unlocks_switching_off_a_built_in_app()
     {
-        using var b = await Box.StartAsync(allow: true);
+        using var b = await Box.StartAsync(allow: true, QualifiedFeatures.All);
         var generic = b.View.Apps.Where(a => a.State is { IsSystem: true, Installed: true } && a.Entry is { Risk: RiskTier.Optional } &&
                                              a.Recommendation.BestEvidenceScope is EvidenceScope.Generic or EvidenceScope.OtherModel).ToList();
         foreach (var app in generic)
@@ -110,7 +134,7 @@ public static class PolicyTests
     [Test("DD-068")]
     public static async Task An_unknown_outcome_blocks_the_app_until_a_later_read_settles_it()
     {
-        using var b = await Box.StartAsync(allow: true);
+        using var b = await Box.StartAsync(allow: true, QualifiedFeatures.All, qualifyApps: true);
         b.Server.Fault = FakeFault.DropAfterChange;
         b.Server.AfterGuardedChange = t => t.Device = DemoFleet.CreateBoxA() with { IdentitySeed = "twin" };
         var before = b.View;
@@ -125,9 +149,12 @@ public static class PolicyTests
         });
 
         b.View = await b.Ws.ScanAsync(b.Id, CancellationToken.None);
+        Check.False(b.Ws.Timeline(b.Id).Any(e => e.Kind == RecordEventKind.ChangeDone), "too soon to settle: a late completion is possible (DD-089)");
+        b.Later();
+        b.View = await b.Ws.ScanAsync(b.Id, CancellationToken.None);
         var timeline = b.Ws.Timeline(b.Id);
         Check.True(timeline.Any(e => e.Kind == RecordEventKind.ChangeUnknown), "the UNKNOWN stays on the record");
-        Check.True(timeline.Any(e => e.Kind == RecordEventKind.ChangeDone && e.Summary.Contains("later read", StringComparison.Ordinal)), "settled by what the read showed");
+        Check.True(timeline.Any(e => e.Kind == RecordEventKind.ChangeDone && e.Summary.Contains("observed later", StringComparison.Ordinal)), "settled by what the read showed, not claimed as cause");
         Check.True(b.Offer(Analytics, DeviceAction.Restore).Available, "free again once settled");
     }
 
@@ -146,7 +173,7 @@ public static class PolicyTests
     [Test("DD-067")]
     public static async Task Switching_back_on_is_exact_only_with_a_confirmed_record_on_this_firmware()
     {
-        using var b = await Box.StartAsync(allow: true);
+        using var b = await Box.StartAsync(allow: true, QualifiedFeatures.All, qualifyApps: true);
         b.SetState(Analytics, EnabledState.Enabled);
         b.View = await b.Ws.ScanAsync(b.Id, CancellationToken.None);
         Check.Equal(ChangeResultKind.Done, (await b.Do(Analytics, DeviceAction.Disable)).Kind);
@@ -154,6 +181,8 @@ public static class PolicyTests
         // Firmware update: the old record no longer counts.
         b.Server.ReplaceDeviceBehindTransport(b.Tid, b.Server.Transport(b.Tid).Device with { Fingerprint = "doctordudu/ddbox/ddbox:9/PI.DEMO.A/0002:user/release-keys" });
         b.View = await b.Ws.ScanAsync(b.Id, CancellationToken.None);
+        b.Ws.Permissions.Qualify(new Qualification(b.Id, b.View.Device.Firmware.BuildFingerprint, QualifiedFeatures.All, Analytics));
+        b.View = b.Ws.Refresh(b.View);
         Check.Contains("no confirmed record", b.Offer(Analytics, DeviceAction.Restore).Reason);
         var r = await b.Do(Analytics, DeviceAction.Restore);
         Check.Equal(ChangeResultKind.Done, r.Kind, r.Message);

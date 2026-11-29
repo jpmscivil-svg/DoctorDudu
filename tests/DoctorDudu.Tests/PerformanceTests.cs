@@ -59,26 +59,31 @@ public static class PerformanceTests
         var block = "  Package [a.b] (1f):\n    userId=10001\n    pkgFlags=[ HAS_CODE ]\n    User 0: installed=true enabled=0\n";
         var r = PackageDumpParser.ParseAll("Packages:\n" + block + block.Replace("(1f)", "(2f)", StringComparison.Ordinal), ["a.b", "c.d"], 0, "t", at)!;
         Check.Equal(ObservationStatus.Ambiguous, r["a.b"].Status, "listed twice");
-        Check.Equal(ObservationStatus.Absent, r["c.d"].Status, "not listed: read on its own");
+        Check.True(r["c.d"].Status == ObservationStatus.ParseError && r["c.d"].NoBlock, "not listed: read on its own, never assumed gone");
     }
 
     [Test("G4b")]
     public static void Batch_reads_are_only_registered_properties_and_settings_joined_by_the_fixed_separator()
     {
         var batch = ReadRegistry.Build(new ReadRequest.Batch([new ReadRequest.GetProp("ro.product.model"), new ReadRequest.GetSetting(SettingsNamespace.Global, "window_animation_scale", 0)]));
-        Check.Equal("getprop ro.product.model; echo DD_SEP; settings get --user 0 global window_animation_scale", batch.Text);
+        Check.Equal("getprop ro.product.model; echo DD_SEP_1 $?; settings get --user 0 global window_animation_scale; echo DD_SEP_2 $?", batch.Text);
         Check.True(ReadRegistry.TryRecogniseText(batch.Text, out _), "recognised");
         foreach (var bad in new[]
         {
-            batch.Text + "; echo DD_SEP; pm disable-user --user 0 com.demo.a",
-            "getprop ro.product.model; echo DD_SEP; dumpsys package packages",
+            batch.Text + "; pm disable-user --user 0 com.demo.a; echo DD_SEP_3 $?",
+            "getprop ro.product.model; echo DD_SEP_1 $?; dumpsys package packages; echo DD_SEP_2 $?",
             "getprop ro.product.model; reboot",
-            "getprop ro.product.model; echo DD_SEP; getprop ro.secret.thing",
-            "getprop ro.product.model && echo DD_SEP && reboot",
+            "getprop ro.product.model; echo DD_SEP_1 $?; getprop ro.secret.thing; echo DD_SEP_2 $?",
+            "getprop ro.product.model; echo DD_SEP_2 $?; getprop ro.product.model; echo DD_SEP_1 $?",
+            "getprop ro.product.model && echo DD_SEP_1 $? && reboot",
         })
             Check.False(ReadRegistry.TryRecogniseText(bad, out _), bad);
-        Check.Equal(null, BatchOutput.Split("a\nDD_SEP\nb\n", 3), "a wrong part count is never guessed");
-        Check.Equal("b\n", BatchOutput.Split("a\nDD_SEP\nb\n", 2)![1]);
+        Check.True(BatchOutput.Split("a\nDD_SEP_1 0\nb\nDD_SEP_2 0\n", 3) is null, "a wrong part count is never guessed");
+        Check.True(BatchOutput.Split("a\nDD_SEP_2 0\nb\nDD_SEP_1 0\n", 2) is null, "separators out of order");
+        Check.True(BatchOutput.Split("a\nDD_SEP_1 0\nb\nDD_SEP_2 0\nstray\n", 2) is null, "output after the last separator");
+        var split = BatchOutput.Split("a\nDD_SEP_1 0\n\nDD_SEP_2 1\n", 2)!;
+        Check.Equal("a\n", split[0].Stdout);
+        Check.Equal(1, split[1].ExitCode, "a failing part keeps its own exit code (DD-098)");
     }
 
     [Test("G4b")]

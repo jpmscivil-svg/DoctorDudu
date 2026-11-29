@@ -81,11 +81,11 @@ public sealed class ReadLog
         }
     }
 
-    /// <summary>Logs a change's outcome without the command text (it contains the identity check values).</summary>
-    public void RecordChange(long transportId, string packageId, string verb, ShellResult r)
+    /// <summary>Logs a change's outcome: verb, outcome, exit and sizes only. Never the command, the box's output or the app id (DD-093).</summary>
+    public void RecordChange(long transportId, string verb, ShellResult r, bool committed)
     {
         var line = string.Create(CultureInfo.InvariantCulture,
-            $"{DateTimeOffset.Now:HH:mm:ss} t{transportId} CHANGE {verb} {packageId} {r.Outcome} exit={r.ExitCode?.ToString(CultureInfo.InvariantCulture) ?? "-"} stdout=\"{OneLine(Encoding.UTF8.GetString(r.Stdout), 200)}\" stderr=\"{OneLine(Encoding.UTF8.GetString(r.Stderr), 200)}\"{Environment.NewLine}");
+            $"{DateTimeOffset.Now:HH:mm:ss} t{transportId} CHANGE {verb} committed={committed} {r.Outcome} exit={r.ExitCode?.ToString(CultureInfo.InvariantCulture) ?? "-"} out={r.Stdout.Length}B err={r.Stderr.Length}B{Environment.NewLine}");
         Append(line);
     }
 

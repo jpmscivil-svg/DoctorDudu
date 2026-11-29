@@ -48,4 +48,6 @@ public sealed record SimulatedDevice(
 {
     /// <summary>Apps blocked from running in the background (app op RUN_ANY_IN_BACKGROUND = ignore).</summary>
     public IReadOnlySet<string> BackgroundBlocked { get; init; } = new HashSet<string>(StringComparer.Ordinal);
+    /// <summary>The kernel's boot id (changes on every restart). Null: the box does not let the shell read it.</summary>
+    public string? BootId { get; init; } = "5b1f0c2e-0d4a-4c9e-9f00-" + Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(IdentitySeed)))[..12];
 }

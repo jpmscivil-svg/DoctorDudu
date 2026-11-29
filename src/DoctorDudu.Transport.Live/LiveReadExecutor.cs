@@ -25,6 +25,13 @@ public sealed class LiveReadExecutor(AdbHostClient client, long transportId, Rea
     public LiveReadExecutor BoundTo(string saltHex, string digestHex) =>
         new(client, TransportId, log) { _saltHex = saltHex, _digestHex = digestHex };
 
+    private string? _bootId;
+    /// <summary>The boot id seen by the first identity-bound read ("" if the box does not let the shell read it).</summary>
+    public string? SessionBootId => _bootId;
+
+    /// <summary>Message for a read that came from the same box after a restart: the session is over (DD-086).</summary>
+    public const string Restarted = "The box restarted since Doctor Dudu found it. Use Find boxes, then scan again.";
+
     /// <summary>
     /// Package dumps can be large on real boxes (Google Play services runs to megabytes), so that one
     /// template gets a bigger output cap and longer time; everything else keeps the default.
@@ -47,9 +54,12 @@ public sealed class LiveReadExecutor(AdbHostClient client, long transportId, Rea
             var stdout = Encoding.UTF8.GetString(r.Stdout);
             if (bound is not null && r.Outcome is ShellOutcome.Exited)
             {
-                var (status, digest, data) = IdentityDigestParser.ParseBound(stdout, _saltHex!, Application.Workspace.UserId);
+                var (status, digest, boot, data) = IdentityDigestParser.ParseBound(stdout, _saltHex!, Application.Workspace.UserId);
                 if (status != IdentityDigestStatus.Usable || digest is null || Convert.ToHexStringLower(digest) != _digestHex)
                     return new ReadOutput(ShellOutcome.ProtocolError, "", "", null, DifferentBox);
+                // Every read belongs to one boot of the box: the first read fixes it, any other boot ends the session.
+                if (Interlocked.CompareExchange(ref _bootId, boot, null) is { } first && first != boot)
+                    return new ReadOutput(ShellOutcome.ProtocolError, "", "", null, Restarted);
                 stdout = data!;
             }
             else if (bound is not null)

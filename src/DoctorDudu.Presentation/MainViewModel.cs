@@ -591,7 +591,7 @@ public sealed class MainViewModel : ObservableObject
     {
         if (_device is null || IsBusy || !_views.TryGetValue(_device.DeviceId, out var view)) return;
         // Never ask about a change the policy does not offer (the executor checks again with fresh reads).
-        if (row.Item.Actions.FirstOrDefault(a => a.Action == action) is not { Available: true } offered)
+        if (row.Item.Actions.FirstOrDefault(a => a.Action == action) is not { Available: true })
         {
             StatusText = row.Item.Actions.FirstOrDefault(a => a.Action == action)?.Reason ?? "That change is not offered.";
             return;
@@ -603,7 +603,7 @@ public sealed class MainViewModel : ObservableObject
         {
             DeviceAction.Disable => new ChangeConfirmation($"Switch off {label}?",
                 $"On {_device.Alias}, {label} will be switched off.\n\nWhat you lose: {entry?.WhatYouLose ?? "not known"}\n\n" +
-                $"Doctor Dudu's view: {row.Item.Recommendation.Headline}.\n\nNothing is deleted. You can switch it back on from Doctor Dudu at any time.",
+                $"Doctor Dudu's view: {row.Item.Recommendation.Headline}.\n\nNothing is deleted. You can switch it back on from Doctor Dudu later; its exact current state is restored only while the box keeps this firmware.",
                 entry?.Risk == RiskTier.Caution || row.Item.Recommendation.Suggestion != SuggestedDecision.DisableCandidate),
             DeviceAction.Remove when system => new ChangeConfirmation($"Remove {label}?",
                 $"On {_device.Alias}, {label} will be removed for your user, and ITS DATA ON THE BOX WILL BE DELETED.\n\n" +
@@ -621,12 +621,20 @@ public sealed class MainViewModel : ObservableObject
                 "Doctor Dudu cannot put it back: to get it again, reinstall it from the Play Store.", true),
             _ when row.Item.State is { Installed: false } => new ChangeConfirmation($"Put {label} back?",
                 $"On {_device.Alias}, {label} will be put back. It comes back fresh, without the data it had before.", false),
-            _ => new ChangeConfirmation($"Switch {label} back on?",
-                $"On {_device.Alias}, {label} will be switched back on and returned to the state it had before.", false),
+            // Honest about what "back on" means (DD-088): the recorded state only when it is known on this firmware.
+            _ when row.Item.ExactRestoreKnown => new ChangeConfirmation($"Switch {label} back on?",
+                $"On {_device.Alias}, {label} will be switched back on, to the state Doctor Dudu recorded before switching it off on this firmware.\n\n" +
+                "The app's settings are as it left them; anything it was doing when switched off is not restored.", false),
+            _ => new ChangeConfirmation($"Switch {label} on (Android's default)?",
+                $"On {_device.Alias}, {label} will be switched on to Android's default state. Doctor Dudu has no confirmed record of its earlier state " +
+                "on this firmware, so this is not a restore of how it was before.", false),
         };
-        var shown = DateTimeOffset.UtcNow;
+        // A one-shot approval for exactly what is on screen now (DD-082). Saying No revokes it.
+        var (approval, refusal) = _workspace.RequestApproval(view, row.PackageId, action);
+        if (approval is null) { StatusText = refusal; return; }
         if (ConfirmChange is null || !ConfirmChange(question))
         {
+            _workspace.Revoke(approval);
             StatusText = "Nothing was changed.";
             return;
         }
@@ -642,7 +650,7 @@ public sealed class MainViewModel : ObservableObject
         };
         try
         {
-            var result = await _workspace.ApplyChangeAsync(view, row.PackageId, action, CancellationToken.None, shown);
+            var result = await _workspace.ApplyChangeAsync(view, approval, CancellationToken.None);
             _views[view.Device.DeviceId] = result.View;
             if (IsShowing(view.Device.DeviceId)) Show(result.View, row.PackageId);
             StatusText = result.Message;

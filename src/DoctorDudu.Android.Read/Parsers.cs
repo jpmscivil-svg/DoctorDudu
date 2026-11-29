@@ -26,20 +26,34 @@ public static class GetPropParser
     }
 }
 
-/// <summary>Splits a batch read's output back into its parts (G4b). Null unless the separator count is exact.</summary>
+/// <summary>
+/// Splits a batch read's output back into its parts with each part's own exit code (DD-098). Null unless every
+/// numbered separator appears exactly once, in order, and nothing follows the last one.
+/// </summary>
 public static class BatchOutput
 {
-    public static IReadOnlyList<string>? Split(string stdout, int parts)
+    public static IReadOnlyList<(string Stdout, int ExitCode)>? Split(string stdout, int parts)
     {
-        var result = new List<string>();
+        var result = new List<(string, int)>();
         var current = new System.Text.StringBuilder();
-        foreach (var line in stdout.Replace("\r", "", StringComparison.Ordinal).TrimEnd('\n').Split('\n'))
+        var lines = stdout.Replace("\r", "", StringComparison.Ordinal).Split('\n');
+        var last = lines.Length > 0 && lines[^1].Length == 0 ? lines.Length - 1 : lines.Length;
+        for (var k = 0; k < last; k++)
         {
-            if (line == Transport.Adb.ShellCommand.BatchSeparator) { result.Add(current.ToString()); current.Clear(); continue; }
+            var line = lines[k];
+            if (line.StartsWith(Transport.Adb.ShellCommand.BatchSeparator, StringComparison.Ordinal))
+            {
+                var bits = line[Transport.Adb.ShellCommand.BatchSeparator.Length..].Split(' ');
+                if (bits.Length != 2 || !int.TryParse(bits[0], NumberStyles.None, CultureInfo.InvariantCulture, out var n) || n != result.Count + 1
+                    || !int.TryParse(bits[1], NumberStyles.None, CultureInfo.InvariantCulture, out var code))
+                    return null;
+                result.Add((current.ToString(), code));
+                current.Clear();
+                continue;
+            }
             current.Append(line).Append('\n');
         }
-        result.Add(current.ToString());
-        return result.Count == parts ? result : null;
+        return result.Count == parts && current.Length == 0 ? result : null;
     }
 }
 
@@ -66,6 +80,8 @@ public static class PackageListParser
 
 public sealed record PackageDumpResult(ObservationStatus Status, PackageObservation? Package, string? Problem)
 {
+    /// <summary>The output had no block for the package. This alone never proves the app is gone (DD-087): only a complete package list can.</summary>
+    public bool NoBlock { get; init; }
     /// <summary>The app's Linux user id ("userId=" in the dump), used to match network and memory figures to apps.</summary>
     public int? Uid { get; init; }
 }
@@ -91,7 +107,7 @@ public static partial class PackageDumpParser
         var lines = Lines.Split(stdout);
 
         var sectionStart = Array.IndexOf(lines, "Packages:");
-        if (sectionStart < 0) return new(ObservationStatus.Absent, null, "No Packages: section (package not installed).");
+        if (sectionStart < 0) return new(ObservationStatus.ParseError, null, "No Packages: section.") { NoBlock = true };
         if (Array.IndexOf(lines, "Packages:", sectionStart + 1) >= 0) return Fail(ObservationStatus.Ambiguous, "More than one Packages: section.");
 
         var sectionEnd = lines.Length;
@@ -106,7 +122,7 @@ public static partial class PackageDumpParser
             var m = PackageHeader().Match(lines[i]);
             if (m.Success && m.Groups["id"].Value == packageId) blocks.Add(i);
         }
-        if (blocks.Count == 0) return new(ObservationStatus.Absent, null, "Package not listed.");
+        if (blocks.Count == 0) return new(ObservationStatus.ParseError, null, "Package not listed in the Packages: section.") { NoBlock = true };
         if (blocks.Count > 1) return Fail(ObservationStatus.Ambiguous, "Package listed more than once.");
 
         var start = blocks[0] + 1;
@@ -153,7 +169,7 @@ public static partial class PackageDumpParser
         var results = new Dictionary<string, PackageDumpResult>(StringComparer.Ordinal);
         foreach (var id in wanted)
         {
-            if (!headers.TryGetValue(id, out var found)) { results[id] = new(ObservationStatus.Absent, null, "Package not listed."); continue; }
+            if (!headers.TryGetValue(id, out var found)) { results[id] = new(ObservationStatus.ParseError, null, "Package not listed in the bulk read.") { NoBlock = true }; continue; }
             if (found.Count > 1) { results[id] = Fail(ObservationStatus.Ambiguous, "Package listed more than once."); continue; }
             var next = all.BinarySearch(found[0]) + 1;
             var end = next < all.Count ? all[next] : sectionEnd;
@@ -174,19 +190,29 @@ public static partial class PackageDumpParser
         for (var i = start; i < end; i++)
         {
             var line = lines[i];
+            // Each scalar field once: a block that repeats one cannot be trusted (DD-100).
             if (line.StartsWith("    versionName=", StringComparison.Ordinal))
+            {
+                if (versionName is not null) return Fail(ObservationStatus.Ambiguous, "versionName appears twice.");
                 versionName = line["    versionName=".Length..];
+            }
             else if (line.StartsWith("    versionCode=", StringComparison.Ordinal))
             {
+                if (versionCode is not null) return Fail(ObservationStatus.Ambiguous, "versionCode appears twice.");
                 var token = line["    versionCode=".Length..].Split(' ')[0];
-                if (long.TryParse(token, NumberStyles.None, CultureInfo.InvariantCulture, out var vc)) versionCode = vc;
+                if (!long.TryParse(token, NumberStyles.None, CultureInfo.InvariantCulture, out var vc)) return Fail(ObservationStatus.ParseError, "Malformed versionCode.");
+                versionCode = vc;
             }
             else if (line.StartsWith("    userId=", StringComparison.Ordinal))
             {
+                if (appUid is not null) return Fail(ObservationStatus.Ambiguous, "userId appears twice.");
                 if (int.TryParse(line["    userId=".Length..].Split(' ')[0], NumberStyles.None, CultureInfo.InvariantCulture, out var au)) appUid = au;
             }
             else if (line.StartsWith("    pkgFlags=[", StringComparison.Ordinal))
+            {
+                if (isSystem is not null) return Fail(ObservationStatus.Ambiguous, "pkgFlags appears twice.");
                 isSystem = line.Contains(" SYSTEM ", StringComparison.Ordinal);
+            }
             else
             {
                 var m = UserLine().Match(line);
