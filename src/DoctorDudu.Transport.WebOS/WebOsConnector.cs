@@ -76,6 +76,7 @@ public sealed class WebOsConnector(IWebOsChannelFactory channels, IWebOsPairingS
         // Newer firmware answers system info only before registering.
         JsonNode? system = await AskAsync(ch, Id(), id => WebOsProtocol.Request(id, WebOsProtocol.SystemInfo), TimeSpan.FromSeconds(4), ct, quiet: true).ConfigureAwait(false);
         if (system?["type"]?.GetValue<string>() != "response") system = null;
+        Raw("system-info-before-pairing", system);
 
         await RegisterAsync(ch, address, Id(), progress, ct).ConfigureAwait(false);
         progress?.Report("Reading the TV...");
@@ -171,12 +172,13 @@ public sealed class WebOsConnector(IWebOsChannelFactory channels, IWebOsPairingS
 
     private async Task<JsonNode?> AskAsync(IWebOsChannel ch, string id, Func<string, string> build, TimeSpan timeout, CancellationToken ct, bool quiet)
     {
-        await ch.SendAsync(build(id), ct).ConfigureAwait(false);
-        return await WaitAsync(ch, id, timeout, ct).ConfigureAwait(false);
+        var message = build(id);
+        await ch.SendAsync(message, ct).ConfigureAwait(false);
+        return await WaitAsync(ch, id, timeout, ct, expectHello: message.Contains("\"type\":\"hello\"", StringComparison.Ordinal)).ConfigureAwait(false);
     }
 
     /// <summary>Reads messages until the reply with this id (others, such as status pushes, are skipped).</summary>
-    private async Task<JsonNode?> WaitAsync(IWebOsChannel ch, string id, TimeSpan timeout, CancellationToken ct)
+    private async Task<JsonNode?> WaitAsync(IWebOsChannel ch, string id, TimeSpan timeout, CancellationToken ct, bool expectHello = false)
     {
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         cts.CancelAfter(timeout);
@@ -192,6 +194,8 @@ public sealed class WebOsConnector(IWebOsChannelFactory channels, IWebOsPairingS
                 catch (JsonException) { continue; }
                 _trace.Add($"{DateTimeOffset.Now:HH:mm:ss} waiting {id}: got type={node?["type"]} id={node?["id"]}");
                 if (node?["id"] is JsonValue v && v.TryGetValue<string>(out var got) && got == id) return node;
+                // The TV answers "hello" without echoing the id.
+                if (expectHello && Type(node) == "hello") return node;
             }
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)

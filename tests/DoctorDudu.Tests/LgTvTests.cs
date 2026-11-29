@@ -44,7 +44,8 @@ public static class LgTvTests
                 switch (type)
                 {
                     case "hello":
-                        Reply("hello", new JsonObject { ["deviceOS"] = "webOS", ["deviceOSReleaseVersion"] = "6.3.0", ["deviceUUID"] = "synthetic-uuid" });
+                        // Real TVs answer hello without echoing the id.
+                        _out.Writer.TryWrite(new JsonObject { ["type"] = "hello", ["payload"] = new JsonObject { ["deviceOS"] = "webOS", ["deviceOSReleaseVersion"] = "6.3.0", ["deviceUUID"] = "synthetic-uuid" } }.ToJsonString());
                         break;
                     case "register":
                         var key = m["payload"]?["client-key"]?.GetValue<string>();
