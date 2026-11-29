@@ -1,0 +1,131 @@
+using System.Security.Cryptography;
+using DoctorDudu.Android.Read;
+using DoctorDudu.Domain;
+using DoctorDudu.Storage;
+using DoctorDudu.Transport.Adb;
+
+namespace DoctorDudu.Application;
+
+public enum ChangeVerb
+{
+    /// <summary>0 or 1 -> 3.</summary>
+    SwitchOff,
+    /// <summary>3 -> 1.</summary>
+    SwitchOnEnabled,
+    /// <summary>3 -> 0.</summary>
+    SwitchOnDefault,
+}
+
+/// <summary>What the guarded command reported. Interpreted by the sender, which knows the wire format.</summary>
+public enum SendVerdict
+{
+    /// <summary>The box ran the change and reported the new state.</summary>
+    Applied,
+    /// <summary>The box's own check (same box, same firmware) refused before changing anything.</summary>
+    RefusedByBox,
+    /// <summary>Certainly nothing was sent (e.g. could not connect, or Doctor Dudu refused the request).</summary>
+    NotSent,
+    /// <summary>Sent, but the result is not known (connection lost, timeout, unexpected reply).</summary>
+    Uncertain,
+}
+
+public sealed record SendResult(SendVerdict Verdict, string Detail);
+
+/// <summary>Sends exactly one guarded change to one live box. Implemented only by the write module; never retries.</summary>
+public interface IChangeSender
+{
+    Task<SendResult> SendAsync(IDeviceSource source, string packageId, ChangeVerb verb, string expectedBuildFingerprint, CancellationToken ct);
+}
+
+public enum ChangeResultKind { Done, NotMade, Blocked, Unknown }
+
+public sealed record ChangeResult(ChangeResultKind Kind, string Message, DeviceView View);
+
+public sealed partial class Workspace
+{
+    /// <summary>
+    /// The guarded change workflow (ADR-T2c, host side): policy check, fresh reads of the app's state and the
+    /// firmware, a durable intent, one guarded command (the box re-checks its identity and firmware), then a
+    /// read-back. Anything uncertain is recorded as UNKNOWN and never retried.
+    /// </summary>
+    public async Task<ChangeResult> ApplyChangeAsync(DeviceView view, string packageId, DeviceAction action, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(view);
+        var source = _sources.FirstOrDefault(s => s.DeviceId == view.Device.DeviceId);
+        if (source is null) return new(ChangeResultKind.Blocked, "That box is no longer connected. Use Find boxes.", view);
+        if (_changes is null || source.IsSimulated) return new(ChangeResultKind.Blocked, "Demo boxes cannot be changed.", view);
+        if (!PackageId.IsValid(packageId)) return new(ChangeResultKind.Blocked, "Invalid app id.", view);
+
+        // Fresh reads: the app's state now, and the firmware now.
+        var inspector = new DeviceInspector(source.Reader, _clock);
+        var row = await inspector.ReadPackageAsync(packageId, UserId, ct).ConfigureAwait(false);
+        var fresh = UpdateRow(view, row);
+        if (row.Status != ObservationStatus.Observed || row.State is null)
+            return new(ChangeResultKind.Blocked, "The app's current state could not be read cleanly, so nothing was changed.", fresh);
+        var fingerprint = await inspector.ReadFingerprintAsync(ct).ConfigureAwait(false);
+        if (fingerprint != view.Device.Firmware.BuildFingerprint)
+            return new(ChangeResultKind.Blocked, "The box's firmware is not the one Doctor Dudu last read. Rescan before changing anything.", fresh);
+
+        // Policy, using the fresh state.
+        var entry = _catalogue.Find(packageId);
+        var gate = ActionGate.For(action, entry, row.State, TargetFor(view.Device));
+        if (!gate.Available) return new(ChangeResultKind.Blocked, gate.Reason, fresh);
+
+        var from = row.State.EnabledState;
+        var to = action == DeviceAction.Disable
+            ? EnabledState.DisabledUser
+            : _store.StateBeforeSwitchOff(view.Device.DeviceId, UserId, packageId) ?? EnabledState.Default;
+        if (TransitionPolicy.Evaluate(from, to) != TransitionVerdict.Allowed)
+            return new(ChangeResultKind.Blocked, "This change is not one Doctor Dudu allows.", fresh);
+        var verb = to switch
+        {
+            EnabledState.DisabledUser => ChangeVerb.SwitchOff,
+            EnabledState.Enabled => ChangeVerb.SwitchOnEnabled,
+            _ => ChangeVerb.SwitchOnDefault,
+        };
+
+        var label = entry?.Label ?? packageId;
+        var doing = action == DeviceAction.Disable ? "switch off" : "switch back on";
+        var nonce = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(12));
+        _store.RecordChangeIntent(nonce, view.Device.DeviceId, UserId, packageId, from, to, $"Requested: {doing} {label} ({packageId})");
+
+        var sent = await _changes.SendAsync(source, packageId, verb, fingerprint!, ct).ConfigureAwait(false);
+        switch (sent.Verdict)
+        {
+            case SendVerdict.RefusedByBox:
+                _store.RecordChangeOutcome(nonce, ChangeOutcomeKind.NotMade, from, $"Not changed: the box's own check refused ({sent.Detail}).");
+                return new(ChangeResultKind.NotMade, $"Nothing changed: the box did not match the one Doctor Dudu read. Rescan and try again.", fresh);
+            case SendVerdict.NotSent:
+                _store.RecordChangeOutcome(nonce, ChangeOutcomeKind.NotMade, from, $"Not sent: {sent.Detail}");
+                return new(ChangeResultKind.NotMade, $"Nothing changed: {sent.Detail}", fresh);
+        }
+
+        // Applied or uncertain: read back. A read is never a retry of the change.
+        var after = await inspector.ReadPackageAsync(packageId, UserId, ct).ConfigureAwait(false);
+        var final = UpdateRow(view, after);
+        var now = after.Status == ObservationStatus.Observed ? after.State?.EnabledState : null;
+        if (now == to)
+        {
+            var msg = action == DeviceAction.Disable
+                ? $"Switched off: {label}. Confirmed by reading it back."
+                : $"Switched back on: {label} ({EnabledStateText.Describe(to).ToLowerInvariant()}). Confirmed by reading it back.";
+            _store.RecordChangeOutcome(nonce, ChangeOutcomeKind.Done, now, msg);
+            return new(ChangeResultKind.Done, msg, final);
+        }
+        if (now == from && sent.Verdict == SendVerdict.Uncertain)
+        {
+            _store.RecordChangeOutcome(nonce, ChangeOutcomeKind.NotMade, now, $"Not changed ({sent.Detail}). Confirmed by reading it back.");
+            return new(ChangeResultKind.NotMade, $"Nothing changed ({sent.Detail}).", final);
+        }
+        var unknown = $"UNKNOWN: Doctor Dudu could not confirm whether {label} changed ({sent.Detail}). It will not retry. Rescan to see its state.";
+        _store.RecordChangeOutcome(nonce, ChangeOutcomeKind.Unknown, now, unknown);
+        return new(ChangeResultKind.Unknown, unknown, final);
+    }
+
+    private DeviceView UpdateRow(DeviceView view, PackageRow row)
+    {
+        var rows = view.Snapshot.Packages.Select(r => r.PackageId == row.PackageId ? row : r).ToList();
+        if (!rows.Any(r => r.PackageId == row.PackageId)) rows.Add(row);
+        return Build(view.Device, view.Snapshot with { Packages = rows });
+    }
+}

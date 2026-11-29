@@ -26,24 +26,32 @@ public static class DomainAndKnowledgeTests
         Check.Equal(TransitionVerdict.Denied, TransitionPolicy.Evaluate((EnabledState)9, EnabledState.Default));
     }
 
-    [Test]
-    public static void Every_device_action_is_unavailable_in_G1_with_a_reason()
+    [Test("G3")]
+    public static void Changes_are_offered_only_on_identified_live_boxes_and_never_for_protected_unknown_or_remove()
     {
-        Check.False(BuildCapabilities.DeviceWritesCompiledIn, "writes compiled in");
+        Check.True(BuildCapabilities.DeviceWritesCompiledIn, "writes compiled in");
         var catalogue = Catalogue.LoadEmbeddedSeed();
         var optional = catalogue.Find("com.demo.oem.analytics");
         var state = new PackageObservation("com.demo.oem.analytics", 0, EnabledState.Default, true, true, "1", 1, "t", DateTimeOffset.UnixEpoch);
+        var off = state with { EnabledState = EnabledState.DisabledUser };
+
         foreach (var action in Enum.GetValues<DeviceAction>())
         {
-            var a = ActionGate.For(action, optional, state);
-            Check.False(a.Available, action.ToString());
-            Check.True(a.Reason.Length > 20, "reason given");
+            var demo = ActionGate.For(action, optional, action == DeviceAction.Restore ? off : state, ChangeTarget.Demo);
+            Check.False(demo.Available, "demo " + action);
+            Check.False(ActionGate.For(action, optional, state, ChangeTarget.LiveWithoutIdentity).Available, "tier C " + action);
+            Check.True(demo.Reason.Length > 20, "reason given");
         }
-        Check.Contains("it can only read", ActionGate.For(DeviceAction.Disable, optional, state).Reason);
-        Check.Contains("Protected", ActionGate.For(DeviceAction.Disable, catalogue.Find("com.android.systemui"), state).Reason);
-        Check.Contains("Unknown package", ActionGate.For(DeviceAction.Disable, null, state).Reason);
-        var observeOnly = state with { EnabledState = EnabledState.Disabled };
-        Check.Contains("only lets this tool observe", ActionGate.For(DeviceAction.Disable, optional, observeOnly).Reason);
+        Check.False(ActionGate.For(DeviceAction.Remove, optional, state, ChangeTarget.Live).Available, "remove never");
+        Check.True(ActionGate.For(DeviceAction.Disable, optional, state, ChangeTarget.Live).Available, "optional can be switched off");
+        Check.False(ActionGate.For(DeviceAction.Restore, optional, state, ChangeTarget.Live).Available, "nothing to restore");
+        Check.True(ActionGate.For(DeviceAction.Restore, optional, off, ChangeTarget.Live).Available, "restore what was switched off");
+        Check.True(ActionGate.For(DeviceAction.Restore, null, off, ChangeTarget.Live).Available, "restore is offered even for unknown apps");
+        Check.False(ActionGate.For(DeviceAction.Disable, optional, off, ChangeTarget.Live).Available, "already off");
+        Check.Contains("Protected", ActionGate.For(DeviceAction.Disable, catalogue.Find("com.android.systemui"), state, ChangeTarget.Live).Reason);
+        Check.Contains("Unknown app", ActionGate.For(DeviceAction.Disable, null, state, ChangeTarget.Live).Reason);
+        Check.Contains("only lets this tool observe", ActionGate.For(DeviceAction.Disable, optional, state with { EnabledState = EnabledState.Disabled }, ChangeTarget.Live).Reason);
+        Check.False(ActionGate.For(DeviceAction.Restore, optional, state with { EnabledState = EnabledState.DisabledUntilUsed }, ChangeTarget.Live).Available, "state 4 observe only");
     }
 
     [Test]

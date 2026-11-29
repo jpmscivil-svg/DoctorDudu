@@ -11,7 +11,23 @@ public enum RecordEventKind
     DecisionRecorded,
     DecisionCleared,
     Note,
+    ChangeRequested,
+    ChangeDone,
+    ChangeNotMade,
+    ChangeUnknown,
 }
+
+public enum ChangeOutcomeKind
+{
+    /// <summary>Read back and confirmed.</summary>
+    Done,
+    /// <summary>Confirmed not to have happened (refused by the box's own check, or read back unchanged).</summary>
+    NotMade,
+    /// <summary>Could not be confirmed either way. Never retried automatically.</summary>
+    Unknown,
+}
+
+public sealed record PendingChange(string Nonce, Guid DeviceId, int UserId, string PackageId, EnabledState From, EnabledState To, DateTimeOffset RequestedAt);
 
 public sealed record RecordEvent(long Sequence, Guid DeviceId, DateTimeOffset At, RecordEventKind Kind, string Summary, string? Detail);
 
@@ -24,7 +40,7 @@ public sealed record StoredDecision(Guid DeviceId, int UserId, string PackageId,
 /// </summary>
 public sealed class MedicalRecordStore : IDisposable
 {
-    public const int SchemaVersion = 1;
+    public const int SchemaVersion = 2;
 
     private readonly SqliteDatabase _db;
     private readonly TimeProvider _clock;
@@ -86,6 +102,35 @@ public sealed class MedicalRecordStore : IDisposable
                     WHEN (SELECT open FROM retention_gate) = 0
                     BEGIN SELECT RAISE(ABORT, 'events can only be removed by the retention policy'); END;
                     """);
+                _db.Execute("INSERT INTO schema_version (version) VALUES (1);");
+                current = 1;
+            }
+            if (current is null or 1)
+            {
+                // v2: guarded changes. The intent is written (and synced) before anything is sent to a box.
+                _db.Execute("""
+                    CREATE TABLE change_intents (
+                        nonce TEXT PRIMARY KEY,
+                        device_id TEXT NOT NULL REFERENCES devices(device_id),
+                        user_id INTEGER NOT NULL,
+                        package_id TEXT NOT NULL,
+                        from_state INTEGER NOT NULL,
+                        to_state INTEGER NOT NULL,
+                        requested_at TEXT NOT NULL);
+                    """);
+                _db.Execute("""
+                    CREATE TABLE change_outcomes (
+                        nonce TEXT PRIMARY KEY REFERENCES change_intents(nonce),
+                        outcome TEXT NOT NULL,
+                        observed_state INTEGER,
+                        message TEXT NOT NULL,
+                        recorded_at TEXT NOT NULL);
+                    """);
+                foreach (var t in new[] { "change_intents", "change_outcomes" })
+                {
+                    _db.Execute($"CREATE TRIGGER {t}_no_update BEFORE UPDATE ON {t} BEGIN SELECT RAISE(ABORT, 'change history is append-only'); END;");
+                    _db.Execute($"CREATE TRIGGER {t}_no_delete BEFORE DELETE ON {t} BEGIN SELECT RAISE(ABORT, 'change history is append-only'); END;");
+                }
                 _db.Execute("INSERT INTO schema_version (version) VALUES (?);", SchemaVersion);
             }
             else if (current != SchemaVersion)
@@ -184,6 +229,57 @@ public sealed class MedicalRecordStore : IDisposable
             _db.Execute("UPDATE retention_gate SET open = 0;");
             return (int)(before - after);
         });
+    }
+
+    /// <summary>Records the intent of a change and syncs it to disk before the caller sends anything (WAL + synchronous FULL).</summary>
+    public void RecordChangeIntent(string nonce, Guid deviceId, int userId, string packageId, EnabledState from, EnabledState to, string summary)
+    {
+        PackageId.Require(packageId);
+        _db.InTransaction(() =>
+        {
+            _db.Execute("INSERT INTO change_intents VALUES (?, ?, ?, ?, ?, ?, ?);",
+                nonce, deviceId.ToString("D"), userId, packageId, (int)from, (int)to, Now());
+            Append(deviceId, RecordEventKind.ChangeRequested, summary, nonce);
+            return 0;
+        });
+    }
+
+    public void RecordChangeOutcome(string nonce, ChangeOutcomeKind outcome, EnabledState? observed, string message)
+    {
+        _db.InTransaction(() =>
+        {
+            var device = _db.Scalar("SELECT device_id FROM change_intents WHERE nonce = ?;", nonce) as string
+                ?? throw new StorageException("No such change.");
+            _db.Execute("INSERT INTO change_outcomes VALUES (?, ?, ?, ?, ?);", nonce, outcome.ToString(), observed is null ? null : (int)observed, message, Now());
+            Append(Guid.Parse(device), outcome switch
+            {
+                ChangeOutcomeKind.Done => RecordEventKind.ChangeDone,
+                ChangeOutcomeKind.NotMade => RecordEventKind.ChangeNotMade,
+                _ => RecordEventKind.ChangeUnknown,
+            }, message, nonce);
+            return 0;
+        });
+    }
+
+    /// <summary>Changes whose outcome was never recorded (e.g. the app closed mid-change). Resolved by the next read.</summary>
+    public IReadOnlyList<PendingChange> PendingChanges(Guid deviceId) =>
+        _db.Query("""
+                SELECT i.nonce, i.user_id, i.package_id, i.from_state, i.to_state, i.requested_at FROM change_intents i
+                LEFT JOIN change_outcomes o ON o.nonce = i.nonce WHERE i.device_id = ? AND o.nonce IS NULL ORDER BY i.requested_at;
+                """, deviceId.ToString("D"))
+            .Select(r => new PendingChange((string)r[0]!, deviceId, (int)(long)r[1]!, (string)r[2]!, (EnabledState)(long)r[3]!, (EnabledState)(long)r[4]!,
+                DateTimeOffset.Parse((string)r[5]!, CultureInfo.InvariantCulture)))
+            .ToList();
+
+    /// <summary>The state an app had before Doctor Dudu last switched it off (confirmed changes only), so Restore can put it back exactly.</summary>
+    public EnabledState? StateBeforeSwitchOff(Guid deviceId, int userId, string packageId)
+    {
+        var v = _db.Scalar("""
+            SELECT i.from_state FROM change_intents i JOIN change_outcomes o ON o.nonce = i.nonce
+            WHERE i.device_id = ? AND i.user_id = ? AND i.package_id = ? AND i.to_state = ? AND o.outcome = 'Done'
+            ORDER BY i.requested_at DESC LIMIT 1;
+            """, deviceId.ToString("D"), userId, packageId, (int)EnabledState.DisabledUser);
+        return v is long l ? (EnabledState)l : null;
     }
 
     public void BackupTo(string path) => _db.BackupTo(path);

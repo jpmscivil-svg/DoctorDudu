@@ -2,7 +2,14 @@
 
 **Diagnose. Optimise. Take control.** A Windows desktop "device doctor" for Android TV and Google TV boxes.
 
-> **Status: G2, read-only.** Doctor Dudu can now *read* a real box through Google's adb on your PC. It has no code that can change a box: Disable / Restore / Remove stay switched off until G3 and its own safety tests. The two simulated boxes are still available with `--demo`.
+> **Status: G3, guarded changes.** Doctor Dudu reads a real box through Google's adb on your PC and can **switch apps off and back on**, only after you confirm, and always reversibly. It never removes apps and never touches protected parts. The two simulated boxes are still available with `--demo` (they can never be changed).
+
+### How a change is made (G3)
+1. Policy: only apps with evidence that are not protected; switching back on is always offered for apps you switched off.
+2. Fresh reads of the app's state and the firmware; a mismatch blocks the change.
+3. The intent is written to the medical record and synced to disk before anything is sent.
+4. One fixed command (in `Device.Write`, the only module with change commands). On the box it recomputes the identity digest and checks the firmware; if either differs it changes nothing.
+5. Read-back confirms the result. Anything uncertain is recorded as UNKNOWN and never retried; an interrupted change is resolved by the next scan.
 
 No licence: all rights reserved. See [NOTICE.md](NOTICE.md).
 
@@ -61,6 +68,7 @@ git config core.hooksPath .githooks
 | `Evidence.Fetch` | Allowlist, URL and address rules; disabled fetcher |
 | `Application` | Workflows |
 | `Simulation` | The two demo boxes (used only with `--demo`) |
+| `Device.Write` | The only change commands: one guarded template for switch off / switch on (`disable-user`, `enable`, `default-state`) |
 | `Transport.Live` | The only network code: talks to adb on this PC (127.0.0.1:5037) using listing, connect (home-network addresses only) and registered reads |
 | `Presentation` | View models (OS-independent) |
 | `Desktop` | WPF views |

@@ -58,6 +58,24 @@ public sealed partial record ShellCommand
 
     public const string IdentityPrefix = "DoctorDudu/identity/v2";
 
+    /// <summary>
+    /// For the write module only: a command whose exact text was already matched against that module's own
+    /// fixed template. Not reachable from read code (internal, visible to DoctorDudu.Device.Write).
+    /// </summary>
+    internal static ShellCommand FromVerifiedTemplate(string templateId, string text, Func<string, bool> templateMatches)
+    {
+        if (string.IsNullOrEmpty(text) || text.Length > MaxLength || !templateMatches(text) || text.Contains('\n') || text.Contains('\0'))
+            throw new ArgumentException("Command does not match its template.", nameof(text));
+        return new ShellCommand(templateId, text, verified: true);
+    }
+
+    private ShellCommand(string templateId, string text, bool verified)
+    {
+        _ = verified;
+        TemplateId = templateId;
+        Text = text;
+    }
+
     public static bool IsAcceptable(string? text) => IsSafe(text) || (text is not null && IdentityDigestPattern().IsMatch(text));
 
     [GeneratedRegex(@"\Aprintf %s ""DoctorDudu/identity/v2\|user=(?<u>0|[1-9][0-9]{0,3})\|salt=(?<salt>[0-9a-f]{64})\|id=\$\(settings get --user \k<u> secure android_id\)"" \| sha256sum\z", RegexOptions.CultureInvariant)]

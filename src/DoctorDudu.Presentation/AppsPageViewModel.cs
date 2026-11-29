@@ -4,7 +4,7 @@ using DoctorDudu.Domain;
 
 namespace DoctorDudu.Presentation;
 
-public enum AppFilter { NeedsDecision, All, Candidates, Investigate, Kept, MarkedInvestigate, System, InstalledByYou, Unreadable }
+public enum AppFilter { NeedsDecision, All, Candidates, Investigate, Kept, MarkedInvestigate, SwitchedOff, System, InstalledByYou, Unreadable }
 
 public sealed class FilterOption(AppFilter filter, string label) : ObservableObject
 {
@@ -16,9 +16,12 @@ public sealed class FilterOption(AppFilter filter, string label) : ObservableObj
 
 public sealed class AppDetailViewModel : ObservableObject
 {
-    public AppDetailViewModel(AppRowViewModel row, Action<OwnerDecision> decide, Action investigate)
+    private readonly Action<DeviceAction> _change;
+
+    public AppDetailViewModel(AppRowViewModel row, Action<OwnerDecision> decide, Action investigate, Action<DeviceAction>? change = null)
     {
         Row = row;
+        _change = change ?? (_ => { });
         KeepCommand = new RelayCommand(() => decide(OwnerDecision.Keep));
         MarkInvestigateCommand = new RelayCommand(() => decide(OwnerDecision.Investigate));
         ClearDecisionCommand = new RelayCommand(() => decide(OwnerDecision.None));
@@ -52,14 +55,15 @@ public sealed class AppDetailViewModel : ObservableObject
     public bool HasDependencies => Dependencies.Count > 0;
 
     public IReadOnlyList<ActionRow> Actions => Item.Actions
-        .Select(a => new ActionRow(a.Action switch { DeviceAction.Disable => "Disable", DeviceAction.Restore => "Restore", _ => "Remove" }, a.Reason))
+        .Select(a => new ActionRow(
+            a.Action switch { DeviceAction.Disable => "Switch off", DeviceAction.Restore => "Switch on", _ => "Remove" },
+            a.Reason, a.Available, new RelayCommand(() => { if (a.Available) _change(a.Action); })))
         .ToList();
 
     public RelayCommand KeepCommand { get; }
     public RelayCommand MarkInvestigateCommand { get; }
     public RelayCommand ClearDecisionCommand { get; }
     public RelayCommand OpenInvestigationCommand { get; }
-    public UnavailableCommand DeviceActionCommand => UnavailableCommand.Instance;
 }
 
 public sealed class AppsPageViewModel : PageViewModel
@@ -71,11 +75,13 @@ public sealed class AppsPageViewModel : PageViewModel
     private AppDetailViewModel? _detail;
     private readonly Action<AppRowViewModel, OwnerDecision> _decide;
     private readonly Action<AppRowViewModel> _investigate;
+    private readonly Action<AppRowViewModel, DeviceAction> _change;
 
-    public AppsPageViewModel(Action<AppRowViewModel, OwnerDecision> decide, Action<AppRowViewModel> investigate)
+    public AppsPageViewModel(Action<AppRowViewModel, OwnerDecision> decide, Action<AppRowViewModel> investigate, Action<AppRowViewModel, DeviceAction>? change = null)
     {
         _decide = decide;
         _investigate = investigate;
+        _change = change ?? ((_, _) => { });
         Filters =
         [
             new(AppFilter.NeedsDecision, "Needs your decision"),
@@ -84,6 +90,7 @@ public sealed class AppsPageViewModel : PageViewModel
             new(AppFilter.Investigate, "Suggested: investigate"),
             new(AppFilter.Kept, "You chose Keep"),
             new(AppFilter.MarkedInvestigate, "You chose Investigate"),
+            new(AppFilter.SwitchedOff, "Switched off"),
             new(AppFilter.System, "System"),
             new(AppFilter.InstalledByYou, "Installed by you"),
             new(AppFilter.Unreadable, "Could not be read"),
@@ -92,7 +99,7 @@ public sealed class AppsPageViewModel : PageViewModel
     }
 
     public override string Title => "Apps & Services";
-    public override string Subtitle => "Everything this device lets Doctor Dudu see. Keep and Investigate are your notes; they never change the device.";
+    public override string Subtitle => "Keep and Investigate are your notes. Switch off and Switch on change the box, only after you confirm, and can always be undone.";
 
     public ObservableCollection<FilterOption> Filters { get; }
     public ObservableCollection<AppRowViewModel> Rows { get; } = [];
@@ -115,7 +122,7 @@ public sealed class AppsPageViewModel : PageViewModel
         set
         {
             if (!Set(ref _selected, value)) return;
-            Detail = value is null ? null : new AppDetailViewModel(value, d => _decide(value, d), () => _investigate(value));
+            Detail = value is null ? null : new AppDetailViewModel(value, d => _decide(value, d), () => _investigate(value), a => _change(value, a));
         }
     }
 
@@ -146,6 +153,7 @@ public sealed class AppsPageViewModel : PageViewModel
         AppFilter.Candidates => r.Item.Recommendation.Suggestion == SuggestedDecision.DisableCandidate,
         AppFilter.Investigate => r.Item.Recommendation.Suggestion == SuggestedDecision.Investigate,
         AppFilter.Kept => r.Item.Decision == OwnerDecision.Keep,
+        AppFilter.SwitchedOff => r.Item.State?.EnabledState == EnabledState.DisabledUser,
         AppFilter.MarkedInvestigate => r.Item.Decision == OwnerDecision.Investigate,
         AppFilter.System => r.Item.State?.IsSystem == true,
         AppFilter.InstalledByYou => r.Item.State?.IsSystem == false,

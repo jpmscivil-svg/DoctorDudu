@@ -5,6 +5,7 @@ using DoctorDudu.Domain;
 using DoctorDudu.Evidence.Fetch;
 using DoctorDudu.Knowledge;
 using DoctorDudu.Storage;
+using DoctorDudu.Transport.Adb;
 
 namespace DoctorDudu.Application;
 
@@ -40,7 +41,7 @@ public sealed record DeviceView(
     string IdentityExplanation);
 
 /// <summary>Application workflows: scan (read-only), recommend, record owner decisions, show history.</summary>
-public sealed class Workspace : IDisposable
+public sealed partial class Workspace : IDisposable
 {
     public const int UserId = 0;
 
@@ -56,8 +57,11 @@ public sealed class Workspace : IDisposable
     public FetchSettings FetchSettings { get; } = FetchSettings.Default;
     public Catalogue Catalogue => _catalogue;
 
-    public Workspace(IReadOnlyList<IDeviceSource> sources, string databasePath, TimeProvider clock, Catalogue? catalogue = null)
+    private readonly IChangeSender? _changes;
+
+    public Workspace(IReadOnlyList<IDeviceSource> sources, string databasePath, TimeProvider clock, Catalogue? catalogue = null, IChangeSender? changes = null)
     {
+        _changes = changes;
         _sources = sources;
         _clock = clock;
         _store = new MedicalRecordStore(databasePath, clock);
@@ -98,6 +102,7 @@ public sealed class Workspace : IDisposable
             snap.Model.Value ?? "Unknown", snap.SerialIsPlaceholder, tier, firmware, source.Connection, source.IsSimulated);
 
         _store.EnsureDevice(record);
+        ResolvePending(record.DeviceId, snap);
         var unresolved = snap.Packages.Count(p => p.Status != ObservationStatus.Observed);
         _store.RecordSnapshot(deviceId, firmware, snap.Packages.Count, unresolved);
 
@@ -116,7 +121,7 @@ public sealed class Workspace : IDisposable
             var entry = _catalogue.Find(row.PackageId);
             var rec = _recommender.Recommend(row.PackageId, row.State, record.Model, record.Firmware.BuildFingerprint, installed);
             var decision = decisions.TryGetValue(row.PackageId, out var d) ? d.Decision : OwnerDecision.None;
-            var actions = Enum.GetValues<DeviceAction>().Select(a => ActionGate.For(a, entry, row.State)).ToList();
+            var actions = Enum.GetValues<DeviceAction>().Select(a => ActionGate.For(a, entry, row.State, TargetFor(record))).ToList();
             return new AppItem(row.PackageId, entry?.Label ?? row.PackageId, row.Status, row.Problem, row.State, entry, rec, decision, actions,
                 record.Model, record.Firmware.BuildFingerprint);
         }).ToList();
@@ -130,6 +135,11 @@ public sealed class Workspace : IDisposable
         return new DeviceView(record, snap, apps, identity);
     }
 
+    private ChangeTarget TargetFor(DeviceRecord record) =>
+        record.IsSimulated || _changes is null ? ChangeTarget.Demo
+        : record.Tier == IdentityTier.C ? ChangeTarget.LiveWithoutIdentity
+        : ChangeTarget.Live;
+
     public void SetDecision(Guid deviceId, string packageId, OwnerDecision decision) =>
         _store.SetDecision(deviceId, UserId, packageId, decision);
 
@@ -140,4 +150,15 @@ public sealed class Workspace : IDisposable
     public Task<FetchResult> PreviewFetchAsync(string url, CancellationToken ct) => _fetcher.FetchAsync(url, ct);
 
     public void Dispose() => _store.Dispose();
+
+    private void ResolvePending(Guid deviceId, DeviceSnapshot snap)
+    {
+        foreach (var p in _store.PendingChanges(deviceId))
+        {
+            var row = snap.Packages.FirstOrDefault(r => r.PackageId == p.PackageId);
+            var now = row?.State?.EnabledState;
+            if (now == p.To) _store.RecordChangeOutcome(p.Nonce, ChangeOutcomeKind.Done, now, $"Confirmed on a later read: {p.PackageId} is {EnabledStateText.Describe(now.Value).ToLowerInvariant()}.");
+            else if (now == p.From) _store.RecordChangeOutcome(p.Nonce, ChangeOutcomeKind.NotMade, now, $"Confirmed on a later read: {p.PackageId} did not change.");
+        }
+    }
 }

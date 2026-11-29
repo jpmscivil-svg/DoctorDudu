@@ -74,10 +74,12 @@ public static partial class XamlStaticTests
     }
 
     [Test("UI-static")]
-    public static void Device_change_buttons_are_hard_disabled_in_xaml()
+    public static void Device_change_buttons_follow_the_action_gate_in_xaml()
     {
         var text = File.ReadAllText(Path.Combine(Desktop(), "Views", "Pages.xaml"));
-        Check.Contains("Content=\"{Binding Name}\" IsEnabled=\"False\"", text, "Disable/Restore/Remove buttons");
-        Check.Contains("Content=\"Add device\" IsEnabled=\"False\"", text, "Add real device button");
+        Check.Contains("Content=\"{Binding Name}\" IsEnabled=\"{Binding IsAvailable}\" Command=\"{Binding Command}\"", text, "change buttons bound to the gate");
+        Check.Contains("Content=\"Add device\" IsEnabled=\"False\"", text, "demo add-device button");
+        var app = File.ReadAllText(Path.Combine(Desktop(), "App.xaml.cs"));
+        Check.Contains("MessageBoxResult.No) == MessageBoxResult.Yes", app, "confirmation defaults to No");
     }
 }

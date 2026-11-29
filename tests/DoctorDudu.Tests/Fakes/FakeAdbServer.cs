@@ -1,5 +1,6 @@
 using System.Text;
 using DoctorDudu.Android.Read;
+using DoctorDudu.Domain;
 using DoctorDudu.Simulation;
 using DoctorDudu.Transport.Adb;
 
@@ -17,6 +18,10 @@ public enum FakeFault
     WrongPacketId,
     OversizeLength,
     HangAfterStdout,
+    /// <summary>Applies a guarded change, then drops the connection before replying.</summary>
+    DropAfterChange,
+    /// <summary>Drops the connection before applying a guarded change.</summary>
+    DropBeforeChange,
 }
 
 /// <summary>
@@ -50,6 +55,7 @@ public sealed class FakeAdbServer
     public List<string> ServiceLog { get; } = [];
     public List<string> RefusedDeviceCommands { get; } = [];
     public List<string> ConnectRequests { get; } = [];
+    public List<string> ChangeCommands { get; } = [];
     public string ConnectReply { get; set; } = "connected to box";
     public bool FragmentWrites { get; set; }
 
@@ -173,6 +179,16 @@ public sealed class FakeAdbServer
             const string prefix = "shell,v2,raw:";
             if (!service.StartsWith(prefix, StringComparison.Ordinal)) { await Fail(server, "unsupported service"); return; }
             var text = service[prefix.Length..];
+            if (DoctorDudu.Device.Write.GuardedCommand.Matches(text))
+            {
+                lock (_gate) ChangeCommands.Add(text);
+                await server.WriteAsync(Encoding.ASCII.GetBytes("OKAY"));
+                if (Fault == FakeFault.DropBeforeChange) { server.Dispose(); return; }
+                var reply = ApplyGuardedChange(transport, text);
+                if (Fault == FakeFault.DropAfterChange) { server.Dispose(); return; }
+                await WriteShellAsync(server, reply);
+                return;
+            }
             if (!ReadRegistry.TryRecogniseText(text, out var request))
             {
                 lock (_gate) RefusedDeviceCommands.Add(text);
@@ -196,6 +212,33 @@ public sealed class FakeAdbServer
         await s.WriteAsync(Encoding.ASCII.GetBytes(body.Length.ToString("x4", System.Globalization.CultureInfo.InvariantCulture)));
         await s.WriteAsync(body);
         s.Dispose();
+    }
+
+    /// <summary>Emulates the on-box guard: recompute the identity digest and compare firmware, then change one package.</summary>
+    private ReadOutput ApplyGuardedChange(FakeTransport transport, string text)
+    {
+        var m = System.Text.RegularExpressions.Regex.Match(text,
+            @"salt=(?<salt>[0-9a-f]{64})\|.*\$\{d%% \*\}"" = ""(?<digest>[0-9a-f]{64})"" \] && \[ ""\$\(getprop ro\.build\.fingerprint\)"" = ""(?<fp>[^""]+)"" \]; then pm (?<verb>[a-z-]+) --user (?<u>\d+) (?<pkg>[A-Za-z0-9_.]+);");
+        if (!m.Success) return new ReadOutput(ShellOutcome.Exited, "", "sh: syntax error\n", 2, null);
+        lock (_gate)
+        {
+            var d = transport.Device;
+            var preimage = ShellCommand.IdentityPreimage(m.Groups["salt"].Value, int.Parse(m.Groups["u"].Value, System.Globalization.CultureInfo.InvariantCulture), SyntheticOutput.SyntheticAndroidId(d));
+            var digest = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(preimage)));
+            if (digest != m.Groups["digest"].Value || d.Fingerprint != m.Groups["fp"].Value)
+                return new ReadOutput(ShellOutcome.Exited, "DD_GUARD_MISMATCH\n", "", 3, null);
+            var pkg = m.Groups["pkg"].Value;
+            var (state, word) = m.Groups["verb"].Value switch
+            {
+                "disable-user" => (EnabledState.DisabledUser, "disabled-user"),
+                "enable" => (EnabledState.Enabled, "enabled"),
+                _ => (EnabledState.Default, "default"),
+            };
+            if (!d.Packages.Any(p => p.PackageId == pkg))
+                return new ReadOutput(ShellOutcome.Exited, "", $"Unknown package: {pkg}\n", 1, null);
+            transport.Device = d with { Packages = d.Packages.Select(p => p.PackageId == pkg ? p with { State = state } : p).ToList() };
+            return new ReadOutput(ShellOutcome.Exited, $"Package {pkg} new state: {word}\n", "", 0, null);
+        }
     }
 
     private async Task WriteShellAsync(PipeEnd s, ReadOutput output)

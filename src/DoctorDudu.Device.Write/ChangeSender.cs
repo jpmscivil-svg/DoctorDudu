@@ -1,0 +1,55 @@
+using System.Text;
+using DoctorDudu.Application;
+using DoctorDudu.Transport.Adb;
+using DoctorDudu.Transport.Live;
+
+namespace DoctorDudu.Device.Write;
+
+/// <summary>Sends one guarded change to one live box over a fresh connection. Never retries, never chains commands.</summary>
+public sealed class ChangeSender(ReadLog? log = null) : IChangeSender
+{
+    private static readonly ShellLimits Limits = new(64 * 1024, TimeSpan.FromSeconds(30));
+
+    public async Task<SendResult> SendAsync(IDeviceSource source, string packageId, ChangeVerb verb, string expectedBuildFingerprint, CancellationToken ct)
+    {
+        if (source is not LiveDeviceSource live || live.Client is null || live.SaltHex is null)
+            return new(SendVerdict.NotSent, "this box cannot be changed");
+        if (live.DeviceDigestHex is null)
+            return new(SendVerdict.NotSent, "this box has no confirmed identity");
+
+        ShellCommand command;
+        try
+        {
+            command = GuardedCommand.Build(live.SaltHex, live.DeviceDigestHex, expectedBuildFingerprint, verb, packageId);
+        }
+        catch (ArgumentException ex)
+        {
+            return new(SendVerdict.NotSent, ex.Message);
+        }
+
+        ShellResult r;
+        try
+        {
+            r = await live.Client.ShellAsync(live.TransportId, command, Limits, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is IOException or System.Net.Sockets.SocketException or AdbProtocolException)
+        {
+            // The connection or transport selection failed. Without a selected transport the command cannot have run,
+            // but a failure mid-stream could follow a send; treat it as uncertain and let the read-back decide.
+            return new(SendVerdict.Uncertain, "connection problem: " + ex.Message);
+        }
+        log?.RecordChange(live.TransportId, packageId, GuardedCommand.VerbText(verb), r);
+
+        var stdout = Encoding.UTF8.GetString(r.Stdout).Replace("\r", "", StringComparison.Ordinal).Trim();
+        if (r.Outcome == ShellOutcome.ProtocolError && r.Error is not null && r.Error.StartsWith("Device not available", StringComparison.Ordinal))
+            return new(SendVerdict.NotSent, "the box was not available");
+        if (r.Outcome != ShellOutcome.Exited)
+            return new(SendVerdict.Uncertain, r.Error ?? r.Outcome.ToString());
+        if (r.ExitCode == 3 && stdout == GuardedCommand.RefusedMarker)
+            return new(SendVerdict.RefusedByBox, "identity or firmware did not match");
+        var expected = $"Package {packageId} new state: {GuardedCommand.ExpectedStateText(verb)}";
+        if (r.ExitCode == 0 && stdout == expected)
+            return new(SendVerdict.Applied, "reported " + GuardedCommand.ExpectedStateText(verb));
+        return new(SendVerdict.Uncertain, $"unexpected reply (exit {r.ExitCode?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "-"})");
+    }
+}

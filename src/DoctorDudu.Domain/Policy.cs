@@ -40,10 +40,10 @@ public static class TransitionPolicy
 /// <summary>What this build is capable of. G1 is simulation-only: no device changes exist in the binary.</summary>
 public static class BuildCapabilities
 {
-    public const bool DeviceWritesCompiledIn = false;
+    public const bool DeviceWritesCompiledIn = true;
     public const bool LiveTransportCompiledIn = true;
     public const bool WebFetchCompiledIn = false;
-    public const string Stage = "G2 read-only";
+    public const string Stage = "G3 guarded changes";
 }
 
 public enum DeviceAction
@@ -55,34 +55,58 @@ public enum DeviceAction
 
 public sealed record ActionAvailability(DeviceAction Action, bool Available, string Reason);
 
-/// <summary>Explains, in plain English, why a device-changing action cannot be used.</summary>
+/// <summary>Where a change would happen. Only a live box with a stable identity can be changed.</summary>
+public enum ChangeTarget
+{
+    /// <summary>A simulated demo box: changes are never possible.</summary>
+    Demo,
+    /// <summary>A real box whose identity cannot be confirmed (tier C): changes are blocked.</summary>
+    LiveWithoutIdentity,
+    /// <summary>A real box with a confirmed identity: guarded changes are possible.</summary>
+    Live,
+}
+
+/// <summary>Decides, with a plain-English reason, whether a device-changing action may be offered.</summary>
 public static class ActionGate
 {
-    public static ActionAvailability For(DeviceAction action, CatalogueEntry? entry, PackageObservation? state)
+    public static ActionAvailability For(DeviceAction action, CatalogueEntry? entry, PackageObservation? state, ChangeTarget target = ChangeTarget.Demo)
     {
-        // Policy reasons first: they will still apply once writes exist.
         if (action == DeviceAction.Remove)
             return new(action, false, "Removing apps is not part of version 1. It needs its own safety gate because app data cannot be restored.");
 
-        if (entry is null)
-            return new(action, false, "Unknown package: there is no evidence about what it does, so changes are blocked. Use Investigate.");
+        if (target == ChangeTarget.Demo)
+            return new(action, false, "Demo box: nothing here is real, so it cannot be changed.");
+        if (target == ChangeTarget.LiveWithoutIdentity)
+            return new(action, false, "Doctor Dudu cannot confirm this box's identity (tier C), so changes are blocked.");
 
-        if (entry.Protected || entry.Risk == RiskTier.Critical)
-            return new(action, false, "Protected: this package is needed for the device to work.");
+        if (state is null)
+            return new(action, false, "The app's current state could not be read. Rescan first.");
 
-        if (state is not null)
+        if (action == DeviceAction.Restore)
         {
-            var target = action == DeviceAction.Disable ? EnabledState.DisabledUser : EnabledState.Default;
-            var verdict = TransitionPolicy.Evaluate(state.EnabledState, target);
-            if (verdict == TransitionVerdict.ObserveOnly)
-                return new(action, false, $"Current state is \"{EnabledStateText.Describe(state.EnabledState)}\". Android only lets this tool observe that state, not change it.");
-            if (action == DeviceAction.Restore && state.EnabledState != EnabledState.DisabledUser)
-                return new(action, false, "Nothing to restore: the package is not disabled by you.");
-            if (action == DeviceAction.Disable && state.EnabledState == EnabledState.DisabledUser)
-                return new(action, false, "Already disabled.");
+            // Switching back on is the safe direction, so it is offered for any app you switched off, known or not.
+            if (state.EnabledState != EnabledState.DisabledUser)
+                return new(action, false, TransitionPolicy.Evaluate(state.EnabledState, EnabledState.Default) == TransitionVerdict.ObserveOnly
+                    ? $"Current state is \"{EnabledStateText.Describe(state.EnabledState)}\". Android only lets this tool observe that state, not change it."
+                    : "Nothing to switch back on: the app is not switched off.");
+            return new(action, true, "Switches the app back on, restoring its state from before Doctor Dudu switched it off.");
         }
 
-        // Build reason last: true for every package in G1.
-        return new(action, false, "Changes are switched off in this build: it can only read. Real changes need the G3 safety tests to pass first.");
+        if (entry is null)
+            return new(action, false, "Unknown app: there is no evidence about what it does, so switching it off is blocked. Use Investigate.");
+        if (entry.Protected || entry.Risk == RiskTier.Critical)
+            return new(action, false, "Protected: this app is needed for the box to work.");
+        if (entry.Risk == RiskTier.Unknown)
+            return new(action, false, "Its risk is not established yet, so switching it off is blocked. Use Investigate.");
+        var verdict = TransitionPolicy.Evaluate(state.EnabledState, EnabledState.DisabledUser);
+        if (verdict == TransitionVerdict.ObserveOnly)
+            return new(action, false, $"Current state is \"{EnabledStateText.Describe(state.EnabledState)}\". Android only lets this tool observe that state, not change it.");
+        if (state.EnabledState == EnabledState.DisabledUser)
+            return new(action, false, "Already switched off.");
+        if (verdict != TransitionVerdict.Allowed)
+            return new(action, false, "This change is not one Doctor Dudu allows.");
+        return new(action, true, entry.Risk == RiskTier.Caution
+            ? "Possible, but you would lose a feature: " + entry.WhatYouLose
+            : "Switches the app off. Nothing is deleted, and you can switch it back on at any time.");
     }
 }

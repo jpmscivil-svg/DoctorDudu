@@ -47,7 +47,10 @@ public sealed class DeviceCardViewModel(Guid id, string alias, bool simulated = 
     }
 }
 
-public sealed record ActionRow(string Name, string Reason);
+public sealed record ActionRow(string Name, string Reason, bool IsAvailable, RelayCommand Command);
+
+/// <summary>What the owner is asked before a change. The default answer is No.</summary>
+public sealed record ChangeConfirmation(string Title, string Message, bool IsCaution);
 
 public sealed record EvidenceRow(string Claim, string Scope, string Source, string Provenance);
 

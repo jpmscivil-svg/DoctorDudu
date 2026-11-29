@@ -27,6 +27,15 @@
           "DoctorDudu.Storage": "[0.1.0-g1, )"
         }
       },
+      "doctordudu.device.write": {
+        "type": "Project",
+        "dependencies": {
+          "DoctorDudu.Application": "[0.1.0-g1, )",
+          "DoctorDudu.Domain": "[0.1.0-g1, )",
+          "DoctorDudu.Transport.Adb": "[0.1.0-g1, )",
+          "DoctorDudu.Transport.Live": "[0.1.0-g1, )"
+        }
+      },
       "doctordudu.domain": {
         "type": "Project"
       },

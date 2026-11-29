@@ -5,6 +5,7 @@
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="DoctorDudu.Tests" />
+    <InternalsVisibleTo Include="DoctorDudu.Device.Write" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\DoctorDudu.Domain\DoctorDudu.Domain.csproj" />

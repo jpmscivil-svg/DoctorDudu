@@ -1,0 +1,257 @@
+using System.Security.Cryptography;
+using System.Text;
+using DoctorDudu.Application;
+using DoctorDudu.Device.Write;
+using DoctorDudu.Domain;
+using DoctorDudu.Simulation;
+using DoctorDudu.Storage;
+using DoctorDudu.Tests.Fakes;
+using DoctorDudu.Transport.Adb;
+using DoctorDudu.Transport.Live;
+
+namespace DoctorDudu.Tests;
+
+/// <summary>G3 guarded changes, end to end against the fake adb server (real framing, on-box guard emulated).</summary>
+public static class WriteTests
+{
+    private sealed class Rig : IDisposable
+    {
+        public FakeAdbServer Server { get; } = new();
+        public TempDir Dir { get; } = new();
+        public Workspace Ws { get; private set; } = null!;
+        public DeviceView View { get; set; } = null!;
+        public long TransportId { get; private set; }
+
+        public static async Task<Rig> StartAsync(IChangeSender? sender = null, SimulatedDevice? device = null)
+        {
+            var rig = new Rig();
+            rig.TransportId = rig.Server.Attach(device ?? DemoFleet.CreateBoxA(), "127.0.0.1:5555");
+            var client = new AdbHostClient(_ => ValueTask.FromResult(rig.Server.Connect()));
+            var secret = InstallationSecret.ForTests(SHA512.HashData(Encoding.UTF8.GetBytes("g3-tests")));
+            var found = await new LiveDiscovery(client, secret).DiscoverAsync(CancellationToken.None);
+            rig.Ws = new Workspace(found.Sources, rig.Dir.File("live.db"), TimeProvider.System, null, sender ?? new ChangeSender());
+            rig.View = await rig.Ws.ScanAsync(found.Sources[0].DeviceId, CancellationToken.None);
+            return rig;
+        }
+
+        public EnabledState DeviceState(string pkg) => Server.Transport(TransportId).Device.Packages.Single(p => p.PackageId == pkg).State;
+
+        public async Task<ChangeResult> Do(string pkg, DeviceAction action)
+        {
+            var r = await Ws.ApplyChangeAsync(View, pkg, action, CancellationToken.None);
+            View = r.View;
+            return r;
+        }
+
+        public void Dispose() { Ws.Dispose(); Dir.Dispose(); }
+    }
+
+    private static string Hex(string seed) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(seed)));
+
+    [Test("G3")]
+    public static void Guarded_command_is_one_exact_template_and_rejects_injection()
+    {
+        var fp = "doctordudu/ddbox/ddbox:9/PI.DEMO.A/0001:user/release-keys";
+        var cmd = GuardedCommand.Build(Hex("s"), Hex("d"), fp, ChangeVerb.SwitchOff, "com.demo.oem.analytics");
+        Check.True(GuardedCommand.Matches(cmd.Text), "matches its own pattern");
+        Check.Contains("then pm disable-user --user 0 com.demo.oem.analytics; else echo DD_GUARD_MISMATCH; exit 3; fi", cmd.Text);
+        Check.False(ShellCommand.IsAcceptable(cmd.Text), "not acceptable as a read");
+        Check.False(DoctorDudu.Android.Read.ReadRegistry.TryRecogniseText(cmd.Text, out _), "not a registered read");
+
+        Check.Throws<ArgumentException>(() => GuardedCommand.Build(Hex("s"), Hex("d"), fp, ChangeVerb.SwitchOff, "com.demo.a;reboot"), "package injection");
+        Check.Throws<ArgumentException>(() => GuardedCommand.Build(Hex("s"), Hex("d"), fp + "\" ; reboot ; \"", ChangeVerb.SwitchOff, "com.demo.a"), "fingerprint injection");
+        Check.Throws<ArgumentException>(() => GuardedCommand.Build(Hex("s").ToUpperInvariant(), Hex("d"), fp, ChangeVerb.SwitchOff, "com.demo.a"), "salt");
+        Check.Throws<ArgumentException>(() => GuardedCommand.Build(Hex("s"), "$(id)", fp, ChangeVerb.SwitchOff, "com.demo.a"), "digest");
+
+        foreach (var bad in new[]
+        {
+            cmd.Text + "; reboot",
+            cmd.Text.Replace("disable-user", "disable", StringComparison.Ordinal),
+            cmd.Text.Replace("disable-user", "uninstall", StringComparison.Ordinal),
+            cmd.Text.Replace("disable-user", "clear", StringComparison.Ordinal),
+            cmd.Text.Replace("disable-user --user 0", "disable-user --user 10", StringComparison.Ordinal),
+            cmd.Text.Replace("else echo DD_GUARD_MISMATCH; exit 3;", "else", StringComparison.Ordinal),
+            cmd.Text.Replace("\" ] && [", "\" ] || [", StringComparison.Ordinal),
+        })
+            Check.False(GuardedCommand.Matches(bad), "matched: " + bad);
+    }
+
+    [Test("G3")]
+    public static async Task Switch_off_then_back_on_restores_the_exact_original_state_with_one_command_each()
+    {
+        using var rig = await Rig.StartAsync();
+        Check.Equal(EnabledState.Enabled, rig.DeviceState("com.example.demo.weatherwidget"), "explicitly enabled before");
+
+        var off = await rig.Do("com.demo.oem.analytics", DeviceAction.Disable);
+        Check.Equal(ChangeResultKind.Done, off.Kind, off.Message);
+        Check.Equal(EnabledState.DisabledUser, rig.DeviceState("com.demo.oem.analytics"));
+        Check.Equal(EnabledState.DisabledUser, rig.View.Apps.Single(a => a.PackageId == "com.demo.oem.analytics").State!.EnabledState, "view updated from read-back");
+
+        var on = await rig.Do("com.demo.oem.analytics", DeviceAction.Restore);
+        Check.Equal(ChangeResultKind.Done, on.Kind, on.Message);
+        Check.Equal(EnabledState.Default, rig.DeviceState("com.demo.oem.analytics"), "default restored, not 'enabled'");
+        Check.Equal(2, rig.Server.ChangeCommands.Count, "exactly one command per change");
+
+        var kinds = rig.Ws.Timeline(rig.View.Device.DeviceId).Select(e => e.Kind).Reverse().ToList();
+        var first = kinds.IndexOf(RecordEventKind.ChangeRequested);
+        Check.True(first >= 0 && kinds.IndexOf(RecordEventKind.ChangeDone) > first, "intent before outcome");
+        Check.Equal(2, kinds.Count(k => k == RecordEventKind.ChangeDone));
+    }
+
+    private sealed class SpySender(Func<Task> atSend, IChangeSender inner) : IChangeSender
+    {
+        public async Task<SendResult> SendAsync(IDeviceSource source, string packageId, ChangeVerb verb, string fp, CancellationToken ct)
+        {
+            await atSend();
+            return await inner.SendAsync(source, packageId, verb, fp, ct);
+        }
+    }
+
+    [Test("G3")]
+    public static async Task The_intent_is_durably_recorded_before_anything_is_sent()
+    {
+        Rig? rig = null;
+        var seen = false;
+        rig = await Rig.StartAsync(new SpySender(() =>
+        {
+            // Open the record from a separate connection: the intent must already be on disk.
+            using var other = new MedicalRecordStore(rig!.Dir.File("live.db"), TimeProvider.System);
+            seen = other.PendingChanges(rig.View.Device.DeviceId).Any(p => p.PackageId == "com.demo.oem.analytics" && p.To == EnabledState.DisabledUser);
+            return Task.CompletedTask;
+        }, new ChangeSender()));
+        using (rig)
+        {
+            var r = await rig.Do("com.demo.oem.analytics", DeviceAction.Disable);
+            Check.Equal(ChangeResultKind.Done, r.Kind, r.Message);
+            Check.True(seen, "intent visible to another connection at send time");
+        }
+    }
+
+    [Test("G3")]
+    public static async Task A_different_box_behind_the_same_connection_is_refused_by_the_box_itself()
+    {
+        using var rig = await Rig.StartAsync();
+        rig.Server.ReplaceDeviceBehindTransport(rig.TransportId, DemoFleet.CreateBoxA() with { IdentitySeed = "another-box-same-model" });
+        var r = await rig.Do("com.demo.oem.analytics", DeviceAction.Disable);
+        Check.Equal(ChangeResultKind.NotMade, r.Kind, r.Message);
+        Check.Equal(EnabledState.Default, rig.DeviceState("com.demo.oem.analytics"), "unchanged");
+        Check.Equal(1, rig.Server.ChangeCommands.Count, "sent once, refused on the box, not retried");
+    }
+
+    [Test("G3")]
+    public static async Task Changed_firmware_blocks_before_anything_is_sent()
+    {
+        using var rig = await Rig.StartAsync();
+        rig.Server.ReplaceDeviceBehindTransport(rig.TransportId, rig.Server.Transport(rig.TransportId).Device with { Fingerprint = "doctordudu/ddbox/ddbox:9/PI.DEMO.A/0002:user/release-keys" });
+        var r = await rig.Do("com.demo.oem.analytics", DeviceAction.Disable);
+        Check.Equal(ChangeResultKind.Blocked, r.Kind, r.Message);
+        Check.Contains("firmware", r.Message);
+        Check.Equal(0, rig.Server.ChangeCommands.Count, "nothing sent");
+    }
+
+    [Test("G3")]
+    public static async Task Protected_unknown_and_remove_are_blocked_without_sending()
+    {
+        using var rig = await Rig.StartAsync();
+        foreach (var (pkg, action) in new[]
+        {
+            ("com.demo.oem.updater", DeviceAction.Disable),          // protected
+            ("com.example.demo.streamplayer", DeviceAction.Disable), // not in catalogue
+            ("com.demo.oem.analytics", DeviceAction.Remove),         // never in v1
+            ("com.demo.oem.analytics", DeviceAction.Restore),        // nothing to restore
+        })
+        {
+            var r = await rig.Do(pkg, action);
+            Check.Equal(ChangeResultKind.Blocked, r.Kind, $"{pkg} {action}: {r.Message}");
+        }
+        Check.Equal(0, rig.Server.ChangeCommands.Count, "nothing sent");
+        Check.False(rig.Ws.Timeline(rig.View.Device.DeviceId).Any(e => e.Kind == RecordEventKind.ChangeRequested), "no intents recorded");
+    }
+
+    [Test("G3")]
+    public static async Task Lost_connection_after_the_change_is_confirmed_by_read_back_and_never_resent()
+    {
+        using var rig = await Rig.StartAsync();
+        rig.Server.Fault = FakeFault.DropAfterChange;
+        var r = await rig.Do("com.demo.oem.analytics", DeviceAction.Disable);
+        rig.Server.Fault = FakeFault.None;
+        Check.Equal(ChangeResultKind.Done, r.Kind, r.Message);
+        Check.Equal(1, rig.Server.ChangeCommands.Count, "not resent");
+    }
+
+    [Test("G3")]
+    public static async Task Lost_connection_before_the_change_is_reported_as_not_made_and_never_resent()
+    {
+        using var rig = await Rig.StartAsync();
+        rig.Server.Fault = FakeFault.DropBeforeChange;
+        var r = await rig.Do("com.demo.oem.analytics", DeviceAction.Disable);
+        rig.Server.Fault = FakeFault.None;
+        Check.Equal(ChangeResultKind.NotMade, r.Kind, r.Message);
+        Check.Equal(EnabledState.Default, rig.DeviceState("com.demo.oem.analytics"));
+        Check.Equal(1, rig.Server.ChangeCommands.Count, "not resent");
+    }
+
+    private sealed class CrashAfterApplying(Rig rigRef) : IChangeSender
+    {
+        public Rig? Rig { get; set; } = rigRef;
+        public async Task<SendResult> SendAsync(IDeviceSource source, string packageId, ChangeVerb verb, string fp, CancellationToken ct)
+        {
+            await new ChangeSender().SendAsync(source, packageId, verb, fp, ct);
+            throw new InvalidOperationException("app closed mid-change");
+        }
+    }
+
+    [Test("G3")]
+    public static async Task A_change_interrupted_by_a_crash_is_resolved_on_the_next_scan()
+    {
+        var sender = new CrashAfterApplying(null!);
+        using var rig = await Rig.StartAsync(sender);
+        await Check.ThrowsAsync<InvalidOperationException>(() => rig.Do("com.demo.oem.analytics", DeviceAction.Disable));
+        Check.Equal(EnabledState.DisabledUser, rig.DeviceState("com.demo.oem.analytics"), "it did happen");
+        var rescan = await rig.Ws.ScanAsync(rig.View.Device.DeviceId, CancellationToken.None);
+        var done = rig.Ws.Timeline(rescan.Device.DeviceId).FirstOrDefault(e => e.Kind == RecordEventKind.ChangeDone);
+        Check.Contains("later read", done?.Summary ?? "");
+    }
+
+    [Test("G3")]
+    public static async Task Demo_boxes_can_never_be_changed()
+    {
+        using var dir = new TempDir();
+        var sources = DemoFleet.CreateSources(TimeProvider.System, out _);
+        using var ws = new Workspace(sources, dir.File("demo.db"), TimeProvider.System, null, new ChangeSender());
+        var view = await ws.ScanAsync(sources[0].DeviceId, CancellationToken.None);
+        Check.True(view.Apps.SelectMany(a => a.Actions).All(a => !a.Available), "no action offered");
+        var r = await ws.ApplyChangeAsync(view, "com.demo.oem.analytics", DeviceAction.Disable, CancellationToken.None);
+        Check.Equal(ChangeResultKind.Blocked, r.Kind);
+    }
+
+    [Test("G3")]
+    public static async Task The_owner_must_confirm_and_saying_no_changes_nothing()
+    {
+        var server = new FakeAdbServer();
+        var tid = server.Attach(DemoFleet.CreateBoxA(), "127.0.0.1:5555");
+        using var dir = new TempDir();
+        var client = new AdbHostClient(_ => ValueTask.FromResult(server.Connect()));
+        var discovery = new LiveDiscovery(client, InstallationSecret.ForTests(SHA512.HashData(Encoding.UTF8.GetBytes("ui"))));
+        using var ws = new Workspace([], dir.File("ui.db"), TimeProvider.System, null, new ChangeSender());
+        var answers = new Queue<bool>([false, true]);
+        Presentation.ChangeConfirmation? asked = null;
+        var vm = new Presentation.MainViewModel(ws, discovery) { ConfirmChange = c => { asked = c; return answers.Dequeue(); } };
+        await vm.InitializeAsync();
+        for (var i = 0; i < 100 && vm.IsBusy; i++) await Task.Delay(20);
+        var apps = vm.AppsPage;
+        apps.SelectedFilter = apps.Filters.First(f => f.Filter == Presentation.AppFilter.All);
+        var row = apps.Rows.First(r => r.PackageId == "com.demo.oem.analytics");
+
+        await vm.ChangeAsync(row, DeviceAction.Disable);
+        Check.Contains("Switch off", asked!.Title);
+        Check.Contains("What you lose", asked.Message);
+        Check.Equal(0, server.ChangeCommands.Count, "No sends nothing");
+        Check.Contains("Nothing was changed", vm.StatusText);
+
+        await vm.ChangeAsync(row, DeviceAction.Disable);
+        Check.Equal(1, server.ChangeCommands.Count, "Yes sends exactly one change");
+        Check.Equal(EnabledState.DisabledUser, server.Transport(tid).Device.Packages.Single(p => p.PackageId == "com.demo.oem.analytics").State);
+        Check.Contains("Switched off", vm.StatusText);
+    }
+}

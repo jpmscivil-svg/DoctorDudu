@@ -94,6 +94,24 @@ public sealed class DeviceInspector(IReadExecutor executor, TimeProvider clock)
             rows, settings, mem, storage, thermal, userId);
     }
 
+    /// <summary>Reads one app's current state (used right before and right after a change).</summary>
+    public async Task<PackageRow> ReadPackageAsync(string packageId, int userId, CancellationToken ct)
+    {
+        var dump = await Run(new ReadRequest.DumpPackage(packageId), ct).ConfigureAwait(false);
+        if (!dump.Usable) return new PackageRow(packageId, StatusFor(dump), null, dump.Error);
+        var parsed = PackageDumpParser.Parse(dump.Stdout, packageId, userId, "dumpsys package", clock.GetUtcNow());
+        return new PackageRow(packageId, parsed.Status, parsed.Package, parsed.Problem);
+    }
+
+    /// <summary>Reads the firmware fingerprint now, or null if it cannot be read cleanly.</summary>
+    public async Task<string?> ReadFingerprintAsync(CancellationToken ct)
+    {
+        var o = await Run(new ReadRequest.GetProp("ro.build.fingerprint"), ct).ConfigureAwait(false);
+        if (!o.Usable) return null;
+        var (status, value) = GetPropParser.Parse(o.Stdout);
+        return status == ObservationStatus.Observed ? value : null;
+    }
+
     private Task<ReadOutput> Run(ReadRequest request, CancellationToken ct) =>
         executor.ExecuteAsync(ReadRegistry.Build(request), ct);
 

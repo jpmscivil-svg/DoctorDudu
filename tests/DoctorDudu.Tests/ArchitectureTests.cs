@@ -6,7 +6,7 @@ using DoctorDudu.Domain;
 
 namespace DoctorDudu.Tests;
 
-/// <summary>T15 artifact audit for the G2 build: no write program; the only network code is the loopback adb client in Transport.Live.</summary>
+/// <summary>T15 artifact audit for the G3 build: the only network code is the loopback adb client in Transport.Live; the only change commands live in Device.Write.</summary>
 public static class ArchitectureTests
 {
     public static readonly Assembly[] Shipped =
@@ -22,7 +22,13 @@ public static class ArchitectureTests
         typeof(Simulation.DemoFleet).Assembly,
         typeof(Presentation.MainViewModel).Assembly,
         typeof(Transport.Live.AdbHostClient).Assembly,
+        typeof(Device.Write.GuardedCommand).Assembly,
     ];
+
+    private static readonly Assembly Write = typeof(Device.Write.GuardedCommand).Assembly;
+
+    /// <summary>Change verbs that exist only in the write module.</summary>
+    private static readonly string[] WriteOnlyLiterals = ["disable-user", "default-state"];
 
     private static readonly Assembly Live = typeof(Transport.Live.AdbHostClient).Assembly;
 
@@ -46,12 +52,12 @@ public static class ArchitectureTests
     }
 
     [Test("T15")]
-    public static void G2_build_flags_say_no_writes_read_only_transport_no_fetch()
+    public static void G3_build_flags_say_guarded_writes_live_transport_no_fetch()
     {
-        Check.False(BuildCapabilities.DeviceWritesCompiledIn, "writes");
-        Check.True(BuildCapabilities.LiveTransportCompiledIn, "read-only transport");
+        Check.True(BuildCapabilities.DeviceWritesCompiledIn, "guarded writes");
+        Check.True(BuildCapabilities.LiveTransportCompiledIn, "transport");
         Check.False(BuildCapabilities.WebFetchCompiledIn, "fetch");
-        Check.Equal("G2 read-only", BuildCapabilities.Stage);
+        Check.Equal("G3 guarded changes", BuildCapabilities.Stage);
     }
 
     [Test("T15")]
@@ -86,8 +92,11 @@ public static class ArchitectureTests
                 while (!handle.IsNil && MetadataTokens.GetHeapOffset(handle) < heapSize)
                 {
                     var s = md.GetUserString(handle);
-                    foreach (var bad in ForbiddenLiterals)
+                    foreach (var bad in ForbiddenLiterals.Where(b => a != Write || !WriteOnlyLiterals.Contains(b)))
                         Check.False(s.Contains(bad, StringComparison.Ordinal), $"{a.GetName().Name} contains \"{bad}\" in \"{(s.Length > 60 ? s[..60] : s)}\"");
+                    if (a == Write)
+                        foreach (var never in new[] { "uninstall", "clear", "disable-until-used", "suspend", "hide", "pm disable ", "install", "settings put", "reboot" })
+                            Check.False(s.Contains(never, StringComparison.Ordinal), $"write module contains \"{never}\"");
                     handle = md.GetNextHandle(handle);
                 }
             }
@@ -105,14 +114,17 @@ public static class ArchitectureTests
         Check.True(Refs(typeof(Storage.MedicalRecordStore).Assembly).SetEquals(["DoctorDudu.Domain"]), "Storage refs");
         Check.False(Refs(typeof(Presentation.MainViewModel).Assembly).Overlaps(["DoctorDudu.Transport.Adb", "DoctorDudu.Transport.Live"]), "Presentation must not reference transport");
         Check.True(Refs(Live).SetEquals(["DoctorDudu.Domain", "DoctorDudu.Transport.Adb", "DoctorDudu.Android.Read", "DoctorDudu.Application"]), "Live refs");
-        foreach (var a in Shipped.Where(a => a != Live))
+        foreach (var a in Shipped.Where(a => a != Live && a != Write))
             Check.False(Refs(a).Contains("DoctorDudu.Transport.Live"), $"{a.GetName().Name} must not reference the live transport");
+        Check.True(Refs(Write).SetEquals(["DoctorDudu.Domain", "DoctorDudu.Transport.Adb", "DoctorDudu.Transport.Live", "DoctorDudu.Application"]), "Write refs");
+        foreach (var a in Shipped.Where(a => a != Write))
+            Check.False(Refs(a).Contains("DoctorDudu.Device.Write"), $"{a.GetName().Name} must not reference the write module");
     }
 
     [Test("T15")]
     public static void No_shipped_type_named_like_a_writer_or_executor_exists()
     {
-        foreach (var a in Shipped)
+        foreach (var a in Shipped.Where(a => a != Write))
         foreach (var t in a.GetTypes())
         {
             Check.False(t.Name.Contains("Writer", StringComparison.Ordinal) && t.Namespace?.StartsWith("DoctorDudu", StringComparison.Ordinal) == true &&

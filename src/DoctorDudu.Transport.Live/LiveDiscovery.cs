@@ -11,6 +11,12 @@ namespace DoctorDudu.Transport.Live;
 public sealed record LiveDeviceSource(Guid DeviceId, string Alias, IReadExecutor Reader, ReadOnlyMemory<byte> IdentityFingerprint, ConnectionKind Connection) : IDeviceSource
 {
     public bool IsSimulated => false;
+
+    // For the write module's on-box identity check only. Kept in memory for this session; never stored.
+    internal AdbHostClient? Client { get; init; }
+    internal long TransportId { get; init; }
+    internal string? SaltHex { get; init; }
+    internal string? DeviceDigestHex { get; init; }
 }
 
 /// <summary>
@@ -119,7 +125,13 @@ public sealed class LiveDiscovery(AdbHostClient client, InstallationSecret secre
             var model = modelOut.Usable ? GetPropParser.Parse(modelOut.Stdout).Value ?? label : label;
             // "adb connect" serials are host:port; anything else is attached by USB. The serial itself is not kept.
             var kind = e.Serial.Contains(':', StringComparison.Ordinal) ? ConnectionKind.LegacyTcpPlaintext : ConnectionKind.Usb;
-            sources.Add(new LiveDeviceSource(id, model, executor, fingerprint, kind));
+            sources.Add(new LiveDeviceSource(id, model, executor, fingerprint, kind)
+            {
+                Client = client,
+                TransportId = e.TransportId,
+                SaltHex = secret.SaltHex,
+                DeviceDigestHex = digest is null ? null : Convert.ToHexStringLower(digest),
+            });
         }
 
         // Same model twice: number them so the owner can tell them apart (identity still comes from the fingerprint).

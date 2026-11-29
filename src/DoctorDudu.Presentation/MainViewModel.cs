@@ -18,6 +18,9 @@ public sealed class MainViewModel : ObservableObject
     private string _status = "Starting...";
     private bool _busy;
 
+    /// <summary>Asks the owner to confirm a change. Without it (or on No), nothing is changed.</summary>
+    public Func<ChangeConfirmation, bool>? ConfirmChange { get; set; }
+
     /// <summary>Called after each successful scan (the desktop app keeps a local copy of live scans for diagnostics).</summary>
     public Action<DeviceView>? Scanned { get; set; }
 
@@ -41,7 +44,7 @@ public sealed class MainViewModel : ObservableObject
         ConnectCommand = new RelayCommand(async () => await ConnectAsync());
         DevicesPage = new DevicesPageViewModel(this);
         HealthPage = new HealthPageViewModel();
-        AppsPage = new AppsPageViewModel(Decide, row => _ = InvestigateAsync(row));
+        AppsPage = new AppsPageViewModel(Decide, row => _ = InvestigateAsync(row), (row, action) => _ = ChangeAsync(row, action));
         SettingsPage = new SettingsPageViewModel();
         InvestigatePage = new InvestigatePageViewModel(workspace);
         RecordPage = new RecordPageViewModel();
@@ -245,6 +248,39 @@ public sealed class MainViewModel : ObservableObject
         StatusText = decision == OwnerDecision.None
             ? $"Decision cleared for {row.DisplayName}."
             : $"Noted: {decision} for {row.DisplayName}. Nothing was changed on the device.";
+    }
+
+    public async Task ChangeAsync(AppRowViewModel row, DeviceAction action)
+    {
+        if (_device is null || IsBusy || !_views.TryGetValue(_device.DeviceId, out var view)) return;
+        var entry = row.Item.Entry;
+        var label = row.DisplayName;
+        var question = action == DeviceAction.Disable
+            ? new ChangeConfirmation($"Switch off {label}?",
+                $"On {_device.Alias}, {label} will be switched off.\n\nWhat you lose: {entry?.WhatYouLose ?? "not known"}\n\n" +
+                $"Doctor Dudu's view: {row.Item.Recommendation.Headline}.\n\nNothing is deleted. You can switch it back on from Doctor Dudu at any time.",
+                entry?.Risk == RiskTier.Caution || row.Item.Recommendation.Suggestion != SuggestedDecision.DisableCandidate)
+            : new ChangeConfirmation($"Switch {label} back on?",
+                $"On {_device.Alias}, {label} will be switched back on and returned to the state it had before.", false);
+        if (ConfirmChange is null || !ConfirmChange(question))
+        {
+            StatusText = "Nothing was changed.";
+            return;
+        }
+
+        IsBusy = true;
+        StatusText = action == DeviceAction.Disable ? $"Switching off {label} on {_device.Alias}..." : $"Switching {label} back on...";
+        try
+        {
+            var result = await _workspace.ApplyChangeAsync(view, row.PackageId, action, CancellationToken.None);
+            _views[view.Device.DeviceId] = result.View;
+            Show(result.View, row.PackageId);
+            StatusText = result.Message;
+        }
+        finally
+        {
+            IsBusy = false;
+        }
     }
 
     private async Task InvestigateAsync(AppRowViewModel row)

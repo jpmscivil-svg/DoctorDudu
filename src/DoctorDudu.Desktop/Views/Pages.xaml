@@ -139,16 +139,16 @@
                 </Button>
               </WrapPanel>
 
-              <TextBlock Text="DEVICE CHANGES" Style="{StaticResource SectionLabel}" />
+              <TextBlock Text="CHANGE THE BOX (ASKS YOU FIRST, ALWAYS REVERSIBLE)" Style="{StaticResource SectionLabel}" />
               <ItemsControl ItemsSource="{Binding Actions}">
                 <ItemsControl.ItemTemplate>
                   <DataTemplate>
                     <Grid Margin="0,0,0,8">
                       <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="96" />
+                        <ColumnDefinition Width="110" />
                         <ColumnDefinition Width="*" />
                       </Grid.ColumnDefinitions>
-                      <Button Content="{Binding Name}" IsEnabled="False" Style="{StaticResource SecondaryButton}" Margin="0,0,10,0"
+                      <Button Content="{Binding Name}" IsEnabled="{Binding IsAvailable}" Command="{Binding Command}" Style="{StaticResource SecondaryButton}" Margin="0,0,10,0"
                               ToolTip="{Binding Reason}" ToolTipService.ShowOnDisabled="True" AutomationProperties.HelpText="{Binding Reason}" VerticalAlignment="Top" />
                       <TextBlock Grid.Column="1" Text="{Binding Reason}" Style="{StaticResource Caption}" VerticalAlignment="Center" />
                     </Grid>

@@ -39,6 +39,14 @@ public sealed class ReadLog
         lock (_gate) File.AppendAllText(_path, sb.Append(Environment.NewLine).ToString());
     }
 
+    /// <summary>Logs a change's outcome without the command text (it contains the identity check values).</summary>
+    public void RecordChange(long transportId, string packageId, string verb, ShellResult r)
+    {
+        var line = string.Create(CultureInfo.InvariantCulture,
+            $"{DateTimeOffset.Now:HH:mm:ss} t{transportId} CHANGE {verb} {packageId} {r.Outcome} exit={r.ExitCode?.ToString(CultureInfo.InvariantCulture) ?? "-"} stdout=\"{OneLine(Encoding.UTF8.GetString(r.Stdout), 200)}\" stderr=\"{OneLine(Encoding.UTF8.GetString(r.Stderr), 200)}\"{Environment.NewLine}");
+        lock (_gate) File.AppendAllText(_path, line);
+    }
+
     private static string OneLine(string s, int max)
     {
         var t = s.Replace("\r", "", StringComparison.Ordinal).Replace("\n", " | ", StringComparison.Ordinal).Replace("\"", "'", StringComparison.Ordinal);

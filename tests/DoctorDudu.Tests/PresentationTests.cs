@@ -53,7 +53,7 @@ public static class PresentationTests
             Check.Equal(commandsBefore, logs[DemoFleet.BoxA].Entries.Count, "recording a decision sends no device command");
             Check.Contains("Nothing was changed", vm.StatusText);
             Check.True(apps.Detail.Actions.All(a => a.Reason.Length > 0), "every device action explains why it is unavailable");
-            Check.False(apps.Detail.DeviceActionCommand.CanExecute(null), "device actions cannot execute");
+            Check.True(apps.Detail.Actions.All(a => !a.IsAvailable), "demo boxes offer no device change");
         }
     }
 

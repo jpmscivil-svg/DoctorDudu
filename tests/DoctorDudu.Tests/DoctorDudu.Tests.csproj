@@ -18,6 +18,7 @@
     <ProjectReference Include="..\..\src\DoctorDudu.Simulation\DoctorDudu.Simulation.csproj" />
     <ProjectReference Include="..\..\src\DoctorDudu.Presentation\DoctorDudu.Presentation.csproj" />
     <ProjectReference Include="..\..\src\DoctorDudu.Transport.Live\DoctorDudu.Transport.Live.csproj" />
+    <ProjectReference Include="..\..\src\DoctorDudu.Device.Write\DoctorDudu.Device.Write.csproj" />
     <ProjectReference Include="..\..\tools\DoctorDudu.PrivacyScan\DoctorDudu.PrivacyScan.csproj" />
   </ItemGroup>
 </Project>
