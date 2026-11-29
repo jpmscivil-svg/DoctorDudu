@@ -15,6 +15,23 @@ namespace DoctorDudu.Desktop;
 /// </summary>
 internal static class BootProbe
 {
+    /// <summary>What went wrong, as a category only (the full message is shown to the owner, never saved).</summary>
+    private static string Category(string? problem) => problem switch
+    {
+        null => "none",
+        _ when problem.Contains("already using port", StringComparison.Ordinal) => "another program is using port 5038",
+        _ when problem.Contains("signature from Google", StringComparison.Ordinal) => "adb files not signed by Google",
+        _ when problem.Contains("missing", StringComparison.Ordinal) || problem.Contains("not found", StringComparison.Ordinal) => "adb files missing",
+        _ when problem.Contains("chose not to use", StringComparison.Ordinal) => "owner declined this adb",
+        _ when problem.Contains("job", StringComparison.Ordinal) => "Windows job object refused",
+        _ when problem.Contains("start", StringComparison.Ordinal) || problem.Contains("listening", StringComparison.Ordinal) => "adb did not start",
+        _ when problem.Contains("connection table", StringComparison.Ordinal) => "connection table unreadable",
+        _ => "other",
+    };
+
+    /// <summary>The last problem, in full, for the owner's message box only.</summary>
+    public static string? LastProblem { get; private set; }
+
     public static async Task<string> RunAsync(AdbHostClient client, InstallationSecret secret, IEnrolment enrolment, string address, string outFolder, string databaseFolder)
     {
         var started = DateTimeOffset.Now;
@@ -23,9 +40,21 @@ internal static class BootProbe
         if (key is null) return Save(outFolder, new { at = started, result = "not a home-network address" });
         if (!enrolment.TryGet(key, out _)) return Save(outFolder, new { at = started, result = "this box was not added in Doctor Dudu, so it was not read" });
         var discovery = new LiveDiscovery(client, secret, new OneBoxEnrolment(enrolment, key));
-        await discovery.ConnectAsync(address, CancellationToken.None);
+        var connected = await discovery.ConnectAsync(address, CancellationToken.None);
         var found = await discovery.DiscoverAsync(CancellationToken.None);
-        if (found.Sources.Count != 1) return Save(outFolder, new { at = started, result = "the box was not found or not ready", problem = found.Problem is null ? null : "adb problem" });
+        if (found.Sources.Count != 1)
+        {
+            LastProblem = found.Problem ?? (found.Waiting.FirstOrDefault()?.Reason) ?? connected;
+            return Save(outFolder, new
+            {
+                at = started,
+                result = "the box was not found or not ready",
+                adb = Category(found.Problem),
+                // The box's own state as adb saw it (e.g. waiting for Allow on the TV, offline), without any identifier.
+                waiting = found.Waiting.Select(w => w.Reason).ToList(),
+                connectReply = connected.Contains("connected", StringComparison.OrdinalIgnoreCase) ? "connected" : "not connected",
+            });
+        }
         var source = found.Sources[0];
         Directory.CreateDirectory(databaseFolder);
         // No change module: this workspace cannot send anything but registered reads.

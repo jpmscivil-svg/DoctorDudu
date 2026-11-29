@@ -117,7 +117,9 @@ public partial class App : System.Windows.Application
             if (probeAt >= 0 && probeAt + 1 < e.Args.Length && PathArg(e.Args, "--bench-out") is { } probeOut)
             {
                 var saved = await BootProbe.RunAsync(_adbClient, secret, new Settings.Enrolment(settingsFile), e.Args[probeAt + 1], probeOut, Path.Combine(folder, "boot-check"));
-                MessageBox.Show("Boot check finished. Nothing on the box was changed.\n\nThe result (capabilities and timings only) is in:\n" + saved, "Doctor Dudu", MessageBoxButton.OK, MessageBoxImage.Information);
+                MessageBox.Show("Boot check finished. Nothing on the box was changed.\n\n" +
+                    (BootProbe.LastProblem is { } why ? "It could not read the box: " + why + "\n\n" : "") +
+                    "The result (capabilities and timings only) is in:\n" + saved, "Doctor Dudu", MessageBoxButton.OK, MessageBoxImage.Information);
                 Shutdown();
                 return;
             }
