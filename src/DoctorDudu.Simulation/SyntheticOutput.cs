@@ -222,9 +222,12 @@ public static class SyntheticOutput
         sb.Append("    userId=10").Append(100 + (int)(Convert.ToUInt32(hash, 16) % 900)).Append('\n');
         sb.Append("    pkg=Package{").Append(hash).Append(' ').Append(p.PackageId).Append("}\n");
         sb.Append("    versionCode=").Append(p.VersionCode).Append(" minSdk=21 targetSdk=").Append(d.Sdk).Append('\n');
+        sb.Append("    codePath=").Append(p.IsSystem ? "/system/app/" : "/data/app/").Append(p.PackageId).Append("-").Append(Hash(p.PackageId + "/" + p.VersionCode, 3)).Append('\n');
         sb.Append("    versionName=").Append(p.VersionName).Append('\n');
         sb.Append("    flags=").Append(flags).Append('\n');
         sb.Append("    pkgFlags=").Append(flags).Append('\n');
+        sb.Append("    firstInstallTime=2026-01-0").Append(1 + Convert.ToInt32(Hash(p.PackageId, 4)[..2], 16) % 9).Append(" 10:00:00\n");
+        sb.Append("    lastUpdateTime=").Append(p.InstallTime ?? "2026-02-01 10:00:00").Append('\n');
         if (includeUser)
         {
             sb.Append(p.Installed ? "    User 0: ceDataInode=4101 installed=true hidden=false suspended=false " : "    User 0: ceDataInode=0 installed=false hidden=false suspended=false ");

@@ -194,6 +194,9 @@ public static partial class PackageDumpParser
         int? appUid = null;
         Dictionary<string, string>? user = null;
         var userLines = 0;
+        // Install evidence (DD-117): each field once; a repeat makes the install unknown, not the whole block.
+        string? codePath = null, firstInstall = null, lastUpdate = null;
+        var installRepeated = false;
 
         for (var i = start; i < end; i++)
         {
@@ -215,6 +218,21 @@ public static partial class PackageDumpParser
             {
                 if (appUid is not null) return Fail(ObservationStatus.Ambiguous, "userId appears twice.");
                 if (int.TryParse(line["    userId=".Length..].Split(' ')[0], NumberStyles.None, CultureInfo.InvariantCulture, out var au)) appUid = au;
+            }
+            else if (line.StartsWith("    codePath=", StringComparison.Ordinal))
+            {
+                installRepeated |= codePath is not null;
+                codePath = line["    codePath=".Length..];
+            }
+            else if (line.StartsWith("    firstInstallTime=", StringComparison.Ordinal))
+            {
+                installRepeated |= firstInstall is not null;
+                firstInstall = line["    firstInstallTime=".Length..];
+            }
+            else if (line.StartsWith("    lastUpdateTime=", StringComparison.Ordinal))
+            {
+                installRepeated |= lastUpdate is not null;
+                lastUpdate = line["    lastUpdateTime=".Length..];
             }
             else if (line.StartsWith("    pkgFlags=[", StringComparison.Ordinal))
             {
@@ -242,7 +260,11 @@ public static partial class PackageDumpParser
             return Fail(ObservationStatus.ParseError, "Missing or invalid installed flag.");
 
         var obs = new PackageObservation(packageId, userId, (EnabledState)enabled, installedText == "true",
-            isSystem.Value, versionName, versionCode, source, at);
+            isSystem.Value, versionName, versionCode, source, at)
+        {
+            Install = !installRepeated && codePath is { Length: > 0 } && firstInstall is { Length: > 0 } && lastUpdate is { Length: > 0 }
+                ? new InstallEvidence(codePath, firstInstall, lastUpdate) : null,
+        };
         return new(ObservationStatus.Observed, obs, null) { Uid = appUid };
     }
 
@@ -350,7 +372,13 @@ public static class DiskStatsParser
             if (names is not null && sizes is not null && data is not null && cache is not null &&
                 names.Count == sizes.Count && names.Count == data.Count && names.Count == cache.Count)
                 for (var k = 0; k < names.Count; k++)
-                    if (PackageId.IsValid(names[k])) apps.Add(new AppStorage(names[k], sizes[k], data[k], cache[k]));
+                {
+                    // The framework ("android") is legitimate and not an app; other names that are not app ids are dropped
+                    // (this list is informational only). A repeated app means the list is not understood: none is used (DD-120).
+                    if (names[k] == PackageListParser.Framework || !PackageId.IsValid(names[k])) continue;
+                    if (apps.Any(a => a.PackageId == names[k])) { apps.Clear(); break; }
+                    apps.Add(new AppStorage(names[k], sizes[k], data[k], cache[k]));
+                }
         }
         catch (Exception ex) when (ex is System.Text.Json.JsonException or InvalidOperationException or FormatException)
         {

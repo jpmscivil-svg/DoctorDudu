@@ -23,15 +23,24 @@ public static class PolicyTests
         public Guid Id => View.Device.DeviceId;
         public ManualClock Clock { get; } = new(DateTimeOffset.UtcNow);
         public bool QualifyApps { get; set; }
+        public LiveDiscovery Discovery { get; private set; } = null!;
 
-        public static async Task<Box> StartAsync(bool allow, QualifiedFeatures qualified = QualifiedFeatures.Default, IChangeSender? sender = null, bool qualifyApps = false)
+        /// <summary>Find boxes again (a new session) and scan.</summary>
+        public async Task RediscoverAndScanAsync()
+        {
+            Ws.SetSources((await Discovery.DiscoverAsync(CancellationToken.None)).Sources);
+            View = await Ws.ScanAsync(Id, CancellationToken.None);
+        }
+
+        public static async Task<Box> StartAsync(bool allow, QualifiedFeatures qualified = QualifiedFeatures.Default, IChangeSender? sender = null, bool qualifyApps = false,
+            DoctorDudu.Knowledge.Catalogue? catalogue = null)
         {
             var b = new Box();
             b.Tid = b.Server.Attach(DemoFleet.CreateBoxA(), "127.0.0.1:5555");
             var client = new AdbHostClient(_ => ValueTask.FromResult(b.Server.Connect()));
-            var found = await new LiveDiscovery(client, InstallationSecret.ForTests(SHA512.HashData(Encoding.UTF8.GetBytes("policy"))), new MemoryEnrolment(addEverything: true))
-                .DiscoverAsync(CancellationToken.None);
-            b.Ws = new Workspace(found.Sources, b.Dir.File("p.db"), b.Clock, null, sender ?? new ChangeSender());
+            b.Discovery = new LiveDiscovery(client, InstallationSecret.ForTests(SHA512.HashData(Encoding.UTF8.GetBytes("policy"))), new MemoryEnrolment(addEverything: true));
+            var found = await b.Discovery.DiscoverAsync(CancellationToken.None);
+            b.Ws = new Workspace(found.Sources, b.Dir.File("p.db"), b.Clock, catalogue, sender ?? new ChangeSender());
             if (allow) b.Ws.Permissions.Set(found.Sources[0].DeviceId, true);
             b.View = await b.Ws.ScanAsync(found.Sources[0].DeviceId, CancellationToken.None);
             b.QualifyApps = qualifyApps;
@@ -144,7 +153,9 @@ public static class PolicyTests
         var before = b.View;
         var r = await b.Do(Analytics, DeviceAction.Disable);
         Check.Equal(ChangeResultKind.Unknown, r.Kind, r.Message);
-        Check.Contains("UNKNOWN", b.Ws.Refresh(before).Apps.Single(a => a.PackageId == Analytics).Actions.Single(a => a.Action == DeviceAction.Disable).Reason);
+        // The UNKNOWN ended the session (DD-118): nothing more can be offered on it at all.
+        Check.True(b.Ws.Refresh(before).SessionEnded, "session over");
+        Check.False(b.Ws.Refresh(before).Apps.Single(a => a.PackageId == Analytics).Actions.Single(a => a.Action == DeviceAction.Disable).Available, "nothing offered");
         b.Server.Fault = FakeFault.None;
         b.Server.AfterGuardedChange = null;
         b.Server.ReplaceDeviceBehindTransport(b.Tid, DemoFleet.CreateBoxA() with
@@ -152,7 +163,9 @@ public static class PolicyTests
             Packages = DemoFleet.CreateBoxA().Packages.Select(p => p.PackageId == Analytics ? p with { State = EnabledState.DisabledUser } : p).ToList(),
         });
 
-        b.View = await b.Ws.ScanAsync(b.Id, CancellationToken.None);
+        // A new session: the app stays blocked by the UNKNOWN until a read can settle it.
+        await b.RediscoverAndScanAsync();
+        Check.Contains("UNKNOWN", b.Offer(Analytics, DeviceAction.Restore).Reason);
         Check.False(b.Ws.Timeline(b.Id).Any(e => e.Kind == RecordEventKind.ChangeDone), "too soon to settle: a late completion is possible (DD-089)");
         b.Later();
         b.View = await b.Ws.ScanAsync(b.Id, CancellationToken.None);
@@ -208,5 +221,68 @@ public static class PolicyTests
         using var again = new MedicalRecordStore(path, TimeProvider.System);
         Check.Equal(null, again.StateBeforeSwitchOff(id, 0, Analytics, "fp"), "a record without its firmware is never used for an exact restore");
         Check.Throws<StorageException>(() => again.RecordChangeOutcome("old", ChangeOutcomeKind.NotMade, null, "x"), "a settled change cannot be rewritten");
+    }
+
+    /// <summary>The G1 seed with edits, loaded through the normal validating loader.</summary>
+    private static DoctorDudu.Knowledge.Catalogue Edited(Action<System.Text.Json.Nodes.JsonArray> edit)
+    {
+        using var raw = typeof(DoctorDudu.Knowledge.Catalogue).Assembly.GetManifestResourceStream("DoctorDudu.Knowledge.catalogue.g1.json")!;
+        var root = System.Text.Json.Nodes.JsonNode.Parse(raw)!;
+        edit(root["entries"]!.AsArray());
+        return DoctorDudu.Knowledge.Catalogue.Load(new MemoryStream(Encoding.UTF8.GetBytes(root.ToJsonString())));
+    }
+
+    [Test("DD-115")]
+    public static async Task An_app_a_protected_app_depends_on_is_never_offered_whichever_side_records_the_edge()
+    {
+        // The protected launcher lists analytics in dependsOn; analytics has no catalogue entry, so nothing mirrors the edge.
+        var reverseOnly = Edited(entries =>
+        {
+            entries.Remove(entries.First(e => (string)e!["packageId"]! == Analytics));
+            entries.First(e => (string)e!["packageId"]! == "com.google.android.tvlauncher")!["dependsOn"]!.AsArray()
+                .Add(new System.Text.Json.Nodes.JsonObject { ["packageId"] = Analytics, ["reason"] = "test edge" });
+        });
+        Check.True(reverseOnly.DependentsOf(Analytics).Contains("com.google.android.tvlauncher"), "reverse edge indexed");
+        using (var b = await Box.StartAsync(allow: true, QualifiedFeatures.All, qualifyApps: true, catalogue: reverseOnly))
+        {
+            b.Qualify(Analytics);
+            b.View = b.Ws.Refresh(b.View);
+            var offer = b.Offer(Analytics, DeviceAction.Disable);
+            Check.False(offer.Available, "needed by an installed protected app");
+            Check.Contains("protected app", offer.Reason);
+            Check.Equal(null, b.Ws.RequestApproval(b.View, Analytics, DeviceAction.Disable).Approval, "and the executor agrees");
+        }
+        // An edge to an installed app the catalogue does not know: treated as protected (deny).
+        var unknownDependent = Edited(entries =>
+            entries.First(e => (string)e!["packageId"]! == Analytics)!["neededBy"]!.AsArray()
+                .Add(new System.Text.Json.Nodes.JsonObject { ["packageId"] = "com.google.android.tvlauncher.unlisted", ["reason"] = "test edge" }));
+        Check.True(unknownDependent.DependentsOf(Analytics).Contains("com.google.android.tvlauncher.unlisted"), "forward edge indexed");
+        // The seed as shipped: analytics has no edges, so it stays offerable once qualified.
+        using (var b = await Box.StartAsync(allow: true, QualifiedFeatures.All, qualifyApps: true))
+        {
+            b.Qualify(Analytics);
+            b.View = b.Ws.Refresh(b.View);
+            Check.True(b.Offer(Analytics, DeviceAction.Disable).Available, b.Offer(Analytics, DeviceAction.Disable).Reason);
+        }
+    }
+
+    [Test("DD-117")]
+    public static void An_old_record_without_install_evidence_is_never_an_exact_switch_back_on()
+    {
+        using var dir = new TempDir();
+        using var store = new MedicalRecordStore(dir.File("r.db"), TimeProvider.System);
+        var device = Record(Guid.NewGuid());
+        store.EnsureDevice(device);
+        // A journal entry written before DD-117: no install fingerprint in its detail.
+        store.RecordChangeIntent("old", device.DeviceId, 0, Analytics, EnabledState.Enabled, EnabledState.DisabledUser, "Requested: switch off", ChangeKind.State, "fp",
+            new IntentDetail(32, true, 1, "Disable"));
+        store.RecordChangeOutcome("old", ChangeOutcomeKind.Done, EnabledState.DisabledUser, "Switched off.");
+        Check.Equal(null, store.StateBeforeSwitchOff(device.DeviceId, 0, Analytics, "fp", "0123"), "no recorded install: not exact");
+        Check.Equal(null, store.StateBeforeSwitchOff(device.DeviceId, 0, Analytics, "fp", null), "no current install evidence: not exact");
+        store.RecordChangeIntent("new", device.DeviceId, 0, Analytics, EnabledState.Enabled, EnabledState.DisabledUser, "Requested: switch off", ChangeKind.State, "fp",
+            new IntentDetail(32, true, 1, "Disable") { InstallFingerprint = "abcd" });
+        store.RecordChangeOutcome("new", ChangeOutcomeKind.Done, EnabledState.DisabledUser, "Switched off.");
+        Check.Equal(EnabledState.Enabled, store.StateBeforeSwitchOff(device.DeviceId, 0, Analytics, "fp", "abcd"), "same install: exact");
+        Check.Equal(null, store.StateBeforeSwitchOff(device.DeviceId, 0, Analytics, "fp", "ffff"), "another install: not exact");
     }
 }

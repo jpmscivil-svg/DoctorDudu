@@ -23,6 +23,15 @@ public static class WriteTests
         public ManualClock Clock { get; } = new(DateTimeOffset.UtcNow);
         public DeviceView View { get; set; } = null!;
         public long TransportId { get; private set; }
+        public LiveDiscovery Discovery { get; private set; } = null!;
+
+        /// <summary>The owner's Find boxes after a session ended (a new, valid session for the same box).</summary>
+        public async Task<DeviceView> RediscoverAndScanAsync()
+        {
+            Ws.SetSources((await Discovery.DiscoverAsync(CancellationToken.None)).Sources);
+            View = await Ws.ScanAsync(View.Device.DeviceId, CancellationToken.None);
+            return View;
+        }
 
         /// <param name="allow">The owner has allowed changes on this box, with every feature qualified, so the mechanics can be tested.</param>
         public static async Task<Rig> StartAsync(IChangeSender? sender = null, SimulatedDevice? device = null, bool allow = true)
@@ -31,7 +40,8 @@ public static class WriteTests
             rig.TransportId = rig.Server.Attach(device ?? DemoFleet.CreateBoxA(), "127.0.0.1:5555");
             var client = new AdbHostClient(_ => ValueTask.FromResult(rig.Server.Connect()));
             var secret = InstallationSecret.ForTests(SHA512.HashData(Encoding.UTF8.GetBytes("g3-tests")));
-            var found = await new LiveDiscovery(client, secret, new MemoryEnrolment(addEverything: true)).DiscoverAsync(CancellationToken.None);
+            rig.Discovery = new LiveDiscovery(client, secret, new MemoryEnrolment(addEverything: true));
+            var found = await rig.Discovery.DiscoverAsync(CancellationToken.None);
             rig.Ws = new Workspace(found.Sources, rig.Dir.File("live.db"), rig.Clock, null, sender ?? new ChangeSender());
             if (allow) rig.Ws.Permissions.Set(found.Sources[0].DeviceId, true);
             rig.View = await rig.Ws.ScanAsync(found.Sources[0].DeviceId, CancellationToken.None);
@@ -85,11 +95,17 @@ public static class WriteTests
         var tag = Hex("t")[..16];
         var cmd = GuardedCommand.Build(Hex("s"), Hex("d"), fp, Boot, ChangeVerb.SwitchOff, "com.demo.oem.analytics", nonce, tag);
         Check.True(GuardedCommand.Matches(cmd.Text), "matches its own pattern");
-        // The box re-checks identity, firmware, boot and the app's key AFTER the host's COMMIT, then changes one thing (DD-103).
-        Check.Contains($"if read -r -t 30 c && [ \"$c\" = \"COMMIT {nonce}\" ]; then if g && [ -n \"$k0\" ] && [ \"$(k)\" = \"$k0\" ]; then echo DD_GO_{tag}; " +
-                       $"pm disable-user --user 0 com.demo.oem.analytics; echo DD_POST_{tag} $?;", cmd.Text);
+        // ONE package capture: the state shown and the key come from it (DD-113); the role reads are checked (DD-114).
+        Check.Contains("if g; then s0=$(dumpsys package com.demo.oem.analytics); e=$?; echo DD_STATE_" + tag + "; printf '%s\\n' \"$s0\"; echo DD_STATE_END_" + tag + " $e; " +
+                       "k0=$(k \"$s0\"); x=$?; echo DD_KEY_" + tag + " $x;", cmd.Text);
+        Check.Contains("i=$(settings get --user 0 secure default_input_method) || return 1;", cmd.Text);
+        // After COMMIT: identity again (REGUARD), then a new capture and its key must equal the first (STALE), then one change.
+        Check.Contains($"if read -r -t 30 c && [ \"$c\" = \"COMMIT {nonce}\" ]; then if g; then " +
+                       "if [ $e -eq 0 ] && [ $x -eq 0 ] && s1=$(dumpsys package com.demo.oem.analytics) && k1=$(k \"$s1\") && [ \"$k1\" = \"$k0\" ]; then echo DD_GO_" + tag + "; " +
+                       "pm disable-user --user 0 com.demo.oem.analytics; echo DD_POST_" + tag + " $?;", cmd.Text);
         Check.Contains($"l=$(pm list packages --user 0); echo DD_LISTED_{tag} $? ", cmd.Text);
-        Check.Contains($"else echo DD_STALE_{tag}; exit 6; fi; else echo DD_ABORTED_{tag}; exit 5; fi; else echo DD_GUARD_MISMATCH_{tag}; exit 3; fi", cmd.Text);
+        Check.Contains($"else echo DD_STALE_{tag}; exit 6; fi; else echo DD_REGUARD_{tag}; exit 7; fi; else echo DD_ABORTED_{tag}; exit 5; fi; else echo DD_GUARD_MISMATCH_{tag}; exit 3; fi", cmd.Text);
+        Check.Equal(2, System.Text.RegularExpressions.Regex.Matches(cmd.Text, "dumpsys package com.demo.oem.analytics\\)").Count, "one capture before READY, one after COMMIT");
         Check.True(cmd.Text.Length < 4000, "fits a v1 adb service request: " + cmd.Text.Length);
         Check.False(ShellCommand.IsAcceptable(cmd.Text), "not acceptable as a read");
         Check.False(DoctorDudu.Android.Read.ReadRegistry.TryRecogniseText(cmd.Text, out _), "not a registered read");
@@ -121,19 +137,27 @@ public static class WriteTests
             cmd.Text.Replace("-t 30", "-t 3000", StringComparison.Ordinal),
             cmd.Text.Replace($"\"COMMIT {nonce}\"", "\"COMMIT\"", StringComparison.Ordinal),
             // The re-check after COMMIT (DD-103) cannot be dropped or weakened.
-            cmd.Text.Replace("if g && [ -n \"$k0\" ] && [ \"$(k)\" = \"$k0\" ]; then", "if true; then", StringComparison.Ordinal),
-            cmd.Text.Replace(" && [ \"$(k)\" = \"$k0\" ]", "", StringComparison.Ordinal),
-            cmd.Text.Replace("then if g && ", "then if ", StringComparison.Ordinal),
+            cmd.Text.Replace(" && [ \"$k1\" = \"$k0\" ]", "", StringComparison.Ordinal),
+            cmd.Text.Replace("if [ $e -eq 0 ] && [ $x -eq 0 ] && ", "if ", StringComparison.Ordinal),
+            cmd.Text.Replace("then if g; then if [", "then if true; then if [", StringComparison.Ordinal),
+            cmd.Text.Replace("k0=$(k \"$s0\")", "k0=$(k \"$(dumpsys package com.demo.oem.analytics)\")", StringComparison.Ordinal),
+            cmd.Text.Replace("i=$(settings get --user 0 secure default_input_method) || return 1; ", "i=$(settings get --user 0 secure default_input_method); ", StringComparison.Ordinal),
+            cmd.Text.Replace("else echo DD_REGUARD_" + tag + "; exit 7; fi; ", "fi; ", StringComparison.Ordinal),
             cmd.Text.Replace("lastUpdateTime)=", "lastUpdateTime|stopped)=", StringComparison.Ordinal),
-            cmd.Text.Replace("echo DD_A11Y_" + tag + "; settings get --user 0 secure enabled_accessibility_services; ", "", StringComparison.Ordinal),
+            cmd.Text.Replace("a=$(settings get --user 0 secure enabled_accessibility_services) || return 1; ", "", StringComparison.Ordinal),
+            cmd.Text.Replace("echo DD_A11Y_" + tag + "; printf '%s\\n' \"$a\"; ", "", StringComparison.Ordinal),
+            cmd.Text.Replace("echo DD_STATE_END_" + tag + " $e", "echo DD_STATE_END_" + tag + " 0", StringComparison.Ordinal),
             // Frames keep one tag.
             cmd.Text.Replace("echo DD_GO_" + tag, "echo DD_GO_" + Hex("other")[..16], StringComparison.Ordinal),
-            cmd.Text.Replace("dumpsys package com.demo.oem.analytics; echo DD_STATE_END", "dumpsys package com.demo.other; echo DD_STATE_END", StringComparison.Ordinal),
+            cmd.Text.Replace("s0=$(dumpsys package com.demo.oem.analytics)", "s0=$(dumpsys package com.demo.other)", StringComparison.Ordinal),
             cmd.Text.Replace("else echo DD_ABORTED_" + tag + "; exit 5; ", "", StringComparison.Ordinal),
             cmd.Text.Replace("; echo DD_POST_" + tag + " $?", "", StringComparison.Ordinal),
             cmd.Text.Replace(" && [ \"$(cat /proc/sys/kernel/random/boot_id)\" = \"" + Boot + "\" ]", "", StringComparison.Ordinal),
         })
+        {
+            Check.False(bad == cmd.Text, "every mutation changes the text: " + bad);
             Check.False(GuardedCommand.Matches(bad), "matched: " + bad);
+        }
     }
 
     [Test("G3")]
@@ -472,7 +496,11 @@ public static class WriteTests
         Check.Equal(ChangeResultKind.Unknown, r.Kind, "a separate read can never turn a broken session into a verified change: " + r.Message);
         Check.Equal(1, rig.Server.ChangeCommands.Count, "not resent");
         rig.Later();
-        var later = await rig.Ws.ScanAsync(rig.View.Device.DeviceId, CancellationToken.None);
+        // An UNKNOWN ends the session (DD-118): a scan of the old session settles nothing; Find boxes starts a new one.
+        var stale = await rig.Ws.ScanAsync(rig.View.Device.DeviceId, CancellationToken.None);
+        Check.True(stale.SessionEnded, "the old session is over");
+        Check.False(rig.Ws.Timeline(stale.Device.DeviceId).Any(e => e.Kind == RecordEventKind.ChangeObserved), "nothing settled from it");
+        var later = await rig.RediscoverAndScanAsync();
         Check.Contains("observed later", rig.Ws.Timeline(later.Device.DeviceId).First(e => e.Kind == RecordEventKind.ChangeObserved).Summary);
         var app = later.Apps.Single(a => a.PackageId == Pkg);
         Check.False(app.ExactRestoreKnown, "an observation is never the record an exact switch-back-on relies on");
@@ -531,7 +559,7 @@ public static class WriteTests
         rig.Server.Fault = FakeFault.None;
         SetState(rig, Pkg, EnabledState.Disabled); // neither 0 (before) nor 3 (requested)
         rig.Later();
-        var a = await rig.Ws.ScanAsync(rig.View.Device.DeviceId, CancellationToken.None);
+        var a = await rig.RediscoverAndScanAsync();
         var b = await rig.Ws.ScanAsync(rig.View.Device.DeviceId, CancellationToken.None);
         Check.Equal(1, rig.Ws.Timeline(b.Device.DeviceId).Count(e => e.Kind == RecordEventKind.ChangeObserved), "recorded once as a conflict");
         Check.Contains("Left unresolved", rig.Ws.Timeline(b.Device.DeviceId).First(e => e.Kind == RecordEventKind.ChangeObserved).Summary);
@@ -540,22 +568,52 @@ public static class WriteTests
         Check.False(b.Apps.Single(x => x.PackageId == Pkg).Actions.Any(x => x.Available), "no further change until the owner resolves it");
     }
 
-    [Test("DD-108")]
-    public static async Task A_later_read_of_a_reinstalled_or_unversioned_app_settles_nothing()
+    [Test("DD-117")]
+    public static async Task A_later_read_of_a_reinstalled_or_updated_app_settles_nothing()
+    {
+        const string Pkg = "com.demo.oem.analytics";
+        foreach (var (what, change) in new (string, Func<SimulatedPackage, SimulatedPackage>)[]
+        {
+            ("reinstalled at the same version", p => p with { State = EnabledState.DisabledUser, InstallTime = "2026-11-29 18:00:00" }),
+            ("updated", p => p with { State = EnabledState.DisabledUser, VersionCode = p.VersionCode + 7 }),
+        })
+        {
+            using var rig = await Rig.StartAsync();
+            rig.Server.Fault = FakeFault.DropBeforeChange;
+            Check.Equal(ChangeResultKind.Unknown, (await rig.Do(Pkg, DeviceAction.Disable)).Kind, what);
+            rig.Server.Fault = FakeFault.None;
+            rig.Server.ReplaceDeviceBehindTransport(rig.TransportId, rig.Server.Transport(rig.TransportId).Device with
+            {
+                Packages = rig.Server.Transport(rig.TransportId).Device.Packages.Select(p => p.PackageId == Pkg ? change(p) : p).ToList(),
+            });
+            rig.Later();
+            var later = await rig.RediscoverAndScanAsync();
+            Check.False(rig.Ws.Timeline(later.Device.DeviceId).Any(e => e.Kind is RecordEventKind.ChangeObserved or RecordEventKind.ChangeDone), what + ": stays UNKNOWN");
+        }
+    }
+
+    [Test("DD-117")]
+    public static async Task An_exact_switch_back_on_is_only_for_the_same_install()
     {
         const string Pkg = "com.demo.oem.analytics";
         using var rig = await Rig.StartAsync();
-        rig.Server.Fault = FakeFault.DropAfterChange;
-        Check.Equal(ChangeResultKind.Unknown, (await rig.Do(Pkg, DeviceAction.Disable)).Kind);
-        rig.Server.Fault = FakeFault.None;
-        // Reinstalled at a new version (same enabled value): not the app the change was for.
+        SetState(rig, Pkg, EnabledState.Enabled);
+        rig.View = await rig.Ws.ScanAsync(rig.View.Device.DeviceId, CancellationToken.None);
+        Check.Equal(ChangeResultKind.Done, (await rig.Do(Pkg, DeviceAction.Disable)).Kind);
+        Check.True(rig.View.Apps.Single(a => a.PackageId == Pkg).ExactRestoreKnown, "the view after the change already knows the exact restore");
+        rig.View = await rig.Ws.ScanAsync(rig.View.Device.DeviceId, CancellationToken.None);
+        Check.True(rig.View.Apps.Single(a => a.PackageId == Pkg).ExactRestoreKnown, "same install: exact restore known");
+        // Reinstalled at the same version (new install time), still switched off: the old record no longer applies.
         rig.Server.ReplaceDeviceBehindTransport(rig.TransportId, rig.Server.Transport(rig.TransportId).Device with
         {
-            Packages = rig.Server.Transport(rig.TransportId).Device.Packages.Select(p => p.PackageId == Pkg ? p with { VersionCode = p.VersionCode + 7 } : p).ToList(),
+            Packages = rig.Server.Transport(rig.TransportId).Device.Packages.Select(p => p.PackageId == Pkg ? p with { InstallTime = "2026-11-29 18:00:00" } : p).ToList(),
         });
-        rig.Later();
-        var later = await rig.Ws.ScanAsync(rig.View.Device.DeviceId, CancellationToken.None);
-        Check.False(rig.Ws.Timeline(later.Device.DeviceId).Any(e => e.Kind is RecordEventKind.ChangeObserved or RecordEventKind.ChangeDone), "stays UNKNOWN");
+        rig.View = await rig.Ws.ScanAsync(rig.View.Device.DeviceId, CancellationToken.None);
+        Check.False(rig.View.Apps.Single(a => a.PackageId == Pkg).ExactRestoreKnown, "another install: not exact");
+        rig.Qualify(Pkg);
+        var plan = rig.Ws.RequestApproval(rig.View, Pkg, DeviceAction.Restore).Approval!;
+        Check.False(plan.ExactRestore, "the plan says Android's default");
+        Check.Equal(EnabledState.Default, plan.Target);
     }
 
     [Test("G3")]
@@ -798,5 +856,63 @@ public static class WriteTests
         public Task<SendResult> SendAsync(IDeviceSource source, ChangeOrder order, CancellationToken ct) => Task.FromResult(new SendResult(SendVerdict.NotSent, "test"));
         public Task<SendResult> OpenScreenAsync(IDeviceSource source, DeviceScreen screen, string buildFingerprint, CancellationToken ct, string? packageId = null) =>
             Task.FromResult(new SendResult(SendVerdict.Uncertain, "connection problem"));
+    }
+
+    [Test("DD-118")]
+    public static async Task A_boot_change_after_the_challenge_is_REGUARD_and_ends_the_session()
+    {
+        const string Pkg = "com.demo.oem.analytics";
+        using var rig = await Rig.StartAsync();
+        rig.Server.WhileWaitingForCommit = t => t.Device = t.Device with { BootId = "00000000-0000-4000-8000-0000000000aa" };
+        var r = await rig.Do(Pkg, DeviceAction.Disable);
+        Check.Equal(ChangeResultKind.NotMade, r.Kind, r.Message);
+        Check.Equal(EnabledState.Default, rig.DeviceState(Pkg), "unchanged");
+        Check.True(r.View.SessionEnded, "the session is over: Find boxes");
+        rig.Server.WhileWaitingForCommit = null;
+        Check.Equal(ChangeResultKind.Blocked, (await rig.Do(Pkg, DeviceAction.Disable)).Kind, "nothing more on that session");
+        Check.Equal(1, rig.Server.ChangeCommands.Count, "no second guarded session");
+    }
+
+    [Test("DD-118")]
+    public static async Task A_different_box_refusing_the_guard_ends_the_session()
+    {
+        const string Pkg = "com.demo.oem.analytics";
+        using var rig = await Rig.StartAsync();
+        rig.Server.BeforeGuardedChange = t => t.Device = t.Device with { BootId = "00000000-0000-4000-8000-0000000000bb" };
+        var r = await rig.Do(Pkg, DeviceAction.Disable);
+        Check.Equal(ChangeResultKind.NotMade, r.Kind, r.Message);
+        Check.True(r.View.SessionEnded, "session over");
+    }
+
+    [Test("DD-116")]
+    public static async Task Stderr_or_an_implausible_listing_after_COMMIT_is_UNKNOWN_never_nothing_changed()
+    {
+        const string Pkg = "com.demo.oem.analytics";
+        foreach (var (what, arrange) in new (string, Action<FakeAdbServer>)[]
+        {
+            ("stderr with STALE", s => { s.AfterRecheck = null; s.StderrAfterCommit = "warning: something\n"; s.WhileWaitingForCommit = t => t.InputMethod = Pkg + "/.Ime"; }),
+            ("stderr with REGUARD", s => { s.StderrAfterCommit = "warning\n"; s.WhileWaitingForCommit = t => t.Device = t.Device with { BootId = "00000000-0000-4000-8000-0000000000cc" }; }),
+            ("refused and listed zero times", s => { s.RefuseChange = "Error: refused"; s.ListedMatches = 0; }),
+            ("stderr with a reported change", s => s.StderrAfterCommit = "warning\n"),
+        })
+        {
+            using var rig = await Rig.StartAsync();
+            arrange(rig.Server);
+            var r = await rig.Do(Pkg, DeviceAction.Disable);
+            Check.Equal(ChangeResultKind.Unknown, r.Kind, what + ": " + r.Message);
+            Check.True(r.View.SessionEnded, what + ": session over");
+        }
+    }
+
+    [Test("DD-116")]
+    public static async Task Android_refusing_with_an_exact_read_back_is_declined_and_nothing_changed()
+    {
+        const string Pkg = "com.demo.oem.analytics";
+        using var rig = await Rig.StartAsync();
+        rig.Server.RefuseChange = "Error: java.lang.SecurityException: refused";
+        var r = await rig.Do(Pkg, DeviceAction.Disable);
+        Check.Equal(ChangeResultKind.NotMade, r.Kind, r.Message);
+        Check.Contains("refused", r.Message);
+        Check.False(r.View.SessionEnded, "a certain outcome keeps the session");
     }
 }

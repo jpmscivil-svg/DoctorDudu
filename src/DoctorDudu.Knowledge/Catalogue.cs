@@ -28,9 +28,28 @@ public sealed class Catalogue
             if (!_entries.TryAdd(e.PackageId, e)) throw new InvalidDataException($"Duplicate catalogue entry: {e.PackageId}");
         }
         ValidateEdges();
+        // Both directions of every edge (DD-115): an entry's own neededBy, and every entry that lists it in dependsOn,
+        // including edges to packages the catalogue has no entry for (so nothing mirrors them).
+        _dependents = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
+        void Add(string target, string dependent)
+        {
+            if (!_dependents.TryGetValue(target, out var set)) _dependents[target] = set = new HashSet<string>(StringComparer.Ordinal);
+            set.Add(dependent);
+        }
+        foreach (var e in _entries.Values)
+        {
+            foreach (var d in e.DependsOn) Add(d.PackageId, e.PackageId);
+            foreach (var n in e.NeededBy) Add(e.PackageId, n.PackageId);
+        }
     }
 
+    private readonly Dictionary<string, HashSet<string>> _dependents;
+
     public CatalogueEntry? Find(string packageId) => _entries.GetValueOrDefault(packageId);
+
+    /// <summary>Every package the catalogue says needs <paramref name="packageId"/>, from either side of the edge.</summary>
+    public IReadOnlyCollection<string> DependentsOf(string packageId) =>
+        _dependents.TryGetValue(packageId, out var set) ? set : (IReadOnlyCollection<string>)Array.Empty<string>();
 
     private Dictionary<string, DeviceProfile> _devices = new(StringComparer.OrdinalIgnoreCase);
 

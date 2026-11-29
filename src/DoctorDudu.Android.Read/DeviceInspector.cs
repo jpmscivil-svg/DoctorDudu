@@ -201,16 +201,14 @@ public sealed class DeviceInspector(IReadExecutor executor, TimeProvider clock)
     /// </summary>
     public async Task<IReadOnlySet<string>?> ReadProtectedRolesAsync(int userId, CancellationToken ct)
     {
-        var values = new List<string>();
-        foreach (var key in ReadRegistry.RoleKeys.Order(StringComparer.Ordinal))
-        {
-            var o = await Run(new ReadRequest.SecureRole(key, userId), ct).ConfigureAwait(false);
-            if (!o.Usable) return null;
-            values.Add(o.Stdout);
-        }
+        var ime = await Run(new ReadRequest.SecureRole("default_input_method", userId), ct).ConfigureAwait(false);
+        if (!ime.Usable) return null;
+        var a11y = await Run(new ReadRequest.SecureRole("enabled_accessibility_services", userId), ct).ConfigureAwait(false);
+        if (!a11y.Usable) return null;
         var home = await Run(new ReadRequest.HomeActivity(userId), ct).ConfigureAwait(false);
         if (!home.Usable) return null;
-        return ProtectedRoles.Parse(values, home.Stdout);
+        // Strict: anything not clearly understood is "roles unknown", which denies a change (DD-114).
+        return ProtectedRoles.ParseStrict(ime.Stdout, a11y.Stdout, home.Stdout).Roles;
     }
 
     /// <summary>Per-app memory now ("dumpsys meminfo"): slow on a TV box, so read when the Memory panel opens.</summary>

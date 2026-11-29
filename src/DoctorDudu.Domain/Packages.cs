@@ -45,6 +45,17 @@ public static partial class PackageId
         IsValid(candidate) ? candidate! : throw new ArgumentException("Invalid Android package id.", nameof(candidate));
 }
 
+/// <summary>
+/// Which install of an app this is (DD-117): its code path and install/update times from the package dump. A reinstall or
+/// update changes them. Corroboration, not an unforgeable identity.
+/// </summary>
+public sealed record InstallEvidence(string CodePath, string FirstInstallTime, string LastUpdateTime)
+{
+    /// <summary>A compact form for the record (hashed, so paths are not stored).</summary>
+    public string Fingerprint() => Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(
+        System.Text.Encoding.UTF8.GetBytes(CodePath + "|" + FirstInstallTime + "|" + LastUpdateTime)))[..32];
+}
+
 public sealed record PackageObservation(
     string PackageId,
     int UserId,
@@ -54,4 +65,8 @@ public sealed record PackageObservation(
     string? VersionName,
     long? VersionCode,
     string Source,
-    DateTimeOffset ObservedAt);
+    DateTimeOffset ObservedAt)
+{
+    /// <summary>The install evidence from the same dump, when all three fields were read once each.</summary>
+    public InstallEvidence? Install { get; init; }
+}

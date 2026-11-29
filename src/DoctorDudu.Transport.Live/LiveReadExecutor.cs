@@ -37,6 +37,9 @@ public sealed class LiveReadExecutor(AdbHostClient client, long transportId, Rea
     /// </summary>
     public bool SessionEnded => Volatile.Read(ref _ended) == 1;
 
+    /// <summary>Ends the session for good from outside the read path (a guarded change saw a different box or boot, or an unknown result, DD-118).</summary>
+    internal void End() => Volatile.Write(ref _ended, 1);
+
     /// <summary>Message for any read after the session ended.</summary>
     public const string Ended = "The connection to this box was interrupted (a restart or a different box answered). Use Find boxes, then scan again.";
     /// <summary>The boot id seen by the first identity-bound read ("" if the box does not let the shell read it).</summary>

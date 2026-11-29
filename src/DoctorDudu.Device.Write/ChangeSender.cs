@@ -77,8 +77,10 @@ public sealed class ChangeSender(ReadLog? log = null) : IChangeSender
         }
         catch (Exception ex) when (ex is IOException or System.Net.Sockets.SocketException or AdbProtocolException)
         {
-            // Before COMMIT nothing can change; after it the result is not known.
-            return committed ? new(SendVerdict.Uncertain, "connection problem after COMMIT") : new(SendVerdict.NotSent, "connection problem before anything was committed");
+            // Before COMMIT nothing can change; after it the result is not known, and the session is treated as disturbed.
+            if (!committed) return new(SendVerdict.NotSent, "connection problem before anything was committed");
+            EndSession(live);
+            return new(SendVerdict.Uncertain, "connection problem after COMMIT");
         }
         log?.RecordChange(live.TransportId, GuardedCommand.VerbText(order.Verb), r, committed);
 
@@ -89,24 +91,36 @@ public sealed class ChangeSender(ReadLog? log = null) : IChangeSender
         if (!committed)
         {
             if (r.Outcome == ShellOutcome.Exited && r.ExitCode == 3 && GuardedTranscript.Lines(stdout).Where(l => l.Length > 0).SequenceEqual([GuardedCommand.RefusedMarker + "_" + tag]))
+            {
+                // A different box, firmware or boot behind this connection: the session is over for good (DD-118).
+                EndSession(live);
                 return new(SendVerdict.RefusedByBox, "identity, firmware or boot did not match");
+            }
             if (declined is not null && declined.StartsWith("state:", StringComparison.Ordinal)) return new(SendVerdict.StateChanged, declined[6..]);
             // ABORT sent, or the session ended before the decision: the box sees ABORT or end of input and changes nothing.
             return new(SendVerdict.NotSent, declined ?? (r.Error ?? "the session ended before Doctor Dudu could decide"));
         }
 
-        // Committed: the box says what happened in the rest of the stream.
+        // Committed: the box says what happened in the rest of the stream. Every "nothing changed" ending must be exact,
+        // with a clean exit and nothing on stderr; anything else is UNKNOWN (DD-116).
         var done = GuardedTranscript.ReadCompletion(stdout, tag, order.PackageId, DateTimeOffset.UtcNow);
         var exited = r.Outcome == ShellOutcome.Exited;
+        var clean = exited && stderr.Length == 0;
         switch (done.Ending)
         {
-            case GuardedTranscript.Ending.Stale when exited && r.ExitCode == 6:
+            case GuardedTranscript.Ending.Stale when clean && r.ExitCode == 6:
                 return new(SendVerdict.StateChanged, "the app or the box's protected settings changed after the box showed them, so the box itself did not change anything");
-            case GuardedTranscript.Ending.Aborted when exited && r.ExitCode == 5:
+            case GuardedTranscript.Ending.Reguard when clean && r.ExitCode == 7:
+                // Identity, firmware or boot changed between the box showing its state and COMMIT: nothing changed, and this session is over (DD-118).
+                EndSession(live);
+                return new(SendVerdict.RefusedByBox, "the box's identity, firmware or boot changed during the change, so it changed nothing");
+            case GuardedTranscript.Ending.Aborted when clean && r.ExitCode == 5:
                 return new(SendVerdict.NotSent, "the box stopped waiting before Doctor Dudu's answer arrived, so it changed nothing");
             case GuardedTranscript.Ending.Completed:
                 break;
             default:
+                // The reason is not known: treat the connection as disturbed until the owner finds the box again (DD-118).
+                EndSession(live);
                 return new(SendVerdict.Uncertain, done.Problem ?? (r.Error ?? "the box's reply was incomplete after COMMIT"));
         }
 
@@ -115,16 +129,23 @@ public sealed class ChangeSender(ReadLog? log = null) : IChangeSender
             : null;
         var want = GuardedCommand.ExpectedReply(order.Verb, order.PackageId);
         var target = GuardedCommand.TargetOf(order.Verb);
-        var complete = exited && r.ExitCode == 0 && stderr.Length == 0 && done.AfterExit == 0 && done.ListExit == 0 && done.ListTotal > 0;
+        // The read-back is the evidence: the shell exited 0, the dump and the listing both read cleanly.
+        var readBack = exited && r.ExitCode == 0 && done.AfterExit == 0 && done.ListExit == 0 && done.ListTotal > 0;
+        var complete = readBack && clean;
         var p = after?.Package;
-        var sameApp = p is not null && p.VersionCode is not null && p.VersionCode == order.Expected.VersionCode && p.IsSystem == order.Expected.IsSystem;
+        var sameApp = p is not null && p.VersionCode is not null && p.VersionCode == order.Expected.VersionCode && p.IsSystem == order.Expected.IsSystem
+                      && p.Install is not null && p.Install == order.Expected.Install;
         if (complete && done.PostExit == 0 && done.Reply == want && sameApp && p!.Installed && p.EnabledState == target && after!.Listed == true)
             return new(SendVerdict.Applied, "reported: " + want + "; read back in the same session") { After = after };
-        // Android refused and the same session reads the app back exactly as approved: certainly unchanged.
-        if (complete && done.PostExit is not null and not 0 && sameApp && Workspace.SameState(p!, order.Expected))
+        // Android refused, and the same session reads the app back exactly as approved and listed exactly once: certainly unchanged.
+        // Android prints its refusal on stderr, so stderr is allowed here: the decision rests on the same-session read-back.
+        if (readBack && done.PostExit is not null and not 0 && sameApp && after!.Listed == true && Workspace.SameState(p!, order.Expected))
             return new(SendVerdict.Declined, "Android refused: " + Short(done.Reply.Length > 0 ? done.Reply : stderr)) { After = after };
+        EndSession(live);
         return new(SendVerdict.Uncertain, "the box said " + Short(done.Reply.Length > 0 ? done.Reply : stderr) + $" (exit {done.PostExit?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "?"}), and the read-back did not prove the requested state") { After = after };
     }
+
+    private static void EndSession(LiveDeviceSource live) => (live.Reader as LiveReadExecutor)?.End();
 
     private static string Short(string s) => s.Length > 120 ? s[..120] : s;
 

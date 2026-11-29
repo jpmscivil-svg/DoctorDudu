@@ -35,12 +35,19 @@ public sealed class RealShell : IDisposable
         foreach (var p in d.Packages)
             File.WriteAllText(Path.Combine(State, "pkgs", p.PackageId), SyntheticOutput.Render(d, new ReadRequest.DumpPackage(p.PackageId)).Stdout);
         Stub("getprop", """[ "$1" = ro.build.fingerprint ] && cat "$DD_STATE/fp" """);
-        Stub("dumpsys", """[ "$1" = package ] && { cat "$DD_STATE/pkgs/$2" 2>/dev/null || printf 'Activity Resolver Table:\n'; }""");
+        // Each package capture is counted, and an optional hook runs right after it (DD-113: a change between captures).
+        Stub("dumpsys", """
+            [ "$1" = package ] || exit 0
+            echo x >> "$DD_STATE/dumps"
+            cat "$DD_STATE/pkgs/$2" 2>/dev/null || printf 'Activity Resolver Table:\n'
+            [ -f "$DD_STATE/after-dump" ] && . "$DD_STATE/after-dump"
+            exit 0
+            """);
         Stub("cmd", """[ "$2" = resolve-activity ] && cat "$DD_STATE/home" """);
         Stub("settings", """
             case "$5" in
               android_id) cat "$DD_STATE/android_id";;
-              default_input_method) cat "$DD_STATE/ime";;
+              default_input_method) cat "$DD_STATE/ime"; if [ -f "$DD_STATE/ime-exit" ]; then exit "$(cat "$DD_STATE/ime-exit")"; fi;;
               *) echo null;;
             esac
             """);
@@ -93,6 +100,15 @@ public sealed class RealShell : IDisposable
     }
 
     public void SetIme(string value) => File.WriteAllText(Path.Combine(State, "ime"), value + "\n");
+
+    /// <summary>The settings read of the keyboard prints its value but exits with this code (DD-114: a failed role read).</summary>
+    public void FailImeRead(int exit) => File.WriteAllText(Path.Combine(State, "ime-exit"), exit.ToString(System.Globalization.CultureInfo.InvariantCulture) + "\n");
+
+    /// <summary>A shell snippet run by dumpsys right after each package capture (sourced; $2 is the package).</summary>
+    public void AfterEachDump(string snippet) => File.WriteAllText(Path.Combine(State, "after-dump"), snippet + "\n");
+
+    /// <summary>How many package captures dumpsys has served so far.</summary>
+    public int Dumps => File.Exists(Path.Combine(State, "dumps")) ? File.ReadAllLines(Path.Combine(State, "dumps")).Length : 0;
 
     public ProcessStartInfo StartInfo(string script)
     {

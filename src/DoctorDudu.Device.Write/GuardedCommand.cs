@@ -86,16 +86,20 @@ public static partial class GuardedCommand
         var text =
             $"g(){{ d=$(printf %s \"{ShellCommand.IdentityPrefix}|user={u}|salt={saltHex}|id=$(settings get --user {u} secure android_id)\" | sha256sum); " +
             $"[ \"${{d%% *}}\" = \"{deviceDigestHex}\" ] && [ \"$(getprop ro.build.fingerprint)\" = \"{buildFingerprint}\" ] && [ \"$(cat /proc/sys/kernel/random/boot_id)\" = \"{bootId}\" ]; }}; " +
-            $"k(){{ dumpsys package {p} | grep -E '^ *(versionCode|codePath|pkgFlags|firstInstallTime|lastUpdateTime)=|^ *User {u}: '; " +
-            $"echo {F("IME")}; settings get --user {u} secure default_input_method; " +
-            $"echo {F("A11Y")}; settings get --user {u} secure enabled_accessibility_services; " +
-            $"echo {F("HOME")}; cmd package resolve-activity --brief --user {u} -a android.intent.action.MAIN -c android.intent.category.HOME; }}; " +
-            $"if g; then echo {F("STATE")}; dumpsys package {p}; echo {F("STATE_END")} $?; k0=$(k); echo {F("KEY")}; printf '%s\\n' \"$k0\"; echo {F("READY")}; " +
+            // k: the key of ONE package capture given as $1 (DD-113), plus the three role reads, each checked (DD-114).
+            $"k(){{ printf '%s\\n' \"$1\" | grep -E '^ *(versionCode|codePath|pkgFlags|firstInstallTime|lastUpdateTime)=|^ *User {u}: ' || return 1; " +
+            $"i=$(settings get --user {u} secure default_input_method) || return 1; a=$(settings get --user {u} secure enabled_accessibility_services) || return 1; " +
+            $"h=$(cmd package resolve-activity --brief --user {u} -a android.intent.action.MAIN -c android.intent.category.HOME) || return 1; " +
+            $"echo {F("IME")}; printf '%s\\n' \"$i\"; echo {F("A11Y")}; printf '%s\\n' \"$a\"; echo {F("HOME")}; printf '%s\\n' \"$h\"; }}; " +
+            $"if g; then s0=$(dumpsys package {p}); e=$?; echo {F("STATE")}; printf '%s\\n' \"$s0\"; echo {F("STATE_END")} $e; " +
+            $"k0=$(k \"$s0\"); x=$?; echo {F("KEY")} $x; printf '%s\\n' \"$k0\"; echo {F("READY")}; " +
             $"if read -r -t {WaitSeconds.ToString(CultureInfo.InvariantCulture)} c && [ \"$c\" = \"COMMIT {nonce}\" ]; then " +
-            $"if g && [ -n \"$k0\" ] && [ \"$(k)\" = \"$k0\" ]; then echo {F("GO")}; pm {VerbText(verb)} --user {u} {p}; echo {F("POST")} $?; " +
+            $"if g; then " +
+            $"if [ $e -eq 0 ] && [ $x -eq 0 ] && s1=$(dumpsys package {p}) && k1=$(k \"$s1\") && [ \"$k1\" = \"$k0\" ]; then echo {F("GO")}; pm {VerbText(verb)} --user {u} {p}; echo {F("POST")} $?; " +
             $"echo {F("AFTER")}; dumpsys package {p}; echo {F("AFTER_END")} $?; " +
             $"l=$(pm list packages --user {u}); echo {F("LISTED")} $? $(printf '%s\\n' \"$l\" | grep -c .) $(printf '%s\\n' \"$l\" | grep -cxF package:{p}); echo {F("END")}; " +
             $"else echo {F("STALE")}; exit 6; fi; " +
+            $"else echo {F("REGUARD")}; exit 7; fi; " +
             $"else echo {F("ABORTED")}; exit 5; fi; " +
             $"else echo {RefusedMarker}_{tag}; exit 3; fi";
         return ShellCommand.FromVerifiedTemplate("guarded-change", text, t => Pattern().IsMatch(t));
@@ -117,16 +121,19 @@ public static partial class GuardedCommand
     [GeneratedRegex(
         @"\Ag\(\)\{ d=\$\(printf %s ""DoctorDudu/identity/v2\|user=(?<u>0|[1-9][0-9]{0,3})\|salt=[0-9a-f]{64}\|id=\$\(settings get --user \k<u> secure android_id\)"" \| sha256sum\); " +
         @"\[ ""\$\{d%% \*\}"" = ""[0-9a-f]{64}"" \] && \[ ""\$\(getprop ro\.build\.fingerprint\)"" = ""[A-Za-z0-9._/:-]{1,160}"" \] && \[ ""\$\(cat /proc/sys/kernel/random/boot_id\)"" = ""[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"" \]; \}; " +
-        @"k\(\)\{ dumpsys package (?<p>" + Pkg + @") \| grep -E '\^ \*\(versionCode\|codePath\|pkgFlags\|firstInstallTime\|lastUpdateTime\)=\|\^ \*User \k<u>: '; " +
-        @"echo DD_IME_(?<t>[0-9a-f]{16}); settings get --user \k<u> secure default_input_method; " +
-        @"echo DD_A11Y_\k<t>; settings get --user \k<u> secure enabled_accessibility_services; " +
-        @"echo DD_HOME_\k<t>; cmd package resolve-activity --brief --user \k<u> -a android\.intent\.action\.MAIN -c android\.intent\.category\.HOME; \}; " +
-        @"if g; then echo DD_STATE_\k<t>; dumpsys package \k<p>; echo DD_STATE_END_\k<t> \$\?; k0=\$\(k\); echo DD_KEY_\k<t>; printf '%s\\n' ""\$k0""; echo DD_READY_\k<t>; " +
+        @"k\(\)\{ printf '%s\\n' ""\$1"" \| grep -E '\^ \*\(versionCode\|codePath\|pkgFlags\|firstInstallTime\|lastUpdateTime\)=\|\^ \*User \k<u>: ' \|\| return 1; " +
+        @"i=\$\(settings get --user \k<u> secure default_input_method\) \|\| return 1; a=\$\(settings get --user \k<u> secure enabled_accessibility_services\) \|\| return 1; " +
+        @"h=\$\(cmd package resolve-activity --brief --user \k<u> -a android\.intent\.action\.MAIN -c android\.intent\.category\.HOME\) \|\| return 1; " +
+        @"echo DD_IME_(?<t>[0-9a-f]{16}); printf '%s\\n' ""\$i""; echo DD_A11Y_\k<t>; printf '%s\\n' ""\$a""; echo DD_HOME_\k<t>; printf '%s\\n' ""\$h""; \}; " +
+        @"if g; then s0=\$\(dumpsys package (?<p>" + Pkg + @")\); e=\$\?; echo DD_STATE_\k<t>; printf '%s\\n' ""\$s0""; echo DD_STATE_END_\k<t> \$e; " +
+        @"k0=\$\(k ""\$s0""\); x=\$\?; echo DD_KEY_\k<t> \$x; printf '%s\\n' ""\$k0""; echo DD_READY_\k<t>; " +
         @"if read -r -t 30 c && \[ ""\$c"" = ""COMMIT [0-9a-f]{32}"" \]; then " +
-        @"if g && \[ -n ""\$k0"" \] && \[ ""\$\(k\)"" = ""\$k0"" \]; then echo DD_GO_\k<t>; pm (?:disable-user|enable|default-state) --user \k<u> \k<p>; echo DD_POST_\k<t> \$\?; " +
+        @"if g; then " +
+        @"if \[ \$e -eq 0 \] && \[ \$x -eq 0 \] && s1=\$\(dumpsys package \k<p>\) && k1=\$\(k ""\$s1""\) && \[ ""\$k1"" = ""\$k0"" \]; then echo DD_GO_\k<t>; pm (?:disable-user|enable|default-state) --user \k<u> \k<p>; echo DD_POST_\k<t> \$\?; " +
         @"echo DD_AFTER_\k<t>; dumpsys package \k<p>; echo DD_AFTER_END_\k<t> \$\?; " +
         @"l=\$\(pm list packages --user \k<u>\); echo DD_LISTED_\k<t> \$\? \$\(printf '%s\\n' ""\$l"" \| grep -c \.\) \$\(printf '%s\\n' ""\$l"" \| grep -cxF package:\k<p>\); echo DD_END_\k<t>; " +
         @"else echo DD_STALE_\k<t>; exit 6; fi; " +
+        @"else echo DD_REGUARD_\k<t>; exit 7; fi; " +
         @"else echo DD_ABORTED_\k<t>; exit 5; fi; " +
         @"else echo DD_GUARD_MISMATCH_\k<t>; exit 3; fi\z",
         RegexOptions.CultureInvariant)]

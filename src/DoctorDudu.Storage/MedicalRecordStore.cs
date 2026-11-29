@@ -41,7 +41,11 @@ public enum ChangeOutcomeKind
 public enum ChangeKind { State, Remove, PutBack, Background }
 
 /// <summary>The exact approved state and action of an intent (v6, typed JSON).</summary>
-public sealed record IntentDetail(long? VersionCode, bool Installed, int EnabledValue, string Action);
+public sealed record IntentDetail(long? VersionCode, bool Installed, int EnabledValue, string Action)
+{
+    /// <summary>Which install of the app the change was for (hashed install evidence, DD-117). Null in older records.</summary>
+    public string? InstallFingerprint { get; init; }
+}
 
 public sealed record PendingChange(string Nonce, Guid DeviceId, int UserId, string PackageId, EnabledState From, EnabledState To, DateTimeOffset RequestedAt, ChangeKind Kind = ChangeKind.State)
 {
@@ -386,18 +390,22 @@ public sealed class MedicalRecordStore : IDisposable
     /// state change for the app was that switch-off, it was confirmed, and it was made on this firmware.
     /// Otherwise null, and switching back on uses Android's default and says so.
     /// </summary>
-    public EnabledState? StateBeforeSwitchOff(Guid deviceId, int userId, string packageId, string? build)
+    public EnabledState? StateBeforeSwitchOff(Guid deviceId, int userId, string packageId, string? build, string? installFingerprint = null)
     {
-        if (build is null) return null;
+        // Exact only for the same install of the app (DD-117): a record without install evidence, or for another install, is never used.
+        if (build is null || installFingerprint is null) return null;
         var row = _db.Query("""
             SELECT i.from_state, i.to_state, i.build,
-                   COALESCE((SELECT r.outcome FROM change_reconciliations r WHERE r.nonce = i.nonce ORDER BY r.seq DESC LIMIT 1), o.outcome)
+                   COALESCE((SELECT r.outcome FROM change_reconciliations r WHERE r.nonce = i.nonce ORDER BY r.seq DESC LIMIT 1), o.outcome),
+                   i.detail
             FROM change_intents i JOIN change_outcomes o ON o.nonce = i.nonce
             WHERE i.device_id = ? AND i.user_id = ? AND i.package_id = ? AND i.action = 'State'
             ORDER BY i.requested_at DESC LIMIT 1;
             """, deviceId.ToString("D"), userId, packageId).FirstOrDefault();
+        var detail = row?[4] is string json ? System.Text.Json.JsonSerializer.Deserialize<IntentDetail>(json) : null;
         return row is not null && row[0] is long from && row[1] is long to && to == (long)EnabledState.DisabledUser
                && row[2] as string == build && row[3] as string == nameof(ChangeOutcomeKind.Done)
+               && detail?.InstallFingerprint is { } recorded && recorded == installFingerprint
             ? (EnabledState)from : null;
     }
 

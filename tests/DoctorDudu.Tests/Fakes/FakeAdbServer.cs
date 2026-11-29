@@ -335,14 +335,30 @@ public sealed class FakeAdbServer
 
     private static readonly System.Text.RegularExpressions.Regex KeyLine = new(@"^ *(versionCode|codePath|pkgFlags|firstInstallTime|lastUpdateTime)=|^ *User 0: ");
 
-    /// <summary>What the template's function k prints: the app's stable package lines and the three role settings.</summary>
-    private static string Key(FakeTransport t, SimulatedDevice d, string pkg, string tag) =>
-        string.Concat(SyntheticOutput.Render(d, new ReadRequest.DumpPackage(pkg)).Stdout.Split('\n').Where(l => KeyLine.IsMatch(l)).Select(l => l + "\n")) +
+    /// <summary>What the template's function k prints for one package capture: its stable lines and the three role settings.</summary>
+    private static string Key(FakeTransport t, SimulatedDevice d, string dump, string tag) =>
+        string.Concat(dump.Split('\n').Where(l => KeyLine.IsMatch(l)).Select(l => l + "\n")) +
         $"DD_IME_{tag}\n{t.InputMethod}\nDD_A11Y_{tag}\nnull\nDD_HOME_{tag}\n" + SyntheticOutput.Render(d, new ReadRequest.HomeActivity(0)).Stdout;
 
+    /// <summary>"printf '%s\n' "$(cmd)"": the output with trailing newlines removed, then one.</summary>
+    private static string Captured(string output) => output.TrimEnd('\n') + "\n";
+
+    /// <summary>When set, Android refuses the change with this message on stderr and exit 1, changing nothing.</summary>
+    public string? RefuseChange { get; set; }
+
+    /// <summary>When set, printed on stderr at the end of a committed session (DD-116).</summary>
+    public string? StderrAfterCommit { get; set; }
+
+    /// <summary>When set, the listing reports the app this many times (DD-116).</summary>
+    public int? ListedMatches { get; set; }
+
+    /// <summary>Counts the package captures a session made (DD-113: exactly one before the ready line).</summary>
+    public int GuardedDumps { get; private set; }
+
     /// <summary>
-    /// Emulates the guarded session (template v2): identity, firmware and boot check; the app's block, its key and the
-    /// ready line; one complete stdin line; on the exact COMMIT line the re-check and key comparison, then the change,
+    /// Emulates the guarded session (template v3): identity, firmware and boot check; ONE package capture printed as the
+    /// state, its key and the role settings, then the ready line; one complete stdin line; on the exact COMMIT line the
+    /// identity check again (REGUARD if it fails), a new capture and key comparison (STALE if different), then the change,
     /// the read-back and the listing, each with its exit code. Faults drop the connection before or after applying.
     /// </summary>
     private async Task RunGuardedSessionAsync(PipeEnd server, FakeTransport transport, string text)
@@ -350,7 +366,7 @@ public sealed class FakeAdbServer
         BeforeGuardedChange?.Invoke(transport);
         var m = System.Text.RegularExpressions.Regex.Match(text,
             @"salt=(?<salt>[0-9a-f]{64})\|.*\$\{d%% \*\}"" = ""(?<digest>[0-9a-f]{64})"" \] && \[ ""\$\(getprop ro\.build\.fingerprint\)"" = ""(?<fp>[^""]+)"" \] && \[ ""\$\(cat /proc/sys/kernel/random/boot_id\)"" = ""(?<boot>[^""]+)"" \]; \}; " +
-            @"k\(\)\{ dumpsys package (?<pkg>[A-Za-z0-9_.]+) .*echo DD_IME_(?<t>[0-9a-f]{16});.*""COMMIT (?<nonce>[0-9a-f]{32})"".*echo DD_GO_\k<t>; pm (?<verb>[a-z-]+) --user (?<u>\d+) ");
+            @"k\(\)\{ .*echo DD_IME_(?<t>[0-9a-f]{16});.*s0=\$\(dumpsys package (?<pkg>[A-Za-z0-9_.]+)\).*""COMMIT (?<nonce>[0-9a-f]{32})"".*echo DD_GO_\k<t>; pm (?<verb>[a-z-]+) --user (?<u>\d+) ");
         if (!m.Success) { await WriteShellAsync(server, new ReadOutput(ShellOutcome.Exited, "", "sh: syntax error\n", 2, null)); return; }
         var pkg = m.Groups["pkg"].Value;
         var tag = m.Groups["t"].Value;
@@ -358,6 +374,7 @@ public sealed class FakeAdbServer
             Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(
                 ShellCommand.IdentityPreimage(m.Groups["salt"].Value, int.Parse(m.Groups["u"].Value, System.Globalization.CultureInfo.InvariantCulture), SyntheticOutput.SyntheticAndroidId(dev)))))
             == m.Groups["digest"].Value && dev.Fingerprint == m.Groups["fp"].Value && dev.BootId == m.Groups["boot"].Value;
+        string Dump(SimulatedDevice dev) { GuardedDumps++; return Captured(SyntheticOutput.Render(dev, new ReadRequest.DumpPackage(pkg)).Stdout); }
         SimulatedDevice d;
         lock (_gate) d = transport.Device;
         if (!G(d))
@@ -365,8 +382,9 @@ public sealed class FakeAdbServer
             await WriteShellAsync(server, new ReadOutput(ShellOutcome.Exited, $"DD_GUARD_MISMATCH_{tag}\n", "", 3, null));
             return;
         }
-        var key0 = Key(transport, d, pkg, tag);
-        var shown = $"DD_STATE_{tag}\n" + SyntheticOutput.Render(d, new ReadRequest.DumpPackage(pkg)).Stdout + $"DD_STATE_END_{tag} 0\nDD_KEY_{tag}\n" + key0;
+        var s0 = Dump(d);
+        var key0 = Key(transport, d, s0, tag);
+        var shown = $"DD_STATE_{tag}\n" + s0 + $"DD_STATE_END_{tag} 0\nDD_KEY_{tag} 0\n" + key0;
         await WritePacketsAsync(server, ShellPacketId.Stdout, Encoding.UTF8.GetBytes(shown));
         WhileWaitingForCommit?.Invoke(transport);
         await WritePacketsAsync(server, ShellPacketId.Stdout, Encoding.UTF8.GetBytes($"DD_READY_{tag}\n"));
@@ -378,9 +396,14 @@ public sealed class FakeAdbServer
             return;
         }
         lock (_gate) d = transport.Device;
-        if (!G(d) || Key(transport, d, pkg, tag) != key0)
+        if (!G(d))
         {
-            await FinishAsync(server, $"DD_STALE_{tag}\n", "", 6);
+            await FinishAsync(server, $"DD_REGUARD_{tag}\n", StderrAfterCommit ?? "", 7);
+            return;
+        }
+        if (Key(transport, d, Dump(d), tag) != key0)
+        {
+            await FinishAsync(server, $"DD_STALE_{tag}\n", StderrAfterCommit ?? "", 6);
             return;
         }
         AfterRecheck?.Invoke(transport);
@@ -391,7 +414,7 @@ public sealed class FakeAdbServer
         lock (_gate)
         {
             var cur = transport.Device;
-            (o, e, x) = Change(transport, cur, m, pkg, cur.Packages.FirstOrDefault(p => p.PackageId == pkg));
+            (o, e, x) = RefuseChange is { } why ? ("", why + "\n", 1) : Change(transport, cur, m, pkg, cur.Packages.FirstOrDefault(p => p.PackageId == pkg));
         }
         AfterGuardedChange?.Invoke(transport);
         if (Fault == FakeFault.DropAfterChange) { server.Dispose(); return; }
@@ -399,8 +422,8 @@ public sealed class FakeAdbServer
         lock (_gate) now = transport.Device;
         var list = SyntheticOutput.Render(now, new ReadRequest.ListPackages(0, PackageListKind.All)).Stdout.Split('\n', StringSplitOptions.RemoveEmptyEntries);
         var tail = o + $"DD_POST_{tag} {x}\nDD_AFTER_{tag}\n" + SyntheticOutput.Render(now, new ReadRequest.DumpPackage(pkg)).Stdout +
-                   $"DD_AFTER_END_{tag} 0\nDD_LISTED_{tag} 0 {list.Length} {list.Count(l => l == "package:" + pkg)}\nDD_END_{tag}\n";
-        await FinishAsync(server, tail, e, 0);
+                   $"DD_AFTER_END_{tag} 0\nDD_LISTED_{tag} 0 {list.Length} {ListedMatches ?? list.Count(l => l == "package:" + pkg)}\nDD_END_{tag}\n";
+        await FinishAsync(server, tail, e + (StderrAfterCommit ?? ""), 0);
     }
 
     private static async Task WritePacketsAsync(PipeEnd s, ShellPacketId id, byte[] data)

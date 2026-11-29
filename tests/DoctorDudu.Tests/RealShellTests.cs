@@ -148,6 +148,53 @@ public static class RealShellTests
         }
     }
 
+    /// <summary>The transcript the host has when it decides: everything up to and including the ready line.</summary>
+    private static string UpToReady(string o, string tag)
+    {
+        var i = o.IndexOf("DD_READY_" + tag + "\n", StringComparison.Ordinal);
+        return i < 0 ? o : o[..(i + ("DD_READY_" + tag + "\n").Length)];
+    }
+
+    [Test("DD-113")]
+    public static void The_state_shown_and_its_key_come_from_one_capture()
+    {
+        RequireShell();
+        foreach (var (from, to) in new[] { (1, 0), (0, 3), (3, 0), (1, 3) })
+        {
+            var d = Box();
+            using var shell = new RealShell(d);
+            shell.Edit(Pkg, t => System.Text.RegularExpressions.Regex.Replace(t, @" enabled=\d", " enabled=" + from));
+            // Right after the first capture the app changes: under v2 the state shown and the key could disagree.
+            shell.AfterEachDump($"[ ! -f \"$DD_STATE/flipped\" ] && {{ touch \"$DD_STATE/flipped\"; sed -i 's/ enabled=[0-9]/ enabled={to}/' \"$DD_STATE/pkgs/$2\"; }}");
+            var (text, nonce, tag) = Template(d);
+            var dumpsAtReady = -1;
+            var (o, x) = Session(shell, text, tag, () => dumpsAtReady = shell.Dumps, "COMMIT " + nonce + "\n");
+            Check.Equal(1, dumpsAtReady, $"{from}->{to}: exactly one capture before the ready line");
+            var c = GuardedTranscript.ReadChallenge(UpToReady(o, tag), tag, Pkg, DateTimeOffset.UtcNow);
+            Check.Equal(null, c.Problem, $"{from}->{to}: the challenge is consistent: {c.Problem}");
+            Check.Equal((EnabledState)from, c.State!.EnabledState, $"{from}->{to}: shows what was captured");
+            // The box's own second capture sees the change and refuses.
+            Check.Equal(6, x, $"{from}->{to}: " + o);
+            Check.Equal(GuardedTranscript.Ending.Stale, GuardedTranscript.ReadCompletion(o, tag, Pkg, DateTimeOffset.UtcNow).Ending);
+            Check.Equal(to, shell.App(Pkg).Enabled, $"{from}->{to}: only the outside change happened");
+        }
+    }
+
+    [Test("DD-114")]
+    public static void A_failed_role_read_is_refused_by_the_host_and_by_the_box()
+    {
+        RequireShell();
+        var d = Box();
+        using var shell = new RealShell(d);
+        shell.FailImeRead(1);
+        var (text, nonce, tag) = Template(d);
+        var (o, x) = Session(shell, text, tag, null, "COMMIT " + nonce + "\n");
+        Check.Contains($"DD_KEY_{tag} 1\n", o);
+        Check.True(GuardedTranscript.ReadChallenge(UpToReady(o, tag), tag, Pkg, DateTimeOffset.UtcNow).Problem is not null, "the host would not answer COMMIT");
+        Check.Equal(6, x, "and the box refuses even if it did: " + o);
+        Check.Equal(0, shell.App(Pkg).Enabled, "unchanged");
+    }
+
     [Test("L3-shell")]
     public static void A_different_boot_or_firmware_is_refused_before_anything_is_shown()
     {

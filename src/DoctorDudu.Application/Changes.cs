@@ -164,7 +164,7 @@ public sealed partial class Workspace
     {
         if (action is not (DeviceAction.Disable or DeviceAction.Restore) || !state.Installed)
             return (default, default, false, "This kind of change is not available until it has its own lab qualification.");
-        var recorded = action == DeviceAction.Restore ? _store.StateBeforeSwitchOff(deviceId, UserId, state.PackageId, build) : null;
+        var recorded = action == DeviceAction.Restore ? _store.StateBeforeSwitchOff(deviceId, UserId, state.PackageId, build, state.Install?.Fingerprint()) : null;
         var to = action == DeviceAction.Disable ? EnabledState.DisabledUser : recorded ?? EnabledState.Default;
         if (TransitionPolicy.Evaluate(state.EnabledState, to) != TransitionVerdict.Allowed)
             return (default, default, false, "This change is not one Doctor Dudu allows.");
@@ -183,6 +183,7 @@ public sealed partial class Workspace
         if (app is null || app.Status != ObservationStatus.Observed || app.State is null)
             return (null, "The app's state on screen was not read cleanly. Rescan first.");
         if (app.State.VersionCode is null) return (null, "The app's version was not read, so nothing is changed. Rescan first.");
+        if (app.State.Install is null) return (null, "The app's install details were not read, so nothing is changed. Rescan first.");
         var offered = app.Actions.FirstOrDefault(a => a.Action == action);
         if (offered is not { Available: true }) return (null, offered?.Reason ?? "That change is not offered.");
         var source = _sources.FirstOrDefault(s => s.DeviceId == view.Device.DeviceId);
@@ -282,9 +283,13 @@ public sealed partial class Workspace
         }
     }
 
-    /// <summary>Exact state equality for a change: installed, the explicit enabled value (0-4), system flag, and a known, equal version (DD-081/107).</summary>
+    /// <summary>
+    /// Exact state equality for a change: installed, the explicit enabled value (0-4), system flag, a known, equal version,
+    /// and the same install (code path and install/update times, DD-117) (DD-081/107).
+    /// </summary>
     public static bool SameState(PackageObservation a, PackageObservation b) =>
-        a.Installed == b.Installed && a.EnabledState == b.EnabledState && a.IsSystem == b.IsSystem && a.VersionCode is not null && a.VersionCode == b.VersionCode;
+        a.Installed == b.Installed && a.EnabledState == b.EnabledState && a.IsSystem == b.IsSystem && a.VersionCode is not null && a.VersionCode == b.VersionCode
+        && a.Install is not null && a.Install == b.Install;
 
     private async Task<ChangeResult> ApplyChangeCoreAsync(DeviceView view, Pending pending, CancellationToken ct)
     {
@@ -335,7 +340,8 @@ public sealed partial class Workspace
 
         // Durable intent first (WAL + FULL), keyed by the approval's nonce. Nothing is sent if this fails.
         _store.RecordChangeIntent(approval.Nonce, view.Device.DeviceId, UserId, packageId, from, to, requested, ChangeKind.State, fingerprint,
-            new IntentDetail(approval.Seen.VersionCode, approval.Seen.Installed, (int)approval.Seen.EnabledState, action.ToString()));
+            new IntentDetail(approval.Seen.VersionCode, approval.Seen.Installed, (int)approval.Seen.EnabledState, action.ToString())
+            { InstallFingerprint = approval.Seen.Install?.Fingerprint() });
 
         var order = new ChangeOrder(packageId, plan.Verb, approval.Seen, fingerprint, approval.Nonce, () => Invalid(pending));
         var sent = await _changes.SendAsync(source, order, ct).ConfigureAwait(false);
@@ -343,17 +349,18 @@ public sealed partial class Workspace
         {
             case SendVerdict.RefusedByBox:
                 _store.RecordChangeOutcome(approval.Nonce, ChangeOutcomeKind.NotMade, from, $"Not changed: the box's own check refused ({sent.Detail}).");
-                return new(ChangeResultKind.NotMade, "Nothing changed: the box did not match the one Doctor Dudu read (identity, firmware or a restart). Rescan and try again.", fresh);
+                return new(ChangeResultKind.NotMade, "Nothing changed: the box did not match the one Doctor Dudu read (identity, firmware or a restart). Rescan and try again.", Refresh(fresh));
             case SendVerdict.StateChanged:
                 _store.RecordChangeOutcome(approval.Nonce, ChangeOutcomeKind.NotMade, from, $"Not changed: {sent.Detail}.");
-                return new(ChangeResultKind.NotMade, "Nothing changed: the app or the box changed just before the change. Rescan and decide again.", fresh);
+                return new(ChangeResultKind.NotMade, "Nothing changed: the app or the box changed just before the change. Rescan and decide again.", Refresh(fresh));
             case SendVerdict.NotSent:
                 _store.RecordChangeOutcome(approval.Nonce, ChangeOutcomeKind.NotMade, from, $"Not sent: {sent.Detail}");
-                return new(ChangeResultKind.NotMade, $"Nothing changed: {sent.Detail}", fresh);
+                return new(ChangeResultKind.NotMade, $"Nothing changed: {sent.Detail}", Refresh(fresh));
         }
 
         var observed = sent.After?.Package;
-        var final = observed is not null ? UpdateRow(view, new PackageRow(packageId, ObservationStatus.Observed, observed, null) { Uid = row.Uid }) : fresh;
+        // The view is built after the outcome is recorded, so what it shows (such as an exact switch-back-on) reflects it.
+        DeviceView Final() => observed is not null ? UpdateRow(view, new PackageRow(packageId, ObservationStatus.Observed, observed, null) { Uid = row.Uid }) : Refresh(fresh);
         if (sent.Verdict == SendVerdict.Applied)
         {
             var msg = action == DeviceAction.Disable
@@ -361,18 +368,18 @@ public sealed partial class Workspace
                 : plan.Exact ? $"Switched back on: {label}, to its recorded state ({EnabledStateText.Describe(to).ToLowerInvariant()}). Confirmed in the same session."
                 : $"Switched on: {label}, to Android's default state. Its earlier state was not recorded on this firmware. Confirmed in the same session.";
             _store.RecordChangeOutcome(approval.Nonce, ChangeOutcomeKind.Done, observed!.EnabledState, msg);
-            return new(ChangeResultKind.Done, msg, final);
+            return new(ChangeResultKind.Done, msg, Final());
         }
         if (sent.Verdict == SendVerdict.Declined)
         {
             _store.RecordChangeOutcome(approval.Nonce, ChangeOutcomeKind.NotMade, observed?.EnabledState, $"Not changed: {sent.Detail}; read back unchanged in the same session.");
-            return new(ChangeResultKind.NotMade, $"Android refused the change ({sent.Detail}); the app is unchanged. Nothing else was sent.", final);
+            return new(ChangeResultKind.NotMade, $"Android refused the change ({sent.Detail}); the app is unchanged. Nothing else was sent.", Final());
         }
         // Uncertain: no separate read can turn this into a confirmed change, and even an unchanged read can be overtaken
         // by a late completion, so it stays UNKNOWN until a later complete scan observes it (DD-089, DD-108).
         var unknown = $"UNKNOWN: Doctor Dudu could not confirm whether {label} changed ({sent.Detail}). It will not retry. It stays UNKNOWN until a later complete scan, at least two minutes on, on the same firmware, shows the app's state.";
         _store.RecordChangeOutcome(approval.Nonce, ChangeOutcomeKind.Unknown, observed?.EnabledState, unknown);
-        return new(ChangeResultKind.Unknown, unknown, final);
+        return new(ChangeResultKind.Unknown, unknown, Final());
     }
 
     /// <summary>Opens one app's info screen on the TV, where the remote can clear its cache. Changes nothing by itself.</summary>

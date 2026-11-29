@@ -20,7 +20,11 @@ public sealed record SimulatedPackage(
     long VersionCode,
     EnabledState State,
     DumpQuirk Quirk = DumpQuirk.None,
-    bool Installed = true);
+    bool Installed = true)
+{
+    /// <summary>The "lastUpdateTime" the dump shows (tests change it to simulate a reinstall at the same version).</summary>
+    public string? InstallTime { get; init; }
+}
 
 public enum SettingPresence { Value, LiteralNullOrAbsent, Unsupported }
 

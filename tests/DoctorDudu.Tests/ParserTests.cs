@@ -159,4 +159,25 @@ public static class ParserTests
         Check.Equal(1, DoctorDudu.Android.Read.PackageListParser.Parse("package:android\npackage:android\npackage:com.example.app\n").RejectedLines, "a duplicate still is");
         Check.Equal(1, DoctorDudu.Android.Read.PackageListParser.Parse("package:androidx\npackage:com.example.app\n").RejectedLines, "only the exact framework name");
     }
+
+    [Test("DD-120")]
+    public static void The_framework_entry_is_legitimate_in_app_ops_storage_and_Home_but_never_an_app()
+    {
+        var ops = DoctorDudu.Android.Read.AppOpsParser.ParsePackages("android\ncom.demo.a\n");
+        Check.True(ops is not null && ops.SetEquals(["com.demo.a"]), "android skipped, app kept");
+        Check.Equal(null, DoctorDudu.Android.Read.AppOpsParser.ParsePackages("android\nandroid\ncom.demo.a\n"), "framework twice: not understood");
+        Check.Equal(null, DoctorDudu.Android.Read.AppOpsParser.ParsePackages("com.demo.a\ncom.demo.a\n"), "an app twice: not understood");
+        Check.Equal(null, DoctorDudu.Android.Read.AppOpsParser.ParsePackages("com.demo.a\nError: oops\n"), "stray line: not understood");
+
+        string Disk(string names, string sizes) =>
+            "App Size: 1\nApp Data Size: 1\nApp Cache Size: 1\nPhotos Size: 0\nVideos Size: 0\nAudio Size: 0\nDownloads Size: 0\nSystem Size: 1\nOther Size: 0\n" +
+            $"Package Names: {names}\nApp Sizes: {sizes}\nApp Data Sizes: {sizes}\nCache Sizes: {sizes}\n";
+        var ok = DoctorDudu.Android.Read.DiskStatsParser.Parse(Disk("[\"android\",\"com.demo.a\"]", "[5,7]"))!;
+        Check.Equal(1, ok.Apps.Count, "framework not listed as an app");
+        Check.Equal(7L, ok.Apps[0].AppBytes, "sizes stay aligned after skipping it");
+        Check.Equal(1, DoctorDudu.Android.Read.DiskStatsParser.Parse(Disk("[\"com.demo.a\",\"bad name\"]", "[5,7]"))!.Apps.Count, "a name that is not an app id is dropped (informational list)");
+        Check.Equal(0, DoctorDudu.Android.Read.DiskStatsParser.Parse(Disk("[\"com.demo.a\",\"com.demo.a\"]", "[5,7]"))!.Apps.Count, "a repeated app drops it too");
+
+        Check.True(DoctorDudu.Android.Read.ProtectedRoles.ParseStrict("null", "null", "priority=0\nandroid/com.android.internal.app.ResolverActivity\n").Problem is not null, "the framework's chooser never counts as the Home app");
+    }
 }

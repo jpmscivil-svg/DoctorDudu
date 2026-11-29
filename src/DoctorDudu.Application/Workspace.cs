@@ -335,9 +335,10 @@ public sealed partial class Workspace : IDisposable
             Decision = decision ?? (_store.GetDecisions(record.DeviceId, UserId).TryGetValue(packageId, out var d) ? d.Decision : OwnerDecision.None),
             DeviceAllowsChanges = Permissions.Allows(record.DeviceId),
             HasUnresolvedChange = _store.HasUnresolvedChange(record.DeviceId, packageId),
-            NeededByProtectedApp = entry?.NeededBy.Any(n => installed.Contains(n.PackageId) && _catalogue.Find(n.PackageId) is { } dep && (dep.Protected || dep.Risk == RiskTier.Critical)) == true,
+            // Both edge directions (DD-115): an installed app that is protected or critical, or unknown to the catalogue, and needs this one.
+            NeededByProtectedApp = _catalogue.DependentsOf(packageId).Any(n => installed.Contains(n) && (_catalogue.Find(n) is not { } dep || dep.Protected || dep.Risk == RiskTier.Critical)),
             Evidence = entry is null || entry.Evidence.Count == 0 ? EvidenceScope.Unknown : entry.Evidence.Select(e => e.ScopeFor(record.Model, build)).Min(),
-            ExactRestoreKnown = state is not null && _store.StateBeforeSwitchOff(record.DeviceId, UserId, packageId, build) is not null,
+            ExactRestoreKnown = state is not null && _store.StateBeforeSwitchOff(record.DeviceId, UserId, packageId, build, state.Install?.Fingerprint()) is not null,
             Qualified = features,
         };
     }
@@ -474,6 +475,8 @@ public sealed partial class Workspace : IDisposable
             // A state change is settled only by the same install of the app: present, installed, version known and unchanged.
             if (row is not { Status: ObservationStatus.Observed, State: { Installed: true, VersionCode: { } version } st }) continue;
             if (p.Detail?.VersionCode is not { } approvedVersion || approvedVersion != version) continue;
+            // The same install too (DD-117): a reinstall at the same version is another app as far as this change goes.
+            if (p.Detail.InstallFingerprint is not { } approvedInstall || st.Install?.Fingerprint() != approvedInstall) continue;
             var state = st.EnabledState;
             if (state == p.To) _store.RecordChangeOutcome(p.Nonce, ChangeOutcomeKind.ObservedTarget, state, $"{p.PackageId} is {EnabledStateText.Describe(state).ToLowerInvariant()}{Note}.");
             else if (state == p.From) _store.RecordChangeOutcome(p.Nonce, ChangeOutcomeKind.ObservedBefore, state, $"{p.PackageId} is as it was before{Note}.");

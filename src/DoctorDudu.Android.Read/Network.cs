@@ -169,11 +169,13 @@ public static class AppOpsParser
         var t = stdout.Replace("\r", "", StringComparison.Ordinal).Trim();
         if (t == "No operations." || t.Length == 0) return new HashSet<string>(StringComparer.Ordinal);
         var set = new HashSet<string>(StringComparer.Ordinal);
+        var framework = false;
         foreach (var line in t.Split('\n'))
         {
             var id = line.Trim();
-            if (!Domain.PackageId.IsValid(id)) return null;
-            set.Add(id);
+            // The framework ("android") is a legitimate holder, never an app Doctor Dudu changes; once only (DD-120).
+            if (id == PackageListParser.Framework && !framework) { framework = true; continue; }
+            if (!Domain.PackageId.IsValid(id) || !set.Add(id)) return null;
         }
         return set;
     }
