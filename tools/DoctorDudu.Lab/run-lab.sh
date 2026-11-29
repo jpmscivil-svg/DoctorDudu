@@ -24,7 +24,16 @@ for v in 1 2; do "$BT/apksigner" sign --ks "$W/lab.jks" --ks-pass pass:labpass -
 "$ADB" version | head -2 | tee "$OUT/adb-version.txt"
 "$ADB" kill-server || true
 # Always give the emulator back to the default server at the end, so the runner can shut it down.
-cleanup() { "$ADB" -P 5038 kill-server >/dev/null 2>&1 || true; "$ADB" start-server >/dev/null 2>&1 || true; sleep 3; "$ADB" devices || true; }
+# The emulator is also stopped here (the runner's own shutdown has been seen to hang after it).
+cleanup() {
+  "$ADB" -P 5038 kill-server >/dev/null 2>&1 || true
+  "$ADB" start-server >/dev/null 2>&1 || true
+  sleep 3
+  "$ADB" -s emulator-5554 emu kill >/dev/null 2>&1 || true
+  sleep 8
+  pkill -9 -f qemu-system >/dev/null 2>&1 || true
+  pkill -9 -f crashpad_handler >/dev/null 2>&1 || true
+}
 trap cleanup EXIT
 ADB_USB=0 ADB_MDNS=0 ADB_EMU=0 "$ADB" -P 5038 start-server
 "$ADB" -P 5038 connect 127.0.0.1:5555

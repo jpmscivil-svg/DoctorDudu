@@ -136,9 +136,17 @@ public sealed class AdbSession(Stream stream) : IAsyncDisposable
                         answered = true;
                         // Exactly up to the end of the ready line: the host decides on what the box printed before it waited.
                         var reply = decide(so[..(at + marker.Length)], decoder.Stderr);
-                        await stream.WriteAsync(ShellV2.Encode(ShellPacketId.Stdin, System.Text.Encoding.ASCII.GetBytes(endLine ? reply + "\n" : reply)), timeout.Token).ConfigureAwait(false);
-                        await stream.WriteAsync(ShellV2.Encode(ShellPacketId.CloseStdin, []), timeout.Token).ConfigureAwait(false);
-                        await stream.FlushAsync(timeout.Token).ConfigureAwait(false);
+                        try
+                        {
+                            await stream.WriteAsync(ShellV2.Encode(ShellPacketId.Stdin, System.Text.Encoding.ASCII.GetBytes(endLine ? reply + "\n" : reply)), timeout.Token).ConfigureAwait(false);
+                            await stream.WriteAsync(ShellV2.Encode(ShellPacketId.CloseStdin, []), timeout.Token).ConfigureAwait(false);
+                            await stream.FlushAsync(timeout.Token).ConfigureAwait(false);
+                        }
+                        catch (IOException)
+                        {
+                            // The box may already have stopped waiting and closed its side (seen on the G4c emulator):
+                            // keep reading whatever it printed before, so a clean ABORTED is still recognised.
+                        }
                         onAnswered?.Invoke();
                     }
                 }

@@ -39,6 +39,7 @@ public static class Program
 
         Cli("install", "-r", apk1);
         var lab = await Lab.StartAsync(_port, _serial);
+        Fresh = async () => lab = await Lab.StartAsync(_port, _serial);
         Note($"Emulator: Android {lab.View.Device.Firmware.AndroidRelease} (SDK {lab.View.Device.Firmware.SdkLevel}); boot id shown to the shell: {lab.View.BootCheck}; " +
              $"scan: {lab.View.Apps.Count} apps, complete={lab.View.Snapshot.InventoryComplete}");
         Record("L6-emu", "boot id readable by the shell (emulator)", "Available", lab.View.BootCheck.ToString(), lab.View.BootCheck == BootCheck.Available);
@@ -127,6 +128,18 @@ public static class Program
             return ($"{r.Kind}; box state right after {state}, 2 s later {settled}", r.Kind == ChangeResultKind.Unknown);
         });
 
+        await Scenario("L3", "an UNKNOWN blocks further changes to the app until a later complete scan settles it", "second change not offered", async () =>
+        {
+            Cli("shell", "pm", "default-state", "--user", "0", Fixture);
+            using var cts = new CancellationTokenSource();
+            var first = await lab.DoAsync(DeviceAction.Disable, new ChangeSender { Answered = cts.Cancel }, ct: cts.Token);
+            await lab.RescanAsync();
+            var app = lab.View.Apps.Single(a => a.PackageId == Fixture);
+            var offered = app.Actions.Any(a => a.Available);
+            Cli("shell", "pm", "default-state", "--user", "0", Fixture);
+            return ($"first {first.Kind}; anything offered afterwards={offered}", first.Kind == ChangeResultKind.Unknown && !offered);
+        });
+
         // ---- L5: policy on the real box ----
         await Scenario("L5", "unconfirmed plan applied directly", "Blocked, nothing sent", async () =>
         {
@@ -178,6 +191,7 @@ public static class Program
     }
 
     private static readonly List<string> Notes = [];
+    private static Func<Task> Fresh = () => Task.CompletedTask;
     private static void Note(string s) { Notes.Add(s); Console.WriteLine("NOTE " + s); }
 
     private static void Record(string gate, string name, string expected, string got, bool pass)
@@ -190,6 +204,8 @@ public static class Program
     {
         try
         {
+            // Each scenario starts from a fresh record: an UNKNOWN left by one (correctly) blocks the app for the next.
+            await Fresh();
             var (got, pass) = await run();
             Record(gate, name, expected, got, pass);
         }
