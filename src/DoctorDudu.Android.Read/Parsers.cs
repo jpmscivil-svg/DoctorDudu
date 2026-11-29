@@ -61,6 +61,13 @@ public static class PackageListParser
 {
     public sealed record Result(IReadOnlyList<string> Packages, int RejectedLines);
 
+    /// <summary>
+    /// Android's own framework package, listed on every box as "package:android". It has no dot, so it is not a valid
+    /// app id for Doctor Dudu (never shown, never a change target), but it is a legitimate line: not a rejection.
+    /// Found on the G4c emulator, where treating it as a rejection made every package list "incomplete".
+    /// </summary>
+    public const string Framework = "android";
+
     public static Result Parse(string stdout)
     {
         var packages = new List<string>();
@@ -71,6 +78,7 @@ public static class PackageListParser
             if (line.Length == 0) continue;
             if (!line.StartsWith("package:", StringComparison.Ordinal)) { rejected++; continue; }
             var id = line["package:".Length..];
+            if (id == Framework && seen.Add(id)) continue;
             if (!PackageId.IsValid(id) || !seen.Add(id)) { rejected++; continue; }
             packages.Add(id);
         }

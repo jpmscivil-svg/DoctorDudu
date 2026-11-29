@@ -164,6 +164,8 @@ public static class SyntheticOutput
             PackageListKind.Disabled => d.Packages.Where(p => p.Installed && !EnabledStateText.IsEffectivelyEnabled(p.State)),
             _ => d.Packages.Where(p => p.Installed),
         };
+        // Every real box lists Android's framework package too (seen on the G4c emulator); third-party and disabled lists do not.
+        if (l.Kind is PackageListKind.All or PackageListKind.IncludingRemoved or PackageListKind.System) sb.Append("package:android\n");
         foreach (var p in items) sb.Append("package:").Append(p.PackageId).Append('\n');
         return sb.ToString();
     }

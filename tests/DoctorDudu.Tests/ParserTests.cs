@@ -148,4 +148,15 @@ public static class ParserTests
         var df = DfParser.Parse("Filesystem 1K-blocks Used Available Use% Mounted on\n/dev/x 100 40 60 40% /data\n")!;
         Check.Equal(60L, df.AvailableKb);
     }
+
+    [Test("T12")]
+    public static void The_framework_package_line_is_legitimate_but_never_an_app()
+    {
+        // Every real Android lists "package:android" (seen on the G4c Android 9 emulator). It must not make the list incomplete.
+        var r = DoctorDudu.Android.Read.PackageListParser.Parse("package:android\npackage:com.android.settings\npackage:com.example.app\n");
+        Check.Equal(0, r.RejectedLines, "not a rejection");
+        Check.True(r.Packages.SequenceEqual(["com.android.settings", "com.example.app"]), "not listed as an app");
+        Check.Equal(1, DoctorDudu.Android.Read.PackageListParser.Parse("package:android\npackage:android\npackage:com.example.app\n").RejectedLines, "a duplicate still is");
+        Check.Equal(1, DoctorDudu.Android.Read.PackageListParser.Parse("package:androidx\npackage:com.example.app\n").RejectedLines, "only the exact framework name");
+    }
 }
