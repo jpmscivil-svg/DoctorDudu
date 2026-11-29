@@ -16,7 +16,7 @@ public static partial class GuardedTranscript
     /// <summary>Each frame name and how many integer arguments it carries.</summary>
     private static readonly Dictionary<string, int> Arity = new(StringComparer.Ordinal)
     {
-        ["STATE"] = 0, ["STATE_END"] = 1, ["KEY"] = 1, ["IME"] = 0, ["A11Y"] = 0, ["HOME"] = 0, ["READY"] = 0,
+        ["STATE"] = 0, ["STATE_END"] = 1, ["KEY"] = 1, ["IME"] = 0, ["A11Y"] = 0, ["HOME"] = 0, ["PKGS"] = 0, ["READY"] = 0,
         ["GO"] = 0, ["POST"] = 1, ["AFTER"] = 0, ["AFTER_END"] = 1, ["LISTED"] = 3, ["END"] = 0,
         ["STALE"] = 0, ["REGUARD"] = 0, ["ABORTED"] = 0, ["GUARD_MISMATCH"] = 0,
     };
@@ -24,6 +24,9 @@ public static partial class GuardedTranscript
     /// <summary>The package lines the template's key keeps (same expression as its grep -E).</summary>
     [GeneratedRegex(@"^ *(versionCode|codePath|pkgFlags|firstInstallTime|lastUpdateTime)=|^ *User 0: ", RegexOptions.CultureInvariant)]
     private static partial Regex KeyLine();
+
+    [GeneratedRegex(@"\A[0-9a-f]{64}  -\z", RegexOptions.CultureInvariant)]
+    private static partial Regex PkgsDigest();
 
     private static readonly string[] RequiredKeyFields = ["versionCode=", "codePath=", "pkgFlags=", "firstInstallTime=", "lastUpdateTime=", "User 0: "];
 
@@ -66,10 +69,10 @@ public static partial class GuardedTranscript
         var body = lines[..^1];
         var ix = Index(body, tag);
         if (ix is null) return new(null, null, "the box's output had unexpected, malformed or repeated frames");
-        string[] expected = ["STATE", "STATE_END", "KEY", "IME", "A11Y", "HOME", "READY"];
+        string[] expected = ["STATE", "STATE_END", "KEY", "IME", "A11Y", "HOME", "PKGS", "READY"];
         if (ix.Count != expected.Length || expected.Any(e => !ix.ContainsKey(e))) return new(null, null, "the box's output frames were missing or extra");
         int L(string n) => ix[n].Line;
-        if (!(L("STATE") == 0 && L("STATE_END") > 0 && L("KEY") > L("STATE_END") && L("IME") > L("KEY") && L("A11Y") > L("IME") && L("HOME") > L("A11Y") && L("READY") == body.Length - 1 && L("READY") > L("HOME")))
+        if (!(L("STATE") == 0 && L("STATE_END") > 0 && L("KEY") > L("STATE_END") && L("IME") > L("KEY") && L("A11Y") > L("IME") && L("HOME") > L("A11Y") && L("PKGS") > L("HOME") && L("READY") == body.Length - 1 && L("READY") == L("PKGS") + 2))
             return new(null, null, "the box's output frames were out of order");
         if (ix["STATE_END"].Args[0] != 0) return new(null, null, "the box could not read the app's state");
         if (ix["KEY"].Args[0] != 0) return new(null, null, "the box could not read the app's key or its keyboard, accessibility and Home settings");
@@ -86,7 +89,9 @@ public static partial class GuardedTranscript
         if (RequiredKeyFields.Any(f => !derived.Any(l => l.TrimStart().StartsWith(f, StringComparison.Ordinal))))
             return new(null, null, "state:the app's version, install or user details were not all shown");
 
-        var (roles, problem) = ProtectedRoles.ParseStrict(Between(body, L("IME"), L("A11Y")), Between(body, L("A11Y"), L("HOME")), Between(body, L("HOME"), L("READY")));
+        // The installed set's digest: exactly one sha256sum line (the box compares it again itself after COMMIT, DD-115).
+        if (!PkgsDigest().IsMatch(body[L("PKGS") + 1])) return new(null, null, "the box's installed-app digest was not understood");
+        var (roles, problem) = ProtectedRoles.ParseStrict(Between(body, L("IME"), L("A11Y")), Between(body, L("A11Y"), L("HOME")), Between(body, L("HOME"), L("PKGS")));
         return new(dump.Package, roles, problem is null ? null : "the box's keyboard, accessibility or Home settings were not understood: " + problem);
     }
 
@@ -105,7 +110,7 @@ public static partial class GuardedTranscript
         if (ix is null) return Bad("unexpected, malformed or repeated frames");
         if (!ix.TryGetValue("READY", out var readyF)) return Bad("no ready line");
         var ready = readyF.Line;
-        string[] before = ["STATE", "STATE_END", "KEY", "IME", "A11Y", "HOME", "READY"];
+        string[] before = ["STATE", "STATE_END", "KEY", "IME", "A11Y", "HOME", "PKGS", "READY"];
         var after = ix.Keys.Except(before).ToList();
         bool OnlyBlanksAfter(int i) => lines.Skip(i + 1).All(l => l.Length == 0);
         foreach (var (name, ending) in new[] { ("STALE", Ending.Stale), ("REGUARD", Ending.Reguard), ("ABORTED", Ending.Aborted) })

@@ -22,6 +22,7 @@ public static class SyntheticOutput
             ? o.Stdout + Transport.Adb.ShellCommand.BatchSeparator + (i + 1).ToString(CultureInfo.InvariantCulture) + " " + (o.ExitCode ?? 0).ToString(CultureInfo.InvariantCulture) + "\n"
             : ""))),
         ReadRequest.GetSetting s => Setting(d, s),
+        ReadRequest.ShellCapability => Ok("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad  -\nDD_READT 1 1\n"),
         ReadRequest.MemInfo => Ok($"MemTotal:        {d.MemTotalKb} kB\nMemFree:          {d.MemAvailableKb / 3} kB\nMemAvailable:     {d.MemAvailableKb} kB\nBuffers:           20480 kB\nCached:           {d.MemAvailableKb / 2} kB\n"),
         ReadRequest.DataStorage => Ok($"Filesystem     1K-blocks    Used Available Use% Mounted on\n/dev/block/dm-2 {d.DataSizeKb} {d.DataUsedKb} {d.DataSizeKb - d.DataUsedKb} {d.DataUsedKb * 100 / d.DataSizeKb}% /data\n"),
         ReadRequest.Thermal => d.ThermalStatus is null

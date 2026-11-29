@@ -106,8 +106,18 @@ public sealed partial record ShellCommand
         Text = text;
     }
 
+    /// <summary>
+    /// G4c L6 read-only check that the box's shell has what the guarded template relies on: sha256sum (hashing a
+    /// constant) and a bounded read that really stops waiting ("read -t", timed against a pipe that stays open longer).
+    /// Changes nothing; reads nothing about the box.
+    /// </summary>
+    public const string ShellCapabilityText =
+        "printf %s abc | sha256sum; sleep 3 | { s=$(date +%s); read -r -t 1 v; r=$?; echo DD_READT $r $(( $(date +%s) - s )); }";
+
+    public static ShellCommand ShellCapability() => new("shell-capability", ShellCapabilityText);
+
     public static bool IsAcceptable(string? text) =>
-        IsSafe(text) || IsBatch(text) || (text is not null && (IdentityDigestPattern().IsMatch(text) ||
+        text == ShellCapabilityText || IsSafe(text) || IsBatch(text) || (text is not null && (IdentityDigestPattern().IsMatch(text) ||
             (BoundPattern().Match(text) is { Success: true } b && (IsSafe(b.Groups["inner"].Value) || IsBatch(b.Groups["inner"].Value)))));
 
     /// <summary>Separator prefix: after part i the box prints "DD_SEP_i &lt;exit code&gt;" on its own line (DD-098).</summary>

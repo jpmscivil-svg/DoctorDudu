@@ -74,6 +74,8 @@ internal static class BootProbe
             times.Add(System.Diagnostics.Stopwatch.GetElapsedTime(t).TotalMilliseconds);
         }
         var roles = await inspector.ReadProtectedRolesAsync(Workspace.UserId, CancellationToken.None);
+        // The shell capabilities the guarded change relies on, checked on this box itself (report 25, L6): read-only.
+        var guard = await inspector.ReadShellCapabilityAsync(CancellationToken.None);
         var result = new
         {
             at = started,
@@ -88,6 +90,8 @@ internal static class BootProbe
             firmwareFingerprintRead = view.Device.Firmware.BuildFingerprint != "unknown",
             user0PackagesComplete = view.Snapshot.InventoryComplete,
             protectedRolesReadable = roles is not null,
+            shellSha256Works = guard.Sha256,
+            shellReadTimeoutWorks = guard.ReadTimeout,
             scanMs = Math.Round(scanMs),
             boundReadMs = times.Select(t => Math.Round(t)).ToList(),
             changesSent = 0,

@@ -136,6 +136,7 @@ public static class RealShellTests
             ("version update", s => s.Edit(Pkg, t => System.Text.RegularExpressions.Regex.Replace(t, @"versionCode=(\d+)", "versionCode=999"))),
             ("reinstall (new install time)", s => s.Edit(Pkg, t => t.Replace("    pkgFlags=", "    lastUpdateTime=2026-11-29 18:00:00\n    pkgFlags=", StringComparison.Ordinal))),
             ("new keyboard", s => s.SetIme(Pkg + "/.Ime")),
+            ("an app installed meanwhile (DD-115)", s => File.AppendAllText(Path.Combine(s.State, "list"), "package:com.demo.newly.installed\n")),
         })
         {
             var d = Box();
@@ -295,5 +296,24 @@ public static class RealShellTests
             Check.Equal(ChangeResultKind.Unknown, r.Kind, r.Message);
             Check.Equal(3, rig.Shell.App(Pkg).Enabled, "it did change: UNKNOWN is the honest answer, never NotMade");
         }
+    }
+
+    [Test("L6-prep")]
+    public static void The_read_only_guard_capability_check_passes_in_mksh_and_fails_without_a_bounded_read()
+    {
+        RequireShell();
+        using var shell = new RealShell(Box());
+        var watch = Stopwatch.StartNew();
+        var (o, e, x) = shell.Run(ShellCommand.ShellCapabilityText, null);
+        Check.Equal(0, x, e);
+        var (sha, timed, problem) = DoctorDudu.Android.Read.ShellCapabilityParser.Parse(o);
+        Check.True(sha && timed && problem is null, o);
+        Check.True(watch.Elapsed < TimeSpan.FromSeconds(10), "bounded");
+        Check.True(DoctorDudu.Android.Read.ReadRegistry.TryRecogniseText(ShellCommand.ShellCapabilityText, out var r) && r is DoctorDudu.Android.Read.ReadRequest.ShellCapability, "a registered read");
+        // A shell whose read ignores the time limit waits for the pipe to close: refused.
+        var (_, timed2, p2) = DoctorDudu.Android.Read.ShellCapabilityParser.Parse("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad  -\nDD_READT 1 3\n");
+        Check.False(timed2, "3 s: no timeout");
+        Check.True(p2 is not null, "problem");
+        Check.False(DoctorDudu.Android.Read.ShellCapabilityParser.Parse("sha256sum: not found\nDD_READT 1 1\n").Sha256, "no sha256sum");
     }
 }

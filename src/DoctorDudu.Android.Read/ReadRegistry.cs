@@ -46,6 +46,8 @@ public abstract record ReadRequest
     public sealed record BackgroundMode(string PackageId, int UserId) : ReadRequest;
     /// <summary>On-device SHA-256 of the installation salt and Android ID. The raw ID is never returned.</summary>
     public sealed record IdentityDigest(string SaltHex, int UserId) : ReadRequest;
+    /// <summary>Shell capabilities the guarded template needs (sha256sum, read -t): a constant command, no device data.</summary>
+    public sealed record ShellCapability : ReadRequest;
     /// <summary>An identity-bound read: the identity proof and one registered read in the same stream (DD-063).</summary>
     public sealed record Bound(string SaltHex, int UserId, ReadRequest Inner) : ReadRequest;
 }
@@ -113,9 +115,10 @@ public static class ReadRegistry
             => new("appops-query", $"cmd appops query-op --user {I(b.UserId)} {AppOpsParser.Op} ignore"),
         ReadRequest.BackgroundMode m when ValidUser(m.UserId) && PackageId.IsValid(m.PackageId)
             => new("appops-get", $"cmd appops get --user {I(m.UserId)} {m.PackageId} {AppOpsParser.Op}"),
+        ReadRequest.ShellCapability => ShellCommand.ShellCapability(),
         ReadRequest.IdentityDigest i when ValidUser(i.UserId) && IsSaltHex(i.SaltHex)
             => ShellCommand.IdentityDigest(i.SaltHex, i.UserId),
-        ReadRequest.Bound b when ValidUser(b.UserId) && IsSaltHex(b.SaltHex) && b.Inner is not (ReadRequest.Bound or ReadRequest.IdentityDigest)
+        ReadRequest.Bound b when ValidUser(b.UserId) && IsSaltHex(b.SaltHex) && b.Inner is not (ReadRequest.Bound or ReadRequest.IdentityDigest or ReadRequest.ShellCapability)
             => ShellCommand.Bound(b.SaltHex, b.UserId, Build(b.Inner)),
         _ => throw new ReadDeniedException($"Read request not in registry: {request}"),
     };
@@ -154,6 +157,7 @@ public static class ReadRegistry
 
     private static ReadRequest? Match(string text)
     {
+        if (text == ShellCommand.ShellCapabilityText) return new ReadRequest.ShellCapability();
         var identity = ShellCommand.IdentityDigestPattern().Match(text);
         if (identity.Success && TryUser(identity.Groups["u"].Value, out var iu))
             return new ReadRequest.IdentityDigest(identity.Groups["salt"].Value, iu);
@@ -163,7 +167,7 @@ public static class ReadRegistry
             return matched.All(p => p is ReadRequest.GetProp or ReadRequest.GetSetting) ? new ReadRequest.Batch(matched!) : null;
         }
         var bound = ShellCommand.BoundPattern().Match(text);
-        if (bound.Success && TryUser(bound.Groups["u"].Value, out var bu) && Match(bound.Groups["inner"].Value) is { } inner and not (ReadRequest.Bound or ReadRequest.IdentityDigest))
+        if (bound.Success && TryUser(bound.Groups["u"].Value, out var bu) && Match(bound.Groups["inner"].Value) is { } inner and not (ReadRequest.Bound or ReadRequest.IdentityDigest or ReadRequest.ShellCapability))
             return new ReadRequest.Bound(bound.Groups["salt"].Value, bu, inner);
         var parts = text.Split(' ');
         return parts switch
@@ -230,6 +234,24 @@ public static class ReadRegistry
     {
         n = s == "global" ? SettingsNamespace.Global : SettingsNamespace.System;
         return s is "global" or "system";
+    }
+}
+
+/// <summary>What the guard-capability check showed.</summary>
+public static class ShellCapabilityParser
+{
+    private const string AbcSha256 = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad  -";
+
+    /// <summary>(sha256sum works, read -t stops waiting on time, problem). The read must end non-zero within 2 s of a pipe left open 3 s.</summary>
+    public static (bool Sha256, bool ReadTimeout, string? Problem) Parse(string stdout)
+    {
+        var lines = stdout.Replace("\r", "", StringComparison.Ordinal).Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        if (lines.Length != 2) return (false, false, "unexpected output");
+        var sha = lines[0] == AbcSha256;
+        var p = lines[1].Split(' ');
+        var timed = p.Length == 3 && p[0] == "DD_READT" && int.TryParse(p[1], NumberStyles.None, CultureInfo.InvariantCulture, out var rc) && rc != 0
+                    && int.TryParse(p[2], NumberStyles.None, CultureInfo.InvariantCulture, out var secs) && secs <= 2;
+        return (sha, timed, sha && timed ? null : "a capability the guard needs is missing");
     }
 }
 

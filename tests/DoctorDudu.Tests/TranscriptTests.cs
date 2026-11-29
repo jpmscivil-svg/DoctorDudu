@@ -21,14 +21,16 @@ public static class TranscriptTests
     private static string KeyOf(string dump) =>
         string.Concat(dump.Split('\n').Where(l => Regex.IsMatch(l, @"^ *(versionCode|codePath|pkgFlags|firstInstallTime|lastUpdateTime)=|^ *User 0: ")).Select(l => l + "\n"));
 
+    private const string Digest = "7777777777777777777777777777777777777777777777777777777777777777  -\n";
+
     private const string Home = "priority=0 preferredOrder=0 match=0x108000 specificIndex=-1 isDefault=true\ncom.google.android.tvlauncher/.MainActivity\n";
 
     /// <summary>A valid challenge exactly as template v3 prints it.</summary>
-    private static string Challenge(string? dump = null, string? key = null, string stateEnd = "0", string keyExit = "0", string ime = "null\n", string a11y = "null\n", string home = Home)
+    private static string Challenge(string? dump = null, string? key = null, string stateEnd = "0", string keyExit = "0", string ime = "null\n", string a11y = "null\n", string home = Home, string pkgs = Digest)
     {
         var d = dump ?? Dump();
         return $"DD_STATE_{Tag}\n{d}DD_STATE_END_{Tag} {stateEnd}\nDD_KEY_{Tag} {keyExit}\n{key ?? KeyOf(d)}" +
-               $"DD_IME_{Tag}\n{ime}DD_A11Y_{Tag}\n{a11y}DD_HOME_{Tag}\n{home}DD_READY_{Tag}\n";
+               $"DD_IME_{Tag}\n{ime}DD_A11Y_{Tag}\n{a11y}DD_HOME_{Tag}\n{home}DD_PKGS_{Tag}\n{pkgs}DD_READY_{Tag}\n";
     }
 
     private static string Done(string listed = "0 25 1", string post = "0") =>
@@ -57,6 +59,9 @@ public static class TranscriptTests
             ("out of order", Challenge().Replace($"DD_IME_{Tag}\nnull\nDD_A11Y_{Tag}\nnull\n", $"DD_A11Y_{Tag}\nnull\nDD_IME_{Tag}\nnull\n", StringComparison.Ordinal)),
             ("output before the state", "hello\n" + Challenge()),
             ("not ending on the ready line", Challenge() + "x"),
+            ("installed-set digest missing", Challenge(pkgs: "")),
+            ("installed-set digest malformed", Challenge(pkgs: "sha256sum: not found\n")),
+            ("installed-set digest with extra lines", Challenge(pkgs: Digest + Digest)),
         })
             Check.True(GuardedTranscript.ReadChallenge(text, Tag, Pkg, At).Problem is not null, what);
     }

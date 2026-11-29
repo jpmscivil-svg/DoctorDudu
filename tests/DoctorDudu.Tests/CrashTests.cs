@@ -24,7 +24,7 @@ public static class CrashTests
     private const string Pkg = "com.demo.oem.analytics";
     private static readonly byte[] Secret = SHA512.HashData("l4-crash"u8);
 
-    public enum Point { AfterIntent, DuringChallenge, AfterCommit, AfterApplied }
+    public enum Point { BeforeIntent, AfterIntent, DuringChallenge, AfterCommit, AfterApplied }
 
     private static void RequireShell()
     {
@@ -79,6 +79,8 @@ public static class CrashTests
         };
         var (server, ws, view) = await OpenAsync(shell, db, TimeProvider.System, at == Point.AfterIntent ? new DieBeforeSend(sender) : sender);
         if (at == Point.AfterApplied) server.AfterGuardedChange = _ => Die("after-applied");
+        // During the fresh reads Doctor Dudu makes after the owner's Yes and before the durable intent.
+        if (at == Point.BeforeIntent) server.BeforeRead = _ => Die("before-intent");
         var (approval, why) = ws.RequestApproval(view, Pkg, DeviceAction.Disable);
         if (approval is null || !ws.Confirm(approval)) { Console.WriteLine("NOT-OFFERED " + why); return 2; }
         Console.WriteLine("APPLYING");
@@ -97,15 +99,20 @@ public static class CrashTests
     private struct RLimit { public ulong Cur; public ulong Max; }
 
     /// <summary>Helper mode: everything ready, then no file may grow past 4 KiB (SQLite sees a full disk), then switch off.</summary>
-    public static async Task<int> DiskFullChild(string shellRoot, string db)
+    public static async Task<int> DiskFullChild(string where, string shellRoot, string db)
     {
         var shell = RealShell.Reopen(shellRoot);
         var (server, ws, view) = await OpenAsync(shell, db, TimeProvider.System, new ChangeSender());
         var (approval, why) = ws.RequestApproval(view, Pkg, DeviceAction.Disable);
         if (approval is null || !ws.Confirm(approval)) { Console.WriteLine("NOT-OFFERED " + why); return 2; }
         signal(25 /* SIGXFSZ */, 1 /* SIG_IGN */);
-        var limit = new RLimit { Cur = 4096, Max = ulong.MaxValue };
-        if (setrlimit(1 /* RLIMIT_FSIZE */, ref limit) != 0) { Console.WriteLine("NO-RLIMIT " + Marshal.GetLastPInvokeError()); return 4; }
+        void Fill()
+        {
+            var limit = new RLimit { Cur = 4096, Max = ulong.MaxValue };
+            if (setrlimit(1 /* RLIMIT_FSIZE */, ref limit) != 0) throw new InvalidOperationException("NO-RLIMIT " + Marshal.GetLastPInvokeError());
+        }
+        // "intent": the disk is full before the durable intent; "outcome": it fills after the box changed, before the outcome is written.
+        if (where == "intent") Fill(); else server.AfterGuardedChange = _ => Fill();
         string outcome;
         try
         {
@@ -129,7 +136,7 @@ public static class CrashTests
         using var p = Process.Start(psi)!;
         var o = p.StandardOutput.ReadToEndAsync();
         var e = p.StandardError.ReadToEndAsync();
-        if (!p.WaitForExit(25_000)) { p.Kill(true); throw new TimeoutException("child did not finish"); }
+        if (!p.WaitForExit(20_000)) { p.Kill(true); throw new TimeoutException("child did not finish"); }
         return (p.ExitCode, o.Result + e.Result);
     }
 
@@ -147,6 +154,19 @@ public static class CrashTests
                 var before = shell.App(Pkg).Enabled;
                 var (exit, output) = RunChild("--l4-crash", point.ToString(), shell.Root, db);
                 Check.True(output.Contains("APPLYING", StringComparison.Ordinal) && !output.Contains("SURVIVED", StringComparison.Ordinal), $"{point}: the process died mid-change (exit {exit}): {output}");
+                if (point == Point.BeforeIntent)
+                {
+                    // Nothing durable and nothing sent: the new process sees no change at all, and the app is offered again.
+                    Check.Equal(before, shell.App(Pkg).Enabled, "box unchanged");
+                    var (_, ws0, view0) = await OpenAsync(shell, db, new ManualClock(DateTimeOffset.UtcNow), new ChangeSender());
+                    using (ws0)
+                    {
+                        Check.False(ws0.Timeline(view0.Device.DeviceId).Any(e => e.Kind is RecordEventKind.ChangeRequested or RecordEventKind.ChangeDone), "no intent, nothing claimed");
+                        Check.True(view0.Apps.Single(a => a.PackageId == Pkg).Actions.Single(a => a.Action == DeviceAction.Disable).Available, "nothing left pending");
+                    }
+                    Console.WriteLine($"  L4 {point}: child exit {exit}; box {before}->{shell.App(Pkg).Enabled}; reopened: no intent, nothing pending");
+                    continue;
+                }
                 await Task.Delay(1500); // an orphaned box shell may still be finishing what it was told
                 var boxNow = shell.App(Pkg).Enabled;
                 switch (point)
@@ -190,24 +210,44 @@ public static class CrashTests
     }
 
     [Test("L4")]
-    public static async Task A_failed_write_of_the_intent_sends_nothing()
+    public static async Task A_failed_write_of_the_intent_sends_nothing_and_of_the_outcome_leaves_UNKNOWN()
     {
         RequireShell();
-        using var dir = new TempDir();
-        var shell = new RealShell(DemoFleet.CreateBoxA() with { BootId = RealShell.HostBootId });
-        try
+        foreach (var where in new[] { "intent", "outcome" })
         {
-            var (exit, output) = RunChild("--l4-diskfull", shell.Root, dir.File("record.db"));
-            Check.Equal(0, exit, output);
-            Check.True(output.Contains("THREW", StringComparison.Ordinal) || output.Contains("RESULT NotMade", StringComparison.Ordinal) || output.Contains("RESULT Blocked", StringComparison.Ordinal), "the write failure surfaced: " + output);
-            Check.Contains("SENT 0 ", output);
-            Console.WriteLine("  L4 disk full: " + output.Trim());
-            Check.Equal(0, shell.App(Pkg).Enabled, "the box is unchanged");
-            await Task.CompletedTask;
-        }
-        finally
-        {
-            shell.Dispose();
+            using var dir = new TempDir();
+            var db = dir.File("record.db");
+            var shell = new RealShell(DemoFleet.CreateBoxA() with { BootId = RealShell.HostBootId });
+            try
+            {
+                var (exit, output) = RunChild("--l4-diskfull", where, shell.Root, db);
+                Check.Equal(0, exit, output);
+                Check.Contains("THREW", output);
+                Console.WriteLine($"  L4 disk full at {where}: " + output.Trim());
+                if (where == "intent")
+                {
+                    Check.Contains("SENT 0 ", output);
+                    Check.Equal(0, shell.App(Pkg).Enabled, "the box is unchanged");
+                    continue;
+                }
+                Check.Contains("SENT 1 ", output);
+                Check.Equal(3, shell.App(Pkg).Enabled, "the box did change");
+                // The outcome was never written: the reopened record has the durable intent and treats it as UNKNOWN.
+                var clock = new ManualClock(DateTimeOffset.UtcNow);
+                var (_, ws, view) = await OpenAsync(shell, db, clock, new ChangeSender());
+                using (ws)
+                {
+                    Check.False(ws.Timeline(view.Device.DeviceId).Any(e => e.Kind == RecordEventKind.ChangeDone), "not done");
+                    Check.Contains("UNKNOWN", view.Apps.Single(a => a.PackageId == Pkg).Actions.Single(a => a.Action == DeviceAction.Restore).Reason);
+                    clock.Now += TimeSpan.FromMinutes(3);
+                    view = await ws.ScanAsync(view.Device.DeviceId, CancellationToken.None);
+                    Check.True(ws.Timeline(view.Device.DeviceId).Any(e => e.Kind == RecordEventKind.ChangeObserved), "settled by observation only");
+                }
+            }
+            finally
+            {
+                shell.Dispose();
+            }
         }
     }
 }

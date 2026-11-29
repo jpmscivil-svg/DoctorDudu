@@ -90,7 +90,9 @@ public static partial class GuardedCommand
             $"k(){{ printf '%s\\n' \"$1\" | grep -E '^ *(versionCode|codePath|pkgFlags|firstInstallTime|lastUpdateTime)=|^ *User {u}: ' || return 1; " +
             $"i=$(settings get --user {u} secure default_input_method) || return 1; a=$(settings get --user {u} secure enabled_accessibility_services) || return 1; " +
             $"h=$(cmd package resolve-activity --brief --user {u} -a android.intent.action.MAIN -c android.intent.category.HOME) || return 1; " +
-            $"echo {F("IME")}; printf '%s\\n' \"$i\"; echo {F("A11Y")}; printf '%s\\n' \"$a\"; echo {F("HOME")}; printf '%s\\n' \"$h\"; }}; " +
+            // The installed set, so a protected dependant installed meanwhile is caught by the box itself (DD-115).
+            $"l=$(pm list packages --user {u}) || return 1; " +
+            $"echo {F("IME")}; printf '%s\\n' \"$i\"; echo {F("A11Y")}; printf '%s\\n' \"$a\"; echo {F("HOME")}; printf '%s\\n' \"$h\"; echo {F("PKGS")}; printf '%s\\n' \"$l\" | sha256sum; }}; " +
             $"if g; then s0=$(dumpsys package {p}); e=$?; echo {F("STATE")}; printf '%s\\n' \"$s0\"; echo {F("STATE_END")} $e; " +
             $"k0=$(k \"$s0\"); x=$?; echo {F("KEY")} $x; printf '%s\\n' \"$k0\"; echo {F("READY")}; " +
             $"if read -r -t {WaitSeconds.ToString(CultureInfo.InvariantCulture)} c && [ \"$c\" = \"COMMIT {nonce}\" ]; then " +
@@ -124,7 +126,8 @@ public static partial class GuardedCommand
         @"k\(\)\{ printf '%s\\n' ""\$1"" \| grep -E '\^ \*\(versionCode\|codePath\|pkgFlags\|firstInstallTime\|lastUpdateTime\)=\|\^ \*User \k<u>: ' \|\| return 1; " +
         @"i=\$\(settings get --user \k<u> secure default_input_method\) \|\| return 1; a=\$\(settings get --user \k<u> secure enabled_accessibility_services\) \|\| return 1; " +
         @"h=\$\(cmd package resolve-activity --brief --user \k<u> -a android\.intent\.action\.MAIN -c android\.intent\.category\.HOME\) \|\| return 1; " +
-        @"echo DD_IME_(?<t>[0-9a-f]{16}); printf '%s\\n' ""\$i""; echo DD_A11Y_\k<t>; printf '%s\\n' ""\$a""; echo DD_HOME_\k<t>; printf '%s\\n' ""\$h""; \}; " +
+        @"l=\$\(pm list packages --user \k<u>\) \|\| return 1; " +
+        @"echo DD_IME_(?<t>[0-9a-f]{16}); printf '%s\\n' ""\$i""; echo DD_A11Y_\k<t>; printf '%s\\n' ""\$a""; echo DD_HOME_\k<t>; printf '%s\\n' ""\$h""; echo DD_PKGS_\k<t>; printf '%s\\n' ""\$l"" \| sha256sum; \}; " +
         @"if g; then s0=\$\(dumpsys package (?<p>" + Pkg + @")\); e=\$\?; echo DD_STATE_\k<t>; printf '%s\\n' ""\$s0""; echo DD_STATE_END_\k<t> \$e; " +
         @"k0=\$\(k ""\$s0""\); x=\$\?; echo DD_KEY_\k<t> \$x; printf '%s\\n' ""\$k0""; echo DD_READY_\k<t>; " +
         @"if read -r -t 30 c && \[ ""\$c"" = ""COMMIT [0-9a-f]{32}"" \]; then " +

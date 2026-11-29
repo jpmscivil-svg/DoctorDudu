@@ -272,6 +272,13 @@ public sealed class DeviceInspector(IReadExecutor executor, TimeProvider clock)
     }
 
     /// <summary>Reads the firmware fingerprint now, or null if it cannot be read cleanly.</summary>
+    /// <summary>Whether the box's shell has what the guarded template needs (read-only, constant command).</summary>
+    public async Task<(bool Sha256, bool ReadTimeout, string? Problem)> ReadShellCapabilityAsync(CancellationToken ct)
+    {
+        var o = await executor.ExecuteAsync(ReadRegistry.Build(new ReadRequest.ShellCapability()), ct).ConfigureAwait(false);
+        return o.Usable ? ShellCapabilityParser.Parse(o.Stdout) : (false, false, o.Error ?? "the check did not run");
+    }
+
     public async Task<string?> ReadFingerprintAsync(CancellationToken ct)
     {
         var o = await Run(new ReadRequest.GetProp("ro.build.fingerprint"), ct).ConfigureAwait(false);

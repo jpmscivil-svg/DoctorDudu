@@ -43,6 +43,8 @@ public static class Program
         Note($"Emulator: Android {lab.View.Device.Firmware.AndroidRelease} (SDK {lab.View.Device.Firmware.SdkLevel}); boot id shown to the shell: {lab.View.BootCheck}; " +
              $"scan: {lab.View.Apps.Count} apps, complete={lab.View.Snapshot.InventoryComplete}");
         Record("L6-emu", "boot id readable by the shell (emulator)", "Available", lab.View.BootCheck.ToString(), lab.View.BootCheck == BootCheck.Available);
+        var cap = await new DoctorDudu.Android.Read.DeviceInspector(lab.Source.Reader, TimeProvider.System).ReadShellCapabilityAsync(CancellationToken.None);
+        Record("L6-emu", "shell capabilities the guard needs (sha256sum, read -t), read-only check", "both work", $"sha256sum={cap.Sha256} read-t={cap.ReadTimeout}", cap.Sha256 && cap.ReadTimeout);
         Record("L2", "fixture read cleanly with its version", "Observed v1", Describe(lab.App()), lab.App() is { Installed: true, VersionCode: 1 });
 
         // ---- L2: real shell, successful round trips with exact read-back ----

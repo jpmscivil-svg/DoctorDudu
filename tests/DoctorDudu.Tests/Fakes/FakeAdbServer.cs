@@ -231,6 +231,7 @@ public sealed class FakeAdbServer
                 return;
             }
 
+            BeforeRead?.Invoke(request!);
             await server.WriteAsync(Encoding.ASCII.GetBytes("OKAY"));
             var output = SyntheticOutput.Render(transport.Device, request!);
             await WriteShellAsync(server, output);
@@ -248,6 +249,9 @@ public sealed class FakeAdbServer
         await s.WriteAsync(body);
         s.Dispose();
     }
+
+    /// <summary>Runs before each recognised read is answered (L4: a crash during Doctor Dudu's fresh reads).</summary>
+    public Action<ReadRequest>? BeforeRead { get; set; }
 
     /// <summary>Lets a test change the box between Doctor Dudu's fresh read and the guarded command (DD-064).</summary>
     public Action<FakeTransport>? BeforeGuardedChange { get; set; }
@@ -339,7 +343,9 @@ public sealed class FakeAdbServer
     /// <summary>What the template's function k prints for one package capture: its stable lines and the three role settings.</summary>
     private static string Key(FakeTransport t, SimulatedDevice d, string dump, string tag) =>
         string.Concat(dump.Split('\n').Where(l => KeyLine.IsMatch(l)).Select(l => l + "\n")) +
-        $"DD_IME_{tag}\n{t.InputMethod}\nDD_A11Y_{tag}\nnull\nDD_HOME_{tag}\n" + SyntheticOutput.Render(d, new ReadRequest.HomeActivity(0)).Stdout;
+        $"DD_IME_{tag}\n{t.InputMethod}\nDD_A11Y_{tag}\nnull\nDD_HOME_{tag}\n" + SyntheticOutput.Render(d, new ReadRequest.HomeActivity(0)).Stdout +
+        $"DD_PKGS_{tag}\n" + Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(
+            SyntheticOutput.Render(d, new ReadRequest.ListPackages(0, PackageListKind.All)).Stdout.TrimEnd('\n') + "\n"))) + "  -\n";
 
     /// <summary>"printf '%s\n' "$(cmd)"": the output with trailing newlines removed, then one.</summary>
     private static string Captured(string output) => output.TrimEnd('\n') + "\n";

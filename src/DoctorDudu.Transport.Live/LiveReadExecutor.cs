@@ -60,7 +60,7 @@ public sealed class LiveReadExecutor(AdbHostClient client, long transportId, Rea
     {
         var request = ReadRegistry.Recognise(command);
         if (SessionEnded) return new ReadOutput(ShellOutcome.ProtocolError, "", "", null, Ended);
-        var bound = _saltHex is not null && _digestHex is not null && request is not ReadRequest.IdentityDigest
+        var bound = _saltHex is not null && _digestHex is not null && request is not (ReadRequest.IdentityDigest or ReadRequest.ShellCapability)
             ? ReadRegistry.Build(new ReadRequest.Bound(_saltHex, Application.Workspace.UserId, request))
             : null;
         try

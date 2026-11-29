@@ -285,4 +285,17 @@ public static class PolicyTests
         Check.Equal(EnabledState.Enabled, store.StateBeforeSwitchOff(device.DeviceId, 0, Analytics, "fp", "abcd"), "same install: exact");
         Check.Equal(null, store.StateBeforeSwitchOff(device.DeviceId, 0, Analytics, "fp", "ffff"), "another install: not exact");
     }
+
+    [Test("DD-115")]
+    public static async Task An_app_installed_after_the_box_showed_its_state_stops_the_change_on_the_box()
+    {
+        using var b = await Box.StartAsync(allow: true, QualifiedFeatures.All, qualifyApps: true);
+        b.Server.WhileWaitingForCommit = t => t.Device = t.Device with
+        {
+            Packages = [.. t.Device.Packages, new SimulatedPackage("com.demo.newly.installed", false, "1", 1, EnabledState.Default)],
+        };
+        var r = await b.Do(Analytics, DeviceAction.Disable);
+        Check.Equal(ChangeResultKind.NotMade, r.Kind, r.Message);
+        Check.Equal(EnabledState.Default, b.Server.Transport(b.Tid).Device.Packages.Single(p => p.PackageId == Analytics).State, "unchanged");
+    }
 }
