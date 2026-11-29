@@ -21,12 +21,15 @@ public interface IWebOsChannel : IAsyncDisposable
 }
 
 /// <summary>What Doctor Dudu remembers about a paired TV: the key the TV issued, and its certificate (pinned on first pairing).</summary>
-public sealed record WebOsPairing(string ClientKey, string? CertificateSha256);
+/// <param name="RecordId">A random id for this TV's checklist, created with the pairing and bound to its full certificate pin (DD-112).</param>
+public sealed record WebOsPairing(string ClientKey, string? CertificateSha256, string? RecordId = null);
 
 public interface IWebOsPairingStore
 {
     WebOsPairing? Load(string address);
     void Save(string address, WebOsPairing pairing);
+    /// <summary>The addresses whose pairing has this certificate pin (to spot one certificate at two addresses, DD-112).</summary>
+    IReadOnlyList<string> AddressesWithPin(string pin);
 }
 
 /// <summary>Opens the connection: wss on 3001 first (pinned certificate), plain ws on 3000 only for older TVs never paired over wss.</summary>
@@ -101,18 +104,20 @@ public sealed class WebOsConnector(IWebOsChannelFactory channels, IWebOsPairingS
     public Task<string> OpenSoftwareUpdateAsync(string address, CancellationToken ct) => OpenAppAsync(address, WebOsProtocol.SoftwareUpdateAppId, "Software Update", ct);
 
     /// <summary>
-    /// The TV's record key: derived from its pinned certificate once paired, so a different TV that takes over the
-    /// address never inherits this one's checklist (DD-094). Before pairing, the address.
+    /// The TV's record key (DD-094/112): a random id created when it was paired and kept with its full certificate pin.
+    /// Null (nothing kept) before pairing, if the pairing store cannot be read, or if the same certificate is paired at
+    /// more than one address (it could be two TVs sharing a certificate, or a copy). Never the address.
     /// </summary>
-    public string RecordKey(string address)
+    public string? RecordKey(string address)
     {
         try
         {
-            return pairings.Load(address)?.CertificateSha256 is { Length: >= 16 } pin ? "tv-" + pin[..16] : address;
+            if (pairings.Load(address) is not { CertificateSha256: { Length: 64 } pin, RecordId: { Length: 32 } id }) return null;
+            return pairings.AddressesWithPin(pin).Count == 1 ? "tv-" + id : null;
         }
         catch (LgTvConnectionException)
         {
-            return address;
+            return null;
         }
     }
 
@@ -144,7 +149,7 @@ public sealed class WebOsConnector(IWebOsChannelFactory channels, IWebOsPairingS
         var r = await AskAsync(ch, "dd2", id => WebOsProtocol.Request(id, WebOsProtocol.Launch, appId), ReplyTimeout, ct, quiet: true).ConfigureAwait(false);
         if (r is null) return $"Doctor Dudu could not confirm whether {name} opened. Look at the TV; nothing else was sent.";
         return Type(r) == "response" && WebOsParsers.Bool(r["payload"], "returnValue")
-            ? $"{name} is open on the TV."
+            ? $"The TV accepted the request to open {name} (look at the TV)."
             : $"The TV did not open {name}" + (WebOsParsers.Str(r, "error") is { } e ? $" ({e})." : ".") + " Use the Settings button on the remote.";
     }
 
@@ -184,7 +189,9 @@ public sealed class WebOsConnector(IWebOsChannelFactory channels, IWebOsPairingS
         if (Type(reply) != "registered" || WebOsParsers.Str(reply["payload"], "client-key") is not { } key)
             throw new LgTvConnectionException("The TV did not complete pairing.");
         var pin = ch.CertificateSha256 ?? known?.CertificateSha256;
-        if (known is null || known.ClientKey != key || known.CertificateSha256 != pin) pairings.Save(address, new WebOsPairing(key, pin));
+        // The record id belongs to this pairing and pin; a new pairing (or a pin it did not have) gets a new one, never an old record.
+        var recordId = known is { RecordId: { Length: 32 } old } && known.CertificateSha256 == pin ? old : Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(16));
+        if (known is null || known.ClientKey != key || known.CertificateSha256 != pin || known.RecordId != recordId) pairings.Save(address, new WebOsPairing(key, pin, recordId));
     }
 
     private async Task<JsonNode?> RequestAsync(IWebOsChannel ch, string id, string uri, List<string> problems, string what, CancellationToken ct)
@@ -418,6 +425,11 @@ public sealed class FilePairingStore(string path, Func<byte[], byte[]>? protect 
                 throw new LgTvConnectionException(Locked);
             }
         }
+    }
+
+    public IReadOnlyList<string> AddressesWithPin(string pin)
+    {
+        lock (_gate) return [.. Read().Where(kv => kv.Value.CertificateSha256 == pin).Select(kv => kv.Key)];
     }
 
     public void Save(string address, WebOsPairing pairing)

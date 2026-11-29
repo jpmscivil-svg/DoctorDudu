@@ -101,10 +101,14 @@ public partial class App : System.Windows.Application
             // Every box is read-only until the owner allows changes on it, one box at a time (DD-065).
             _workspace.Permissions.Load(Settings.LoadWriteAllowed(settingsFile));
             _workspace.Permissions.Changed = ids => Settings.SaveWriteAllowed(settingsFile, ids);
-            var lg = new WebOsConnector(new WebSocketChannelFactory(), new FilePairingStore(Path.Combine(folder, "lg-tv-pairings.json"),
+            ILgTvConnector lg = new WebOsConnector(new WebSocketChannelFactory(), new FilePairingStore(Path.Combine(folder, "lg-tv-pairings.json"),
                 b => System.Security.Cryptography.ProtectedData.Protect(b, null, System.Security.Cryptography.DataProtectionScope.CurrentUser),
                 b => System.Security.Cryptography.ProtectedData.Unprotect(b, null, System.Security.Cryptography.DataProtectionScope.CurrentUser)),
                 full ? (name, json) => SaveDiagnostic(diagnostics, name, json) : null);
+#if READ_ONLY
+            // Strict read-only build: launching anything on a TV is refused at the composition boundary, not only hidden (DD-110).
+            lg = new ReadOnlyLgConnector(lg);
+#endif
             // Doctor Dudu starts and owns its adb server (DD-101): files verified and pinned before anything runs,
             // a child process in a job object on the private port, every connection bound to it (DD-102).
             _adbClient = AdbHostClient.Loopback(StartOwnAdb(e.Args, settingsFile));

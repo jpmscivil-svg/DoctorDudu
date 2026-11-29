@@ -21,14 +21,23 @@ internal sealed class Benchmark(MainViewModel vm, Workspace ws, string outFolder
     private readonly List<int> _reads = [];
     private readonly List<long> _bytes = [];
     private readonly List<double> _heartbeatLate = [];
-    private readonly List<long> _workingSet = [];
-    private readonly List<long> _privateBytes = [];
+    private readonly List<double> _clickToRendered = [];
+    private readonly List<long?> _workingSet = [];
+    private readonly List<long?> _privateBytes = [];
+    private int _incomplete;
 
     public async Task RunAsync()
     {
         var failures = 0;
         var previous = ws.ScanCompleted;
-        ws.ScanCompleted = s => { previous?.Invoke(s); _transport.Add(s.Elapsed.TotalMilliseconds); _reads.Add(s.Reads); _bytes.Add(s.StdoutChars); };
+        ws.ScanCompleted = s =>
+        {
+            previous?.Invoke(s);
+            _transport.Add(s.Elapsed.TotalMilliseconds);
+            _reads.Add(s.Reads);
+            _bytes.Add(s.StdoutChars);
+            if (!s.Complete) _incomplete++; // a scan that was cut short or partial is a failed run, not a fast one (DD-111)
+        };
         vm.ScanShown = t => _clickToShown.Add(t.TotalMilliseconds);
 
         // The first added Android box (discovery and reconnection happen at start).
@@ -41,7 +50,7 @@ internal sealed class Benchmark(MainViewModel vm, Workspace ws, string outFolder
         if (box is null) { Write(new { error = "no added box was found" }); return; }
         vm.SelectedDevice = box;
         await WaitIdle();
-        _clickToShown.Clear(); _transport.Clear(); _reads.Clear(); _bytes.Clear(); // the first scan is the warm-up
+        _clickToShown.Clear(); _transport.Clear(); _reads.Clear(); _bytes.Clear(); _incomplete = 0; // the first scan is the warm-up
 
         // UI responsiveness: a 20 ms heartbeat on the UI thread; how late each tick fires.
         var last = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -55,9 +64,13 @@ internal sealed class Benchmark(MainViewModel vm, Workspace ws, string outFolder
         for (var i = 0; i < runs; i++)
         {
             var before = _clickToShown.Count;
+            var incompleteBefore = _incomplete;
+            var clicked = System.Diagnostics.Stopwatch.GetTimestamp();
             await vm.RescanAsync();
-            await Dispatcher.Yield(DispatcherPriority.Render);
-            if (_clickToShown.Count == before) failures++;
+            // After the view model has the result: wait until the dispatcher has rendered and gone idle.
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            _clickToRendered.Add(System.Diagnostics.Stopwatch.GetElapsedTime(clicked).TotalMilliseconds);
+            if (_clickToShown.Count == before || _incomplete != incompleteBefore) failures++;
             var (wsBytes, priv) = Native.Memory();
             _workingSet.Add(wsBytes);
             _privateBytes.Add(priv);
@@ -78,25 +91,40 @@ internal sealed class Benchmark(MainViewModel vm, Workspace ws, string outFolder
         var cpu0 = Native.CpuTime();
         var wall0 = System.Diagnostics.Stopwatch.GetTimestamp();
         await Task.Delay(TimeSpan.FromSeconds(60));
-        var idleCpu = (Native.CpuTime() - cpu0).TotalMilliseconds / System.Diagnostics.Stopwatch.GetElapsedTime(wall0).TotalMilliseconds * 100;
+        var cpu1 = Native.CpuTime();
+        double? idleCpu = cpu0 is { } a && cpu1 is { } b ? (b - a).TotalMilliseconds / System.Diagnostics.Stopwatch.GetElapsedTime(wall0).TotalMilliseconds * 100 : null;
         var (idleWs, idlePriv) = Native.Memory();
+        var known = _privateBytes.Where(x => x is not null).Select(x => x!.Value).ToList();
 
         Write(new
         {
             build = typeof(Benchmark).Assembly.GetName().Version?.ToString(),
+#if READ_ONLY
+            profile = "strict read-only",
+#else
+            profile = "normal",
+#endif
+            runtime = Environment.Version.ToString(),
+            appFolderBytes = Directory.EnumerateFiles(AppContext.BaseDirectory, "*", SearchOption.AllDirectories).Sum(f => new FileInfo(f).Length),
             at = DateTimeOffset.Now,
             runs,
+            // A run fails if the view never showed a result or the scan was not complete (full package list, uninterrupted session).
             failures,
-            clickToShownMs = Stats(_clickToShown),
+            incompleteScans = _incomplete,
+            clickToViewModelMs = Stats(_clickToShown),
+            clickToRenderedMs = Stats(_clickToRendered),
             transportMs = Stats(_transport),
             readsPerScan = Stats(_reads.Select(x => (double)x).ToList()),
-            kilobytesPerScan = Stats(_bytes.Select(x => x / 1024.0).ToList()),
+            stdoutKiloCharsPerScan = Stats(_bytes.Select(x => x / 1024.0).ToList()),
             uiHeartbeatLateMs = Stats(_heartbeatLate),
             uiStallsOver200Ms = _heartbeatLate.Count(x => x > 200),
             memoryPanelMs = new { first = panel[0], repeat = panel[1] },
-            workingSetMbAfterEachScan = Stats(_workingSet.Select(x => x / 1048576.0).ToList()),
-            privateMbAfterEachScan = Stats(_privateBytes.Select(x => x / 1048576.0).ToList()),
-            privateMbGrowthFirstToLast = (_privateBytes[^1] - _privateBytes[0]) / 1048576.0,
+            // Unknown (null) where Windows did not answer: never recorded as zero.
+            workingSetMbAfterEachScan = Stats(_workingSet.Where(x => x is not null).Select(x => x!.Value / 1048576.0).ToList()),
+            privateMbAfterEachScan = Stats(known.Select(x => x / 1048576.0).ToList()),
+            workingSetMbSeries = _workingSet.Select(x => x / 1048576.0).ToList(),
+            privateMbSeries = _privateBytes.Select(x => x / 1048576.0).ToList(),
+            privateMbGrowthFirstToLast = known.Count >= 2 ? (known[^1] - known[0]) / 1048576.0 : (double?)null,
             idle = new { cpuPercentOfOneCore = idleCpu, workingSetMb = idleWs / 1048576.0, privateMb = idlePriv / 1048576.0 },
         });
     }
@@ -126,7 +154,8 @@ internal sealed class Benchmark(MainViewModel vm, Workspace ws, string outFolder
     /// <summary>Cold start: from this process's creation to the first rendered window (no build or test time).</summary>
     public static void RecordColdStart(string outFolder)
     {
-        var ms = (DateTime.UtcNow - Native.ProcessStart()).TotalMilliseconds;
+        if (Native.ProcessStart() is not { } started) return; // unknown start time: no sample rather than a wrong one
+        var ms = (DateTime.UtcNow - started).TotalMilliseconds;
         Directory.CreateDirectory(outFolder);
         File.AppendAllText(Path.Combine(outFolder, "coldstart-ms.txt"), ms.ToString("0", CultureInfo.InvariantCulture) + Environment.NewLine);
     }
@@ -154,15 +183,16 @@ internal static class Native
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool GetProcessTimes(IntPtr process, out long creation, out long exit, out long kernel, out long user);
 
-    public static (long WorkingSet, long Private) Memory()
+    /// <summary>Working set and private bytes, or nulls if Windows does not answer (never zeros).</summary>
+    public static (long? WorkingSet, long? Private) Memory()
     {
         var c = new MemoryCounters { Cb = (uint)Marshal.SizeOf<MemoryCounters>() };
-        return GetProcessMemoryInfo(GetCurrentProcess(), out c, c.Cb) ? ((long)c.WorkingSetSize, (long)c.PrivateUsage) : (Environment.WorkingSet, 0);
+        return GetProcessMemoryInfo(GetCurrentProcess(), out c, c.Cb) ? ((long)c.WorkingSetSize, (long)c.PrivateUsage) : (null, null);
     }
 
-    public static TimeSpan CpuTime() =>
-        GetProcessTimes(GetCurrentProcess(), out _, out _, out var kernel, out var user) ? TimeSpan.FromTicks(kernel + user) : TimeSpan.Zero;
+    public static TimeSpan? CpuTime() =>
+        GetProcessTimes(GetCurrentProcess(), out _, out _, out var kernel, out var user) ? TimeSpan.FromTicks(kernel + user) : null;
 
-    public static DateTime ProcessStart() =>
-        GetProcessTimes(GetCurrentProcess(), out var created, out _, out _, out _) ? DateTime.FromFileTimeUtc(created) : DateTime.UtcNow;
+    public static DateTime? ProcessStart() =>
+        GetProcessTimes(GetCurrentProcess(), out var created, out _, out _, out _) ? DateTime.FromFileTimeUtc(created) : null;
 }

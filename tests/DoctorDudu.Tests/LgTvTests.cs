@@ -104,6 +104,7 @@ public static class LgTvTests
         public Dictionary<string, WebOsPairing> All { get; } = [];
         public WebOsPairing? Load(string address) => All.GetValueOrDefault(address);
         public void Save(string address, WebOsPairing pairing) => All[address] = pairing;
+        public IReadOnlyList<string> AddressesWithPin(string pin) => [.. All.Where(kv => kv.Value.CertificateSha256 == pin).Select(kv => kv.Key)];
     }
 
     private static string Lan() => string.Join('.', new[] { 192, 168, 1, 226 });
@@ -224,16 +225,16 @@ public static class LgTvTests
         vm.LgPrivacyPage.Steps.Single(x => x.Setting == "Live Plus").ToggleCommand!.Execute(null);
         Check.Equal("1 of 5 done", vm.LgPrivacyPage.Progress);
         // Kept under the TV's pinned certificate, not its address, so another TV at the address never inherits it (DD-094).
-        Check.True(privacy is { } p && p.Item1 == "tv-" + new string('c', 16) && p.Item2.SequenceEqual(["Live Plus"]), "remembered for this TV: " + privacy?.Item1);
+        Check.True(privacy is { } p && System.Text.RegularExpressions.Regex.IsMatch(p.Item1, "^tv-[0-9a-f]{32}$") && p.Item2.SequenceEqual(["Live Plus"]), "remembered for this TV under its pairing's random id: " + privacy?.Item1);
         Check.True(vm.HealthPage.Cards.Any(c => c.Title == "Privacy settings" && c.Value == "1 of 5 done"), "Health follows");
         vm.LgPrivacyPage.OpenSettingsCommand!.Execute(null);
-        for (var i = 0; i < 50 && !vm.StatusText.Contains("Settings is open", StringComparison.Ordinal); i++) await Task.Delay(20);
+        for (var i = 0; i < 50 && !vm.StatusText.Contains("accepted the request to open Settings", StringComparison.Ordinal); i++) await Task.Delay(20);
         Check.Contains("\"id\":\"com.palm.app.settings\"", tv.Received.Last());
 
         // Software Update opens on the TV, and nothing else can be launched.
         vm.HealthPage.SelectedCard = vm.HealthPage.Cards.Single(c => c.Title == "Software");
         vm.HealthPage.Detail!.ActionCommand!.Execute(null);
-        for (var i = 0; i < 50 && !vm.StatusText.Contains("Software Update is open", StringComparison.Ordinal); i++) await Task.Delay(20);
+        for (var i = 0; i < 50 && !vm.StatusText.Contains("accepted the request to open Software Update", StringComparison.Ordinal); i++) await Task.Delay(20);
         Check.Contains("\"id\":\"com.webos.app.softwareupdate\"", tv.Received.Last());
         Check.Throws<ArgumentException>(() => WebOsProtocol.Request("x", WebOsProtocol.Launch, "com.webos.app.factorywin"));
 

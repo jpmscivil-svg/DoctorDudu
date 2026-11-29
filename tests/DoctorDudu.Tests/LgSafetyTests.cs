@@ -35,7 +35,54 @@ public static class LgSafetyTests
         Check.DoesNotContain("secret-client-key", File.ReadAllText(path), "never in plain text");
         Check.Equal("secret-client-key", store.Load("tv")!.ClientKey);
         Check.Throws<LgTvConnectionException>(() => new FilePairingStore(path, Flip, _ => throw new System.Security.Cryptography.CryptographicException()).Load("tv"), "locked");
-        Check.Equal("tv-" + new string('a', 16), new WebOsConnector(new NeverOpened(), store).RecordKey("tv"), "record keyed by the pin");
+        Check.Equal(null, new WebOsConnector(new NeverOpened(), store).RecordKey("tv"), "an old pairing without its own record id keeps no record until it is read again");
+    }
+
+    [Test("DD-112")]
+    public static void The_tv_record_is_a_random_id_bound_to_the_full_pin_and_never_the_address()
+    {
+        using var dir = new TempDir();
+        var store = new FilePairingStore(dir.File("p.json"));
+        var lg = new WebOsConnector(new NeverOpened(), store);
+        var id = Convert.ToHexStringLower(System.Security.Cryptography.RandomNumberGenerator.GetBytes(16));
+        Check.Equal(null, lg.RecordKey("tv-at-a"), "not paired: no record, and never the address");
+        store.Save("tv-at-a", new WebOsPairing("k", new string('a', 64), id));
+        Check.Equal("tv-" + id, lg.RecordKey("tv-at-a"));
+        Check.Equal(null, lg.RecordKey("tv-at-b"), "another address has no record of its own");
+        // The same certificate paired at a second address: one TV seen twice, or two TVs sharing a certificate. Neither keeps a record.
+        store.Save("tv-at-b", new WebOsPairing("k2", new string('a', 64), Convert.ToHexStringLower(System.Security.Cryptography.RandomNumberGenerator.GetBytes(16))));
+        Check.Equal(null, lg.RecordKey("tv-at-a"), "duplicate certificate quarantined");
+        Check.Equal(null, lg.RecordKey("tv-at-b"));
+        // A short (truncated) pin or a damaged store never yields a record.
+        store.Save("tv-at-c", new WebOsPairing("k3", new string('b', 16), id));
+        Check.Equal(null, lg.RecordKey("tv-at-c"), "full pin only");
+        File.WriteAllText(dir.File("p.json"), "{damaged");
+        Check.Equal(null, lg.RecordKey("tv-at-a"), "unreadable store: fail closed");
+    }
+
+    [Test("DD-110")]
+    public static async Task The_read_only_build_refuses_tv_launches_at_the_composition_boundary()
+    {
+        var inner = new CountingLg();
+        ILgTvConnector lg = new ReadOnlyLgConnector(inner);
+        Check.Equal(ReadOnlyLgConnector.Refused, await lg.OpenSettingsAsync("tv", CancellationToken.None));
+        Check.Equal(ReadOnlyLgConnector.Refused, await lg.OpenSoftwareUpdateAsync("tv", CancellationToken.None));
+        Check.Equal(0, inner.Launches, "a direct call never reaches the TV connector");
+        await lg.ReadAsync("tv", null, CancellationToken.None);
+        Check.Equal(1, inner.Reads, "reading still works");
+    }
+
+    private sealed class CountingLg : ILgTvConnector
+    {
+        public int Launches;
+        public int Reads;
+        public Task<LgTvReport> ReadAsync(string address, IProgress<string>? progress, CancellationToken ct)
+        {
+            Reads++;
+            return Task.FromResult(new LgTvReport(address, null, null, null, null, [], null, true, [], DateTimeOffset.Now));
+        }
+        public Task<string> OpenSettingsAsync(string address, CancellationToken ct) { Launches++; return Task.FromResult("sent"); }
+        public Task<string> OpenSoftwareUpdateAsync(string address, CancellationToken ct) { Launches++; return Task.FromResult("sent"); }
     }
 
     [Test("DD-073")]

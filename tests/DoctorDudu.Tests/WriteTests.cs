@@ -665,7 +665,7 @@ public static class WriteTests
         // A box without a direct System update link: fall back to About.
         rig.Server.ScreenHandled = act => act != "android.settings.SYSTEM_UPDATE_SETTINGS";
         msg = await rig.Ws.OpenUpdateScreenAsync(rig.View, CancellationToken.None);
-        Check.Contains("About is open on the TV", msg);
+        Check.Contains("asked it to open About instead (look at the TV)", msg);
         Check.Contains("DEVICE_INFO_SETTINGS", rig.Server.ScreenCommands[^1]);
 
         // Another box behind the same connection: the box's own check refuses.
@@ -767,4 +767,36 @@ public static class WriteTests
         Check.Equal(0, rig.Server.ChangeCommands.Count);
     }
 
+
+    [Test("DD-110")]
+    public static async Task Without_the_change_module_nothing_is_opened_and_uncertain_navigation_is_never_called_a_failure()
+    {
+        // The strict read-only composition: no change module at all. Direct calls send nothing to the box.
+        using (var rig = await Rig.StartAsync(sender: null))
+        {
+            var ws2 = new Workspace(rig.Ws.Sources, rig.Dir.File("ro.db"), TimeProvider.System);
+            var view = await ws2.ScanAsync(rig.View.Device.DeviceId, CancellationToken.None);
+            Check.Contains("not available in this build", await ws2.OpenUpdateScreenAsync(view, CancellationToken.None));
+            Check.Contains("cannot confirm which box", await ws2.OpenAppInfoAsync(view, "com.example.demo.streamplayer", CancellationToken.None));
+            Check.Contains("Demo boxes cannot be changed", await ws2.FreeAppCachesAsync(view, CancellationToken.None));
+            Check.Equal(0, rig.Server.ScreenCommands.Count + rig.Server.ChangeCommands.Count, "nothing sent");
+            ws2.Dispose();
+        }
+        // A request that may have reached the box is "could not confirm", and nothing else is sent.
+        using (var rig = await Rig.StartAsync(new UncertainScreens()))
+        {
+            var msg = await rig.Ws.OpenAppInfoAsync(rig.View, "com.example.demo.streamplayer", CancellationToken.None);
+            Check.Contains("could not confirm whether the app's page opened", msg);
+            Check.DoesNotContain("did not open", msg);
+            var upd = await rig.Ws.OpenUpdateScreenAsync(rig.View, CancellationToken.None);
+            Check.Contains("could not confirm", upd);
+        }
+    }
+
+    private sealed class UncertainScreens : IChangeSender
+    {
+        public Task<SendResult> SendAsync(IDeviceSource source, ChangeOrder order, CancellationToken ct) => Task.FromResult(new SendResult(SendVerdict.NotSent, "test"));
+        public Task<SendResult> OpenScreenAsync(IDeviceSource source, DeviceScreen screen, string buildFingerprint, CancellationToken ct, string? packageId = null) =>
+            Task.FromResult(new SendResult(SendVerdict.Uncertain, "connection problem"));
+    }
 }

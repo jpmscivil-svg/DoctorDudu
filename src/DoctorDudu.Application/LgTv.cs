@@ -29,11 +29,24 @@ public interface ILgTvConnector
     /// <summary>Opens the Settings app on the TV for the owner to use with the remote. Changes nothing by itself.</summary>
     Task<string> OpenSettingsAsync(string address, CancellationToken ct);
 
-    /// <summary>The key the TV's checklist and record are kept under: tied to its pinned certificate when known (DD-094).</summary>
-    string RecordKey(string address) => address;
+    /// <summary>The key the TV's checklist is kept under: tied to its pairing and pinned certificate; null when there is none (DD-094/112).</summary>
+    string? RecordKey(string address) => null;
 
     /// <summary>Opens Software Update on the TV, so the owner can check with the remote. Changes nothing by itself.</summary>
     Task<string> OpenSoftwareUpdateAsync(string address, CancellationToken ct) => Task.FromResult("Not available.");
+}
+
+/// <summary>
+/// The strict read-only build's LG connector (DD-110): reads pass through; opening anything on the TV is refused here,
+/// at the composition boundary, so no launch request can be sent whatever the screens or a direct call ask for.
+/// </summary>
+public sealed class ReadOnlyLgConnector(ILgTvConnector inner) : ILgTvConnector
+{
+    public const string Refused = "This read-only build of Doctor Dudu does not open anything on the TV.";
+    public Task<LgTvReport> ReadAsync(string address, IProgress<string>? progress, CancellationToken ct) => inner.ReadAsync(address, progress, ct);
+    public Task<string> OpenSettingsAsync(string address, CancellationToken ct) => Task.FromResult(Refused);
+    public Task<string> OpenSoftwareUpdateAsync(string address, CancellationToken ct) => Task.FromResult(Refused);
+    public string? RecordKey(string address) => inner.RecordKey(address);
 }
 
 /// <summary>The TV could not be reached, refused, or did not finish pairing. The message is for the owner.</summary>

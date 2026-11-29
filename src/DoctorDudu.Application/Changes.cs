@@ -132,9 +132,13 @@ public sealed partial class Workspace
         if (r.Verdict != SendVerdict.NotSent || r.Detail != ScreenUnsupported)
             return "Doctor Dudu could not confirm the update screen opened (" + r.Detail + "). Look at the TV; nothing else was sent. On the box: Settings > Device Preferences > About > System update.";
         var about = await _changes.OpenScreenAsync(source, DeviceScreen.About, view.Device.Firmware.BuildFingerprint, ct).ConfigureAwait(false);
-        return about.Verdict == SendVerdict.Applied
-            ? "About is open on the TV. Choose System update there with the remote."
-            : "The TV did not open the update screen (" + r.Detail + "). On the box: Settings > Device Preferences > About > System update.";
+        return about.Verdict switch
+        {
+            SendVerdict.Applied => "The box has no direct System update link, so Doctor Dudu asked it to open About instead (look at the TV). Choose System update there with the remote.",
+            SendVerdict.NotSent => "The box has no System update or About link. On the box: Settings > Device Preferences > About > System update.",
+            // Uncertain: the request may have reached the box; nothing else is sent (DD-071/110).
+            _ => "Doctor Dudu could not confirm whether About opened (" + about.Detail + "). Look at the TV; nothing else was sent. On the box: Settings > Device Preferences > About > System update.",
+        };
     }
 
     /// <summary>How long the owner's confirmation stays valid, from the moment the question is shown.</summary>
@@ -386,7 +390,9 @@ public sealed partial class Workspace
         {
             SendVerdict.Applied => "The box accepted the request to open the app's page (look at the TV). Choose Clear cache with the remote (not Clear data, which signs you out).",
             SendVerdict.RefusedByBox => "Nothing was opened: the box did not match the one Doctor Dudu scanned. Rescan and try again.",
-            _ => $"The TV did not open the app's page ({r.Detail}). On the box: Settings > Apps > the app > Clear cache.",
+            SendVerdict.NotSent => $"The app's page was not opened ({r.Detail}). On the box: Settings > Apps > the app > Clear cache.",
+            // Uncertain: the request may have reached the box, so it is not repeated and not called a failure (DD-110).
+            _ => $"Doctor Dudu could not confirm whether the app's page opened ({r.Detail}). Look at the TV; nothing else was sent. On the box: Settings > Apps > the app > Clear cache.",
         };
     }
 

@@ -75,7 +75,11 @@ public sealed class MainViewModel : ObservableObject
         LgPrivacyPage.DoneChanged = done =>
         {
             if (_device?.Address is not { } addr) return;
-            var key = LgKey(addr);
+            if (LgKey(addr) is not { } key)
+            {
+                StatusText = "Doctor Dudu keeps this checklist only for a TV it has paired with (and whose certificate it has seen at one address). Use Read TV first.";
+                return;
+            }
             _lgPrivacy[key] = done.ToList();
             LgPrivacyChanged?.Invoke(key, done);
             if (_lgReports.TryGetValue(addr, out var rep)) ShowLg(rep, keepPage: true);
@@ -471,17 +475,14 @@ public sealed class MainViewModel : ObservableObject
     private readonly Dictionary<string, LgTvReport> _lgReports = new(StringComparer.Ordinal);
     private readonly Dictionary<string, List<string>> _lgPrivacy = new(StringComparer.Ordinal);
 
-    /// <summary>The TV's checklist key (its pinned certificate once paired). Ticks saved under the address before pairing move over once.</summary>
-    private string LgKey(string address)
-    {
-        var key = _lg?.RecordKey(address) ?? address;
-        if (key != address && !_lgPrivacy.ContainsKey(key) && _lgPrivacy.Remove(address, out var old))
-        {
-            _lgPrivacy[key] = old;
-            LgPrivacyChanged?.Invoke(key, old);
-        }
-        return key;
-    }
+    /// <summary>
+    /// The TV's checklist key: its pairing's record id, bound to its pinned certificate (DD-112). Null before the TV is
+    /// paired, or when its certificate is seen at two addresses: then nothing is kept, and nothing is ever kept or
+    /// inherited under an address.
+    /// </summary>
+    private string? LgKey(string address) => _lg?.RecordKey(address);
+
+    private List<string> LgDone(string address) => LgKey(address) is { } key && _lgPrivacy.TryGetValue(key, out var d) ? d : [];
     private readonly List<SectionItem> _boxSections;
     private readonly List<SectionItem> _lgSections;
     private string _lgAddress = "";
@@ -502,7 +503,7 @@ public sealed class MainViewModel : ObservableObject
     {
         if (_device?.Address is not { } a || !_lgReports.TryGetValue(a, out var r)) { StatusText = "Read the TV first."; return; }
         if (SaveForPhone is null) { StatusText = "Demo: on your PC this saves the checklist to the folders that sync to your phone."; return; }
-        var done = _lgPrivacy.TryGetValue(LgKey(a), out var d) ? d : [];
+        var done = LgDone(a);
         StatusText = SaveForPhone(PhoneChecklist.FileName(r), PhoneChecklist.ForLgTv(r, LgAdvisor.AdviseAll(r.Apps), done));
     }
     public bool CanAddLgTv => _lg is not null;
@@ -586,7 +587,7 @@ public sealed class MainViewModel : ObservableObject
     private void ShowLg(LgTvReport report, bool keepPage = false)
     {
         var advice = LgAdvisor.AdviseAll(report.Apps);
-        var done = _lgPrivacy.TryGetValue(LgKey(report.Address), out var d) ? d : [];
+        var done = LgDone(report.Address);
         var steps = LgPrivacy.Steps().Count;
         HealthPage.LoadLg(report, advice, done.Count(x => LgPrivacy.Steps().Any(s => s.Setting == x)), steps);
         LgAppsPage.Load(advice);
