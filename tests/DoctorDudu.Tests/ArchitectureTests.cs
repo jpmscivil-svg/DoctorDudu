@@ -25,6 +25,7 @@ public static class ArchitectureTests
         typeof(Device.Write.GuardedCommand).Assembly,
         typeof(Evidence.Web.HttpEvidenceFetcher).Assembly,
         typeof(Transport.WebOS.WebOsConnector).Assembly,
+        typeof(AdbHost.OwnedAdbServer).Assembly,
     ];
 
     private static readonly Assembly WebOs = typeof(Transport.WebOS.WebOsConnector).Assembly;
@@ -50,8 +51,16 @@ public static class ArchitectureTests
 
     private static readonly Assembly Live = typeof(Transport.Live.AdbHostClient).Assembly;
 
-    /// <summary>The only network types the live transport may use: a client connection to the local adb server.</summary>
-    private static readonly string[] LiveAllowedTypes = ["System.Net.Sockets.TcpClient", "System.Net.Sockets.NetworkStream"];
+    /// <summary>
+    /// The only network types the live transport may use: a client connection to the local adb server (Socket only to
+    /// read that connection's own local port for the exact-tuple check, DD-102).
+    /// </summary>
+    private static readonly string[] LiveAllowedTypes = ["System.Net.Sockets.TcpClient", "System.Net.Sockets.NetworkStream", "System.Net.Sockets.Socket"];
+
+    private static readonly Assembly Host = typeof(AdbHost.OwnedAdbServer).Assembly;
+
+    /// <summary>The one place that may start a program: the owned adb server (GPT 23 permitted this narrow exception).</summary>
+    private static readonly string[] HostAllowedTypes = ["System.Diagnostics.Process", "System.Diagnostics.ProcessStartInfo"];
 
     private static readonly string[] ForbiddenTypes =
     [
@@ -94,6 +103,7 @@ public static class ArchitectureTests
                     if (a == Live && LiveAllowedTypes.Contains(full)) continue;
                     if (a == Web && WebAllowedTypes.Contains(full)) continue;
                     if (a == WebOs && WebOsAllowedTypes.Contains(full)) continue;
+                    if (a == Host && HostAllowedTypes.Contains(full)) continue;
                     Check.False(ForbiddenTypes.Contains(full), $"{a.GetName().Name} references {full}");
                 }
             }
@@ -135,8 +145,12 @@ public static class ArchitectureTests
         Check.True(Refs(typeof(Storage.MedicalRecordStore).Assembly).SetEquals(["DoctorDudu.Domain"]), "Storage refs");
         Check.False(Refs(typeof(Presentation.MainViewModel).Assembly).Overlaps(["DoctorDudu.Transport.Adb", "DoctorDudu.Transport.Live"]), "Presentation must not reference transport");
         Check.True(Refs(Live).SetEquals(["DoctorDudu.Domain", "DoctorDudu.Transport.Adb", "DoctorDudu.Android.Read", "DoctorDudu.Application"]), "Live refs");
-        foreach (var a in Shipped.Where(a => a != Live && a != Write))
+        foreach (var a in Shipped.Where(a => a != Live && a != Write && a != Host))
             Check.False(Refs(a).Contains("DoctorDudu.Transport.Live"), $"{a.GetName().Name} must not reference the live transport");
+        // The process-starting assembly knows only the live transport's check types, and nothing shipped references it but the app.
+        Check.True(Refs(Host).SetEquals(["DoctorDudu.Transport.Live"]), "AdbHost refs: " + string.Join(",", Refs(Host)));
+        foreach (var a in Shipped.Where(a => a != Host))
+            Check.False(Refs(a).Contains("DoctorDudu.AdbHost"), $"{a.GetName().Name} must not reference the adb host");
         // Android.Read: the guarded session is parsed with the same strict read-only parser as the scans (DD-081).
         Check.True(Refs(Write).SetEquals(["DoctorDudu.Domain", "DoctorDudu.Android.Read", "DoctorDudu.Transport.Adb", "DoctorDudu.Transport.Live", "DoctorDudu.Application"]),
             "Write refs: " + string.Join(",", Refs(Write)));
@@ -201,7 +215,7 @@ public static class ArchitectureTests
     public static void Live_transport_talks_only_to_the_local_adb_server_with_allowed_host_services()
     {
         Check.Equal(5038, Transport.Live.AdbHostClient.OwnServerPort, "Doctor Dudu's own adb server, never the shared default");
-        Check.Throws<ArgumentException>(() => Transport.Live.AdbHostClient.Loopback(new Transport.Live.WindowsAdbServerCheck("adb.exe"), 5037));
+        Check.Throws<ArgumentException>(() => Transport.Live.AdbHostClient.Loopback(new Transport.Live.WindowsAdbServerCheck("adb.exe", () => null), 5037));
         var md = Reader(Live, out var pe);
         using (pe)
         {

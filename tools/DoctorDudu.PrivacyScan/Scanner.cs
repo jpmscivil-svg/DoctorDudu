@@ -16,7 +16,7 @@ public static partial class Scanner
     private static readonly string[] BannedExtensions =
         [".db", ".sqlite", ".sqlite3", ".db-wal", ".db-shm", ".pem", ".key", ".p12", ".pfx", ".onnx", ".gguf", ".safetensors", ".apk", ".pb"];
 
-    private static readonly string[] SkippedDirectories = ["bin", "obj", ".git", ".vs", "TestResults", "artifacts"];
+    private static readonly string[] SkippedDirectories = ["bin", "obj", ".git", ".vs", "TestResults", "artifacts", "ro-out", "bench-app", "lab-out"];
 
     /// <summary>Synthetic values that are allowed to look like identifiers (documented in docs/SYNTHETIC-DATA.md).</summary>
     public static readonly IReadOnlySet<string> AllowedLiterals = new HashSet<string>(StringComparer.Ordinal)

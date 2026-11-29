@@ -22,6 +22,9 @@ public interface IAdbServerCheck
 
     /// <summary>After connecting and before sending anything: is the other end of this very connection the right server (DD-080)?</summary>
     string? VerifyConnection(int serverPort) => null;
+
+    /// <summary>The same, for the connection with this exact local port (DD-102). Defaults to the port-wide check.</summary>
+    string? VerifyConnection(int serverPort, int localPort) => VerifyConnection(serverPort);
 }
 
 /// <summary>
@@ -61,7 +64,8 @@ public sealed class AdbHostClient
             timeout.CancelAfter(TimeSpan.FromSeconds(3));
             await client.ConnectAsync(IPAddress.Loopback, port, timeout.Token).ConfigureAwait(false);
             // The listener was checked before connecting; now the connection itself, before any byte is sent (DD-080).
-            if (check.VerifyConnection(port) is { } wrong) throw new AdbServerNotTrustedException(wrong);
+            var local = client.Client.LocalEndPoint is IPEndPoint ep ? ep.Port : -1;
+            if (check.VerifyConnection(port, local) is { } wrong) throw new AdbServerNotTrustedException(wrong);
             return new OwnedStream(client);
         }
         catch

@@ -18,6 +18,7 @@
     <ProjectReference Include="..\..\src\DoctorDudu.Simulation\DoctorDudu.Simulation.csproj" />
     <ProjectReference Include="..\..\src\DoctorDudu.Presentation\DoctorDudu.Presentation.csproj" />
     <ProjectReference Include="..\..\src\DoctorDudu.Transport.Live\DoctorDudu.Transport.Live.csproj" />
+    <ProjectReference Include="..\..\src\DoctorDudu.AdbHost\DoctorDudu.AdbHost.csproj" />
     <ProjectReference Include="..\..\src\DoctorDudu.Device.Write\DoctorDudu.Device.Write.csproj" />
     <ProjectReference Include="..\..\src\DoctorDudu.Evidence.Web\DoctorDudu.Evidence.Web.csproj" />
     <ProjectReference Include="..\..\src\DoctorDudu.Transport.WebOS\DoctorDudu.Transport.WebOS.csproj" />

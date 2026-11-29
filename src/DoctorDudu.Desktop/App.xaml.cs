@@ -5,6 +5,7 @@ using DoctorDudu.Application;
 using DoctorDudu.Knowledge;
 using DoctorDudu.Presentation;
 using DoctorDudu.Simulation;
+using DoctorDudu.AdbHost;
 using DoctorDudu.Transport.Live;
 #if !READ_ONLY
 using DoctorDudu.Device.Write;
@@ -27,10 +28,10 @@ public partial class App : System.Windows.Application
         return i >= 0 && i + 1 < args.Length && Path.IsPathFullyQualified(args[i + 1]) ? args[i + 1] : null;
     }
 
-    /// <summary>Started without "--adb": there is no own adb server to talk to, so nothing is sent anywhere.</summary>
-    private sealed class NoAdb : IAdbServerCheck
+    /// <summary>Doctor Dudu's own adb could not be started (or was refused): nothing is sent anywhere, and the owner is told why.</summary>
+    private sealed class NoAdb(string why) : IAdbServerCheck
     {
-        public string? Problem(int port) => "Doctor Dudu was started without its own adb server. Start it with Run Doctor Dudu.cmd.";
+        public string? Problem(int port) => why;
     }
 
     protected override async void OnStartup(StartupEventArgs e)
@@ -104,10 +105,9 @@ public partial class App : System.Windows.Application
                 b => System.Security.Cryptography.ProtectedData.Protect(b, null, System.Security.Cryptography.DataProtectionScope.CurrentUser),
                 b => System.Security.Cryptography.ProtectedData.Unprotect(b, null, System.Security.Cryptography.DataProtectionScope.CurrentUser)),
                 full ? (name, json) => SaveDiagnostic(diagnostics, name, json) : null);
-            // Doctor Dudu's own adb server (private port, USB and mDNS off), checked to be the adb the launcher named (DD-062).
-            var adb = PathArg(e.Args, "--adb");
-            IAdbServerCheck check = adb is not null && File.Exists(adb) && TrustAdb(adb, settingsFile) ? new WindowsAdbServerCheck(adb) : new NoAdb();
-            _adbClient = AdbHostClient.Loopback(check);
+            // Doctor Dudu starts and owns its adb server (DD-101): files verified and pinned before anything runs,
+            // a child process in a job object on the private port, every connection bound to it (DD-102).
+            _adbClient = AdbHostClient.Loopback(StartOwnAdb(e.Args, settingsFile));
             vm = new MainViewModel(_workspace, new LiveDiscovery(_adbClient, secret, new Settings.Enrolment(settingsFile), log), lg,
                 Settings.LoadLgTvAddresses(settingsFile), Settings.LoadLgPrivacyDone(settingsFile))
             {
@@ -156,40 +156,70 @@ public partial class App : System.Windows.Application
 
     private AdbHostClient? _adbClient;
 
-    /// <summary>
-    /// Trust on first use for the adb program and its two DLLs (DD-080): their SHA-256 is remembered, and if they
-    /// change (a platform-tools update, or something else) the owner is asked before Doctor Dudu talks to it. Default No.
-    /// </summary>
-    private bool TrustAdb(string adbPath, string settingsFile)
+    private OwnedAdbServer? _adbServer;
+
+    /// <summary>Where Google's platform-tools may be: the folder named with --adb, Documents\platform-tools, or the Android SDK. Never PATH.</summary>
+    private static string? AdbFolder(string[] args)
     {
-        var folder = Path.GetDirectoryName(adbPath)!;
-        using var sha = System.Security.Cryptography.SHA256.Create();
-        var parts = new[] { "adb.exe", "AdbWinApi.dll", "AdbWinUsbApi.dll" }.Select(n => Path.Combine(folder, n)).Where(File.Exists)
-            .Select(f => Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(f))));
-        var now = string.Join(",", parts);
+        if (PathArg(args, "--adb") is { } named) return File.Exists(named) ? Path.GetDirectoryName(named) : Directory.Exists(named) ? named : null;
+        foreach (var f in new[]
+        {
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "platform-tools"),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Android", "Sdk", "platform-tools"),
+        })
+            if (File.Exists(Path.Combine(f, "adb.exe"))) return f;
+        return null;
+    }
+
+    /// <summary>
+    /// Verify, pin, start (DD-101). Nothing runs before the three files are held, hashed and found signed by Google;
+    /// the owner pins the exact set the first time and is asked again whenever it changes (default No).
+    /// </summary>
+    private IAdbServerCheck StartOwnAdb(string[] args, string settingsFile)
+    {
+        var folder = AdbFolder(args);
+        if (folder is null) return new NoAdb("adb was not found. Install Google's Android platform-tools into Documents\\platform-tools, then restart Doctor Dudu.");
+        var (toolset, problem) = AdbToolset.Open(folder);
+        if (toolset is null) return new NoAdb(problem!);
         var known = Settings.LoadAdbHash(settingsFile);
-        if (known == now) return true;
-        if (known is not null && MessageBox.Show(
-                "The adb program in your platform-tools folder has changed since Doctor Dudu last used it (perhaps you updated platform-tools).\n\n" +
-                "Use the new one? If you did not update it, choose No: Doctor Dudu will not talk to any box.",
-                "Doctor Dudu", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes)
-            return false;
-        Settings.SaveAdbHash(settingsFile, now);
-        return true;
+        if (known != toolset.Pin)
+        {
+            var text = (known is null
+                    ? "Doctor Dudu will use Google's adb from this folder to read your boxes:\n\n"
+                    : "The adb files in this folder have changed since Doctor Dudu last used them (perhaps you updated platform-tools):\n\n") +
+                $"{folder}\nVersion {toolset.Version ?? "unknown"}, signed by {toolset.Publisher}\n\n" +
+                "Use it? If you did not install or update it yourself, choose No: Doctor Dudu will not run it or read any box.";
+            if (MessageBox.Show(text, "Doctor Dudu", MessageBoxButton.YesNo, known is null ? MessageBoxImage.Question : MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes)
+            {
+                toolset.Dispose();
+                return new NoAdb("You chose not to use this adb, so Doctor Dudu does not read any box.");
+            }
+            Settings.SaveAdbHash(settingsFile, toolset.Pin);
+        }
+        var (server, why) = OwnedAdbServer.Start(toolset, AdbHostClient.OwnServerPort, TimeSpan.FromSeconds(10));
+        if (server is null)
+        {
+            toolset.Dispose();
+            return new NoAdb(why!);
+        }
+        _adbServer = server;
+        return new WindowsAdbServerCheck(server.AdbPath, () => _adbServer?.Owner);
     }
 
     protected override void OnExit(ExitEventArgs e)
     {
-        // Doctor Dudu's own adb server lives only as long as Doctor Dudu (DD-080).
+        // Doctor Dudu's own adb server lives only as long as Doctor Dudu (DD-080/101): asked to stop, then its job is closed
+        // (which ends it in any case, as it would if Doctor Dudu crashed).
         try
         {
             using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(2));
-            _adbClient?.KillServerAsync(cts.Token).GetAwaiter().GetResult();
+            if (_adbServer is not null) _adbClient?.KillServerAsync(cts.Token).GetAwaiter().GetResult();
         }
         catch (Exception ex) when (ex is IOException or OperationCanceledException or AdbServerNotTrustedException or System.Net.Sockets.SocketException)
         {
-            // Already gone, or not ours: nothing to stop.
+            // Already gone: nothing to stop.
         }
+        _adbServer?.Dispose();
         _workspace?.Dispose();
         _single?.Dispose();
         base.OnExit(e);

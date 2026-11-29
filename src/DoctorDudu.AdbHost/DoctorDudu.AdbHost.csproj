@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    The only code in Doctor Dudu that starts a program (GPT review 23, DD-101): Google's adb as Doctor Dudu's own
+    server, after its files are verified, inside a Windows job object so it cannot outlive Doctor Dudu.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>DoctorDudu.AdbHost</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="DoctorDudu.Tests" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\DoctorDudu.Transport.Live\DoctorDudu.Transport.Live.csproj" />
+  </ItemGroup>
+</Project>

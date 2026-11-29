@@ -66,6 +66,8 @@ public static class Runner
 {
     public static async Task<int> Main(string[] args)
     {
+        // Helper mode for the L1 crash test: hold an owned adb until killed.
+        if (args.Length == 3 && args[0] == "--hold-adb") return WindowsAdbTests.HoldAdb(args[1], int.Parse(args[2], System.Globalization.CultureInfo.InvariantCulture));
         var filter = args.FirstOrDefault(a => !a.StartsWith("--", StringComparison.Ordinal));
         var tests = typeof(Runner).Assembly.GetTypes()
             .SelectMany(t => t.GetMethods(BindingFlags.Public | BindingFlags.Static | BindingFlags.Instance))

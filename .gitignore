@@ -56,3 +56,8 @@ device-data/
 run-tests.txt
 run-build.txt
 DoctorDudu-diagnostics/
+
+# Local build outputs of the read-only, benchmark and lab runs
+ro-out/
+bench-app/
+lab-out/
