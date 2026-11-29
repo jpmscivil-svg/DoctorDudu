@@ -20,7 +20,7 @@ public sealed class OwnedAdbServer : IDisposable
 
     public AdbOwner Owner { get; }
     public int Port { get; }
-    public string AdbPath => _toolset.AdbPath;
+    public string AdbPath => _toolset.RealAdbPath;
 
     private OwnedAdbServer(Process process, IntPtr job, AdbToolset toolset, int port, long created)
     {

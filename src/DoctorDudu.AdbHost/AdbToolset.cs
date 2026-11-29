@@ -19,6 +19,25 @@ public sealed class AdbToolset : IDisposable
 
     public string Folder { get; }
     public string AdbPath => Path.Combine(Folder, "adb.exe");
+
+    /// <summary>
+    /// adb.exe's real path as Windows resolves it from the held handle (through junctions and links): what the
+    /// running process's image path is compared with.
+    /// </summary>
+    public string RealAdbPath => FinalPath(_held.FirstOrDefault()) ?? AdbPath;
+
+    private static string? FinalPath(FileStream? fs)
+    {
+        if (fs is null || !OperatingSystem.IsWindows()) return null;
+        var buffer = new char[1024];
+        var n = GetFinalPathNameByHandleW(fs.SafeFileHandle.DangerousGetHandle(), buffer, (uint)buffer.Length, 0);
+        if (n == 0 || n >= buffer.Length) return null;
+        var path = new string(buffer, 0, (int)n);
+        return path.StartsWith(@"\\?\UNC\", StringComparison.Ordinal) ? @"\\" + path[8..] : path.StartsWith(@"\\?\", StringComparison.Ordinal) ? path[4..] : path;
+    }
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern uint GetFinalPathNameByHandleW(IntPtr file, [Out] char[] path, uint size, uint flags);
     /// <summary>"adb.exe=hash;AdbWinApi.dll=hash;AdbWinUsbApi.dll=hash": what the owner pins.</summary>
     public string Pin { get; }
     public string? Publisher { get; }

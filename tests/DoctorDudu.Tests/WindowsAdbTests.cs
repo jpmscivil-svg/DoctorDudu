@@ -64,7 +64,8 @@ public static class WindowsAdbTests
         Check.Contains("signature from Google", AdbToolset.Open(dir.Path, (_, _) => null).Problem ?? "", "unsigned");
         Check.Contains("signature from Google", AdbToolset.Open(dir.Path, (_, _) => "CN=Someone Else, O=Other Ltd").Problem ?? "", "signed by someone else");
         File.WriteAllText(dir.File("AdbWinApi.dll"), "changed");
-        Check.True(AdbToolset.Open(dir.Path, Google).Toolset is { } changed && changed.Pin != pin, "a changed DLL changes the pin (the owner is asked again)");
+        using (var changed = AdbToolset.Open(dir.Path, Google).Toolset)
+            Check.True(changed is not null && changed.Pin != pin, "a changed DLL changes the pin (the owner is asked again)");
         File.Delete(dir.File("AdbWinUsbApi.dll"));
         Check.Contains("AdbWinUsbApi.dll is missing", AdbToolset.Open(dir.Path, Google).Problem ?? "");
         // The environment adb gets is built from scratch.
