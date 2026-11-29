@@ -175,7 +175,8 @@ public sealed partial class Workspace : IDisposable
     {
         ArgumentNullException.ThrowIfNull(view);
         if (!FetchSettings.Enabled) return view;
-        var targets = view.Apps.Where(a => a.Recommendation.Suggestion == SuggestedDecision.Investigate && a.Status == ObservationStatus.Observed)
+        var targets = view.Apps.Where(a => a.Recommendation.Suggestion == SuggestedDecision.Investigate && a.Status == ObservationStatus.Observed
+                && a.Decision == OwnerDecision.None && a.State?.EnabledState != EnabledState.DisabledUser)
             .Select(a => a.PackageId).ToList();
         var cache = new Dictionary<string, FetchResult>(StringComparer.Ordinal);
         for (var i = 0; i < targets.Count; i++)

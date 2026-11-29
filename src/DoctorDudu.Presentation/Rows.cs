@@ -103,7 +103,10 @@ public sealed class AppRowViewModel : ObservableObject
     public bool HasDecision => Item.Decision != OwnerDecision.None;
 
     /// <summary>True when the owner still needs to look at it: no decision yet, and it is not a clear-cut keep.</summary>
-    public bool NeedsDecision => Item.Decision == OwnerDecision.None &&
+    /// <summary>You already dealt with it: you chose Keep or Investigate, or it is switched off.</summary>
+    public bool IsSettled => Item.Decision != OwnerDecision.None || Item.State?.EnabledState == EnabledState.DisabledUser;
+
+    public bool NeedsDecision => !IsSettled &&
         (Item.Recommendation.Suggestion != SuggestedDecision.Keep || Item.Status != ObservationStatus.Observed);
 
     public bool Matches(string search) =>

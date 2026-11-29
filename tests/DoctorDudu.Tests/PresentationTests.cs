@@ -149,4 +149,30 @@ public static class PresentationTests
         Check.Equal("Severe", Formatting.Thermal("Thermal Status: 3").Value);
         Check.Equal("odd text", Formatting.Thermal("odd text").Value);
     }
+
+    [Test]
+    public static async Task Suggestion_filters_hide_what_you_already_settled()
+    {
+        var (vm, ws, dir, _) = await Start();
+        using (dir) using (ws)
+        {
+            var apps = vm.AppsPage;
+            var candidates = apps.Filters.First(f => f.Filter == AppFilter.Candidates);
+            apps.SelectedFilter = candidates;
+            var before = candidates.Count;
+            Check.True(before > 0, "box A has candidates");
+            var row = apps.Rows.First();
+            apps.SelectedRow = row;
+            apps.Detail!.KeepCommand.Execute(null);
+            Check.Equal(before - 1, apps.Filters.First(f => f.Filter == AppFilter.Candidates).Count, "a kept app leaves the candidates filter");
+            Check.False(apps.Rows.Any(r => r.PackageId == row.PackageId), "and is not listed there");
+            Check.True(apps.Filters.First(f => f.Filter == AppFilter.Kept).Count >= 1, "it is under You chose Keep");
+
+            vm.SelectedDevice = vm.Devices[1];
+            Check.True(vm.AppsPage.Filters.First(f => f.Filter == AppFilter.SwitchedOff).Count >= 1, "box B has an app switched off");
+            apps.SelectedFilter = apps.Filters.First(f => f.Filter == AppFilter.All);
+            var off = apps.Rows.Where(r => r.Item.State?.EnabledState == EnabledState.DisabledUser).ToList();
+            Check.True(off.All(r => r.IsSettled && !r.NeedsDecision), "switched-off apps count as settled");
+        }
+    }
 }

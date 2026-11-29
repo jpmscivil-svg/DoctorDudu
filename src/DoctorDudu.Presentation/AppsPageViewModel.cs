@@ -87,7 +87,7 @@ public sealed class AppsPageViewModel : PageViewModel
 
     /// <summary>Set by the main view model: looks up every app still marked Investigate.</summary>
     public RelayCommand? InvestigateAllCommand { get; set; }
-    public int InvestigateCount => _all.Count(r => r.Item.Recommendation.Suggestion == SuggestedDecision.Investigate && r.Item.Status == ObservationStatus.Observed);
+    public int InvestigateCount => _all.Count(r => !r.IsSettled && r.Item.Recommendation.Suggestion == SuggestedDecision.Investigate && r.Item.Status == ObservationStatus.Observed);
     public string InvestigateAllText => $"Investigate all ({InvestigateCount})";
 
     public AppsPageViewModel(Action<AppRowViewModel, OwnerDecision> decide, Action<AppRowViewModel> investigate, Action<AppRowViewModel, DeviceAction>? change = null)
@@ -100,7 +100,7 @@ public sealed class AppsPageViewModel : PageViewModel
             new(AppFilter.NeedsDecision, "Needs your decision"),
             new(AppFilter.All, "All accessible"),
             new(AppFilter.Candidates, "Candidates to switch off"),
-            new(AppFilter.Investigate, "Suggested: investigate"),
+            new(AppFilter.Investigate, "Still to investigate"),
             new(AppFilter.Kept, "You chose Keep"),
             new(AppFilter.MarkedInvestigate, "You chose Investigate"),
             new(AppFilter.SwitchedOff, "Switched off"),
@@ -165,8 +165,9 @@ public sealed class AppsPageViewModel : PageViewModel
     {
         AppFilter.NeedsDecision => r.NeedsDecision,
         AppFilter.All => true,
-        AppFilter.Candidates => r.Item.Recommendation.Suggestion == SuggestedDecision.DisableCandidate,
-        AppFilter.Investigate => r.Item.Recommendation.Suggestion == SuggestedDecision.Investigate,
+        // Suggestion filters show only what is still open; what you already settled lives under Keep / Investigate / Switched off.
+        AppFilter.Candidates => !r.IsSettled && r.Item.Recommendation.Suggestion == SuggestedDecision.DisableCandidate,
+        AppFilter.Investigate => !r.IsSettled && r.Item.Recommendation.Suggestion == SuggestedDecision.Investigate,
         AppFilter.Kept => r.Item.Decision == OwnerDecision.Keep,
         AppFilter.SwitchedOff => r.Item.State?.EnabledState == EnabledState.DisabledUser,
         AppFilter.MarkedInvestigate => r.Item.Decision == OwnerDecision.Investigate,
