@@ -144,6 +144,7 @@ public static class Program
         await Scenario("L5", "unconfirmed plan applied directly", "Blocked, nothing sent", async () =>
         {
             var before = Oracle();
+            lab.QualifyCurrent();
             var (offer, _) = lab.Ws.RequestApproval(lab.View, Fixture, DeviceAction.Disable);
             var r = offer is null ? null : await lab.Ws.ApplyChangeAsync(lab.View, offer, CancellationToken.None);
             return ($"{r?.Kind}; state {before} -> {Oracle()}", r?.Kind == ChangeResultKind.Blocked && Oracle() == before);
