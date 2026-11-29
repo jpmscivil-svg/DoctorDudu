@@ -14,6 +14,7 @@ public static class SyntheticOutput
         ReadRequest.GetProp p => Ok(Prop(d, p.Key) + "\n"),
         ReadRequest.ListPackages l => Ok(ListPackages(d, l)),
         ReadRequest.DumpPackage dp => DumpPackage(d, dp.PackageId),
+        ReadRequest.DumpAllPackages => DumpAllPackages(d),
         ReadRequest.GetSetting s => Setting(d, s),
         ReadRequest.MemInfo => Ok($"MemTotal:        {d.MemTotalKb} kB\nMemFree:          {d.MemAvailableKb / 3} kB\nMemAvailable:     {d.MemAvailableKb} kB\nBuffers:           20480 kB\nCached:           {d.MemAvailableKb / 2} kB\n"),
         ReadRequest.DataStorage => Ok($"Filesystem     1K-blocks    Used Available Use% Mounted on\n/dev/block/dm-2 {d.DataSizeKb} {d.DataUsedKb} {d.DataSizeKb - d.DataUsedKb} {d.DataUsedKb * 100 / d.DataSizeKb}% /data\n"),
@@ -182,6 +183,27 @@ public static class SyntheticOutput
             sb.Append('\n');
         }
         sb.Append("Queries:\n  system apps queryable: false\n");
+        return Ok(sb.ToString());
+    }
+
+    /// <summary>"dumpsys package packages": every package's block in one Packages: section, then hidden system copies.</summary>
+    private static ReadOutput DumpAllPackages(SimulatedDevice d)
+    {
+        var sb = new StringBuilder("Packages:\n");
+        foreach (var p in d.Packages.Where(x => x.Quirk != DumpQuirk.Denied))
+        {
+            AppendBlock(sb, d, p, Hash(p.PackageId, 0), includeUser: p.Quirk != DumpQuirk.MissingUserLine);
+            if (p.Quirk == DumpQuirk.DuplicateBlock) AppendBlock(sb, d, p, Hash(p.PackageId, 1), includeUser: true);
+        }
+        sb.Append('\n');
+        var hidden = d.Packages.Where(x => x.Quirk == DumpQuirk.HiddenSystemCopy).ToList();
+        if (hidden.Count > 0)
+        {
+            sb.Append("Hidden system packages:\n");
+            foreach (var p in hidden)
+                AppendBlock(sb, d, p with { State = EnabledState.Default, VersionName = "1.0", VersionCode = 1 }, Hash(p.PackageId, 2), includeUser: true);
+            sb.Append('\n');
+        }
         return Ok(sb.ToString());
     }
 

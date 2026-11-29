@@ -29,7 +29,7 @@ public sealed class LiveReadExecutor(AdbHostClient client, long transportId, Rea
     /// Package dumps can be large on real boxes (Google Play services runs to megabytes), so that one
     /// template gets a bigger output cap and longer time; everything else keeps the default.
     /// </summary>
-    public static ShellLimits LimitsFor(ShellCommand command) => command.TemplateId is "dumpsys-package" or "netstats"
+    public static ShellLimits LimitsFor(ShellCommand command) => command.TemplateId is "dumpsys-package" or "dumpsys-packages" or "netstats"
         ? new ShellLimits(16 * 1024 * 1024, TimeSpan.FromSeconds(60))
         : ShellLimits.ReadDefault;
 

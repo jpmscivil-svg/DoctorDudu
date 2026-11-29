@@ -37,12 +37,15 @@ public sealed record DeviceSnapshot(
     public NetworkSnapshot? Network { get; init; }
     /// <summary>Apps blocked from running in the background (RUN_ANY_IN_BACKGROUND = ignore).</summary>
     public Observation<IReadOnlySet<string>>? BackgroundBlocked { get; init; }
+    /// <summary>True only when the package list was read cleanly in full, so an app missing from it is really gone (DD-068).</summary>
+    public bool InventoryComplete { get; init; }
 }
 
 /// <summary>Collects a read-only snapshot through the registry. Works with any IReadExecutor.</summary>
 public sealed class DeviceInspector(IReadExecutor executor, TimeProvider clock)
 {
-    public async Task<DeviceSnapshot> SnapshotAsync(int userId, CancellationToken ct)
+    /// <param name="includeNetwork">Network use is read only when the Network page is opened (lazy), unless asked for here.</param>
+    public async Task<DeviceSnapshot> SnapshotAsync(int userId, CancellationToken ct, bool includeNetwork = false)
     {
         var now = clock.GetUtcNow();
 
@@ -68,10 +71,28 @@ public sealed class DeviceInspector(IReadExecutor executor, TimeProvider clock)
         // -u also lists built-in apps removed for this user, so they can be shown and put back.
         var listOut = await Run(new ReadRequest.ListPackages(userId, PackageListKind.IncludingRemoved), ct);
         var rows = new List<PackageRow>();
+        var inventoryComplete = false;
         if (listOut.Usable)
         {
-            foreach (var id in PackageListParser.Parse(listOut.Stdout).Packages)
+            var list = PackageListParser.Parse(listOut.Stdout);
+            // Complete only if every line was a package and there was at least one: an empty or odd list never proves absence (DD-068).
+            inventoryComplete = list.RejectedLines == 0 && list.Packages.Count > 0;
+            var ids = list.Packages;
+            // Fast path: every package's block in one read, parsed in one pass with the same rules. Anything it
+            // does not settle cleanly is read on its own, exactly as before (never guessed from the bulk text).
+            IReadOnlyDictionary<string, PackageDumpResult>? bulk = null;
+            if (ids.Count > 1)
             {
+                var all = await Run(new ReadRequest.DumpAllPackages(), ct);
+                if (all.Usable) bulk = PackageDumpParser.ParseAll(all.Stdout, ids, userId, "dumpsys package", now);
+            }
+            foreach (var id in ids)
+            {
+                if (bulk is not null && bulk.TryGetValue(id, out var fast) && fast.Status == ObservationStatus.Observed)
+                {
+                    rows.Add(new PackageRow(id, fast.Status, fast.Package, fast.Problem) { Uid = fast.Uid });
+                    continue;
+                }
                 var dump = await Run(new ReadRequest.DumpPackage(id), ct);
                 if (!dump.Usable)
                 {
@@ -122,7 +143,7 @@ public sealed class DeviceInspector(IReadExecutor executor, TimeProvider clock)
             ? Observation<IReadOnlyList<ProcessMemory>>.Of("memory-by-process", pl, "dumpsys meminfo", now, "kB")
             : Observation<IReadOnlyList<ProcessMemory>>.Missing("memory-by-process", procOut.Usable ? ObservationStatus.ParseError : StatusFor(procOut), "dumpsys meminfo", now);
 
-        var network = await ReadNetworkAsync(ct).ConfigureAwait(false);
+        var network = includeNetwork ? await ReadNetworkAsync(ct).ConfigureAwait(false) : null;
         var bgOut = await Run(new ReadRequest.BackgroundBlocked(userId), ct);
         var blocked = bgOut.Usable && AppOpsParser.ParsePackages(bgOut.Stdout) is { } bl
             ? Observation<IReadOnlySet<string>>.Of("background-blocked", bl, "cmd appops query-op", now)
@@ -138,6 +159,7 @@ public sealed class DeviceInspector(IReadExecutor executor, TimeProvider clock)
             DisplayId = displayId,
             StorageBreakdown = breakdown,
             MemoryByProcess = procs,
+            InventoryComplete = inventoryComplete,
         };
     }
 

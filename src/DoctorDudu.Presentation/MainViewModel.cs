@@ -165,6 +165,9 @@ public sealed class MainViewModel : ObservableObject
                 "record" => RecordPage,
                 _ => AppsPage,
             };
+            // Network use is read when this page is first opened, not on every scan.
+            if (value.Key == "network" && _device is { IsLgTv: false } d && _views.TryGetValue(d.DeviceId, out var v) && v.Snapshot.Network is null)
+                _ = RefreshNetworkAsync();
         }
     }
 

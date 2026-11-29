@@ -98,7 +98,55 @@ public static partial class PackageDumpParser
         {
             if (lines[i].StartsWith("  Package [", StringComparison.Ordinal)) { end = i; break; }
         }
+        return ParseBlock(lines, start, end, packageId, userId, source, at);
+    }
 
+    /// <summary>
+    /// One pass over "dumpsys package packages" (every package in one read): indexes the single top-level
+    /// Packages: section and parses each wanted block with exactly the same rules as <see cref="Parse"/>.
+    /// A package listed twice is Ambiguous; one not listed is Absent (the caller re-reads it on its own).
+    /// Returns null if the output as a whole cannot be trusted.
+    /// </summary>
+    public static IReadOnlyDictionary<string, PackageDumpResult>? ParseAll(string stdout, IReadOnlyCollection<string> packageIds, int userId, string source, DateTimeOffset at)
+    {
+        ArgumentNullException.ThrowIfNull(packageIds);
+        if (stdout.Contains('\0')) return null;
+        var lines = Lines.Split(stdout);
+        var sectionStart = Array.IndexOf(lines, "Packages:");
+        if (sectionStart < 0 || Array.IndexOf(lines, "Packages:", sectionStart + 1) >= 0) return null;
+        var sectionEnd = lines.Length;
+        for (var i = sectionStart + 1; i < lines.Length; i++)
+            if (lines[i].Length > 0 && lines[i][0] != ' ') { sectionEnd = i; break; }
+
+        var wanted = new HashSet<string>(packageIds, StringComparer.Ordinal);
+        var headers = new Dictionary<string, List<int>>(StringComparer.Ordinal);
+        var all = new List<int>();
+        for (var i = sectionStart + 1; i < sectionEnd; i++)
+        {
+            if (!lines[i].StartsWith("  Package [", StringComparison.Ordinal)) continue;
+            all.Add(i);
+            var m = PackageHeader().Match(lines[i]);
+            if (!m.Success) continue;
+            var id = m.Groups["id"].Value;
+            if (!wanted.Contains(id)) continue;
+            if (!headers.TryGetValue(id, out var list)) headers[id] = list = [];
+            list.Add(i);
+        }
+
+        var results = new Dictionary<string, PackageDumpResult>(StringComparer.Ordinal);
+        foreach (var id in wanted)
+        {
+            if (!headers.TryGetValue(id, out var found)) { results[id] = new(ObservationStatus.Absent, null, "Package not listed."); continue; }
+            if (found.Count > 1) { results[id] = Fail(ObservationStatus.Ambiguous, "Package listed more than once."); continue; }
+            var next = all.BinarySearch(found[0]) + 1;
+            var end = next < all.Count ? all[next] : sectionEnd;
+            results[id] = ParseBlock(lines, found[0] + 1, end, id, userId, source, at);
+        }
+        return results;
+    }
+
+    private static PackageDumpResult ParseBlock(string[] lines, int start, int end, string packageId, int userId, string source, DateTimeOffset at)
+    {
         string? versionName = null;
         long? versionCode = null;
         bool? isSystem = null;

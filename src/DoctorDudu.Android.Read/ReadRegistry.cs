@@ -16,6 +16,8 @@ public abstract record ReadRequest
     public sealed record GetProp(string Key) : ReadRequest;
     public sealed record ListPackages(int UserId, PackageListKind Kind) : ReadRequest;
     public sealed record DumpPackage(string PackageId) : ReadRequest;
+    /// <summary>Every package's settings block in one read ("dumpsys package packages"): the fast inventory path.</summary>
+    public sealed record DumpAllPackages : ReadRequest;
     public sealed record GetSetting(SettingsNamespace Namespace, string Key, int UserId) : ReadRequest;
     public sealed record MemInfo : ReadRequest;
     public sealed record DataStorage : ReadRequest;
@@ -78,6 +80,7 @@ public static class ReadRegistry
             => new("pm-list", $"pm list packages --user {I(l.UserId)}{Flag(l.Kind)}"),
         ReadRequest.DumpPackage d when PackageId.IsValid(d.PackageId)
             => new("dumpsys-package", $"dumpsys package {d.PackageId}"),
+        ReadRequest.DumpAllPackages => new("dumpsys-packages", "dumpsys package packages"),
         ReadRequest.GetSetting s when ValidUser(s.UserId) && AllowedSettings.Contains((s.Namespace, s.Key))
             => new("settings-get", $"settings get --user {I(s.UserId)} {Ns(s.Namespace)} {s.Key}"),
         ReadRequest.MemInfo => new("meminfo", "cat /proc/meminfo"),
@@ -144,6 +147,7 @@ public static class ReadRegistry
             ["getprop", var key] => new ReadRequest.GetProp(key),
             ["pm", "list", "packages", "--user", var u] when TryUser(u, out var uid) => new ReadRequest.ListPackages(uid, PackageListKind.All),
             ["pm", "list", "packages", "--user", var u, var f] when TryUser(u, out var uid) && TryKind(f, out var k) => new ReadRequest.ListPackages(uid, k),
+            ["dumpsys", "package", "packages"] => new ReadRequest.DumpAllPackages(),
             ["dumpsys", "package", var pkg] => new ReadRequest.DumpPackage(pkg),
             ["settings", "get", "--user", var u, var ns, var key] when TryUser(u, out var uid) && TryNs(ns, out var n) => new ReadRequest.GetSetting(n, key, uid),
             ["cat", "/proc/meminfo"] => new ReadRequest.MemInfo(),
