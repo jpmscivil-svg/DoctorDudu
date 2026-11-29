@@ -72,14 +72,16 @@ public partial class App : System.Windows.Application
             var secret = InstallationSecret.LoadOrCreate(Path.Combine(folder, "installation-identity.key"));
             // Diagnostics go to app data by default, or to a folder the owner chooses with --diagnostics <folder>.
             var diagnostics = DiagnosticsFolder(e.Args) ?? Path.Combine(folder, "diagnostics");
-            var log = new ReadLog(Path.Combine(diagnostics, "read-log.txt"));
+            // The read log is small. Raw dumps and scan copies are extra disk activity, so only with --full-diagnostics (DD-072).
+            var full = e.Args.Any(a => string.Equals(a, "--full-diagnostics", StringComparison.OrdinalIgnoreCase));
+            var log = new ReadLog(Path.Combine(diagnostics, "read-log.txt")) { SaveRawDumps = full };
             _workspace = new Workspace([], Path.Combine(folder, "medical-record.db"), TimeProvider.System, Catalogue.LoadEmbeddedKnowledge(), new ChangeSender(log),
                 (gate, settings) => new HttpEvidenceFetcher(gate, settings, TimeProvider.System), new ReverseDnsNamer());
             var settingsFile = Path.Combine(folder, "settings.json");
             _workspace.FetchSettings.Enabled = Settings.LoadOnlineResearch(settingsFile);
             _workspace.NameLookup.Enabled = Settings.LoadNameLookup(settingsFile);
             var lg = new WebOsConnector(new WebSocketChannelFactory(), new FilePairingStore(Path.Combine(folder, "lg-tv-pairings.json")),
-                (name, json) => SaveDiagnostic(diagnostics, name, json));
+                full ? (name, json) => SaveDiagnostic(diagnostics, name, json) : null);
             // Doctor Dudu's own adb server (private port, USB and mDNS off), checked to be the adb the launcher named (DD-062).
             var adb = PathArg(e.Args, "--adb");
             IAdbServerCheck check = adb is not null && File.Exists(adb) ? new WindowsAdbServerCheck(adb) : new NoAdb();
@@ -87,7 +89,7 @@ public partial class App : System.Windows.Application
                 Settings.LoadLgTvAddresses(settingsFile), Settings.LoadLgPrivacyDone(settingsFile))
             {
                 // A local copy of the latest scan per box, for diagnostics and building app knowledge. Never in the repository.
-                Scanned = view => LastScan.Save(diagnostics, view),
+                Scanned = full ? view => LastScan.Save(diagnostics, view) : null,
                 // The default answer is No: a stray Enter never changes a box.
                 ConfirmChange = c => MessageBox.Show(MainWindow, c.Message, c.Title, MessageBoxButton.YesNo,
                     c.IsCaution ? MessageBoxImage.Warning : MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes,

@@ -219,6 +219,7 @@ public sealed class FakeAdbServer
                 await server.WriteAsync(Encoding.ASCII.GetBytes("OKAY"));
                 if (Fault == FakeFault.DropBeforeChange) { server.Dispose(); return; }
                 var reply = ApplyGuardedChange(transport, text);
+                AfterGuardedChange?.Invoke(transport);
                 if (Fault == FakeFault.DropAfterChange) { server.Dispose(); return; }
                 await WriteShellAsync(server, reply);
                 return;
@@ -248,11 +249,18 @@ public sealed class FakeAdbServer
         s.Dispose();
     }
 
-    /// <summary>Emulates the on-box guard: recompute the identity digest and compare firmware, then change one package.</summary>
+    /// <summary>Lets a test change the box between Doctor Dudu's fresh read and the guarded command (DD-064).</summary>
+    public Action<FakeTransport>? BeforeGuardedChange { get; set; }
+    /// <summary>Lets a test change the box between the change and Doctor Dudu's read-back.</summary>
+    public Action<FakeTransport>? AfterGuardedChange { get; set; }
+
+    /// <summary>Emulates the on-box guard: identity and firmware, then the expected state (compare-and-set), then one change.</summary>
     private ReadOutput ApplyGuardedChange(FakeTransport transport, string text)
     {
+        BeforeGuardedChange?.Invoke(transport);
         var m = System.Text.RegularExpressions.Regex.Match(text,
-            @"salt=(?<salt>[0-9a-f]{64})\|.*\$\{d%% \*\}"" = ""(?<digest>[0-9a-f]{64})"" \] && \[ ""\$\(getprop ro\.build\.fingerprint\)"" = ""(?<fp>[^""]+)"" \]; then (?:(?:pm |cmd package )(?<verb>[a-z-]+) --user (?<u>\d+) (?<pkg>[A-Za-z0-9_.]+)|(?<appops>cmd appops set) --user (?<u>\d+) (?<pkg>[A-Za-z0-9_.]+) RUN_ANY_IN_BACKGROUND (?<mode>allow|default|ignore)(?: && am force-stop --user \d+ [A-Za-z0-9_.]+)?);");
+            @"salt=(?<salt>[0-9a-f]{64})\|.*\$\{d%% \*\}"" = ""(?<digest>[0-9a-f]{64})"" \] && \[ ""\$\(getprop ro\.build\.fingerprint\)"" = ""(?<fp>[^""]+)"" \]; " +
+            @"then if (?<expect>[^;]+); then (?:(?:pm |cmd package )(?<verb>[a-z-]+) --user (?<u>\d+) (?<pkg>[A-Za-z0-9_.]+)|(?<appops>cmd appops set) --user (?<u>\d+) (?<pkg>[A-Za-z0-9_.]+) RUN_ANY_IN_BACKGROUND (?<mode>allow|default|ignore)); echo DD_POST");
         if (!m.Success) return new ReadOutput(ShellOutcome.Exited, "", "sh: syntax error\n", 2, null);
         lock (_gate)
         {
@@ -263,42 +271,51 @@ public sealed class FakeAdbServer
                 return new ReadOutput(ShellOutcome.Exited, "DD_GUARD_MISMATCH\n", "", 3, null);
             var pkg = m.Groups["pkg"].Value;
             var target = d.Packages.FirstOrDefault(p => p.PackageId == pkg);
-            if (m.Groups["appops"].Success)
-            {
-                if (target is null) return new ReadOutput(ShellOutcome.Exited, "", $"Error: Unknown package: {pkg}\n", 255, null);
-                var blocked = new HashSet<string>(d.BackgroundBlocked, StringComparer.Ordinal);
-                if (m.Groups["mode"].Value == "ignore") blocked.Add(pkg); else blocked.Remove(pkg);
-                transport.Device = d with { BackgroundBlocked = blocked };
-                return new ReadOutput(ShellOutcome.Exited, "", "", 0, null);
-            }
-            switch (m.Groups["verb"].Value)
-            {
-                case "uninstall":
-                    if (target is null || !target.Installed) return new ReadOutput(ShellOutcome.Exited, "Failure [not installed for 0]\n", "", 1, null);
-                    transport.Device = d with
-                    {
-                        // A built-in app stays on the system image (installed=false); an app you installed is gone.
-                        Packages = target.IsSystem
-                            ? d.Packages.Select(p => p.PackageId == pkg ? p with { Installed = false } : p).ToList()
-                            : d.Packages.Where(p => p.PackageId != pkg).ToList(),
-                    };
-                    return new ReadOutput(ShellOutcome.Exited, "Success\n", "", 0, null);
-                case "install-existing":
-                    if (target is null || !target.IsSystem) return new ReadOutput(ShellOutcome.Exited, $"android.content.pm.PackageManager$NameNotFoundException: Package {pkg} doesn't exist\n", "", 1, null);
-                    transport.Device = d with { Packages = d.Packages.Select(p => p.PackageId == pkg ? p with { Installed = true, State = EnabledState.Default } : p).ToList() };
-                    return new ReadOutput(ShellOutcome.Exited, $"Package {pkg} installed for user: 0\n", "", 0, null);
-            }
-            var (state, word) = m.Groups["verb"].Value switch
-            {
-                "disable-user" => (EnabledState.DisabledUser, "disabled-user"),
-                "enable" => (EnabledState.Enabled, "enabled"),
-                _ => (EnabledState.Default, "default"),
-            };
-            if (!d.Packages.Any(p => p.PackageId == pkg))
-                return new ReadOutput(ShellOutcome.Exited, "", $"Unknown package: {pkg}\n", 1, null);
-            transport.Device = d with { Packages = d.Packages.Select(p => p.PackageId == pkg ? p with { State = state } : p).ToList() };
-            return new ReadOutput(ShellOutcome.Exited, $"Package {pkg} new state: {word}\n", "", 0, null);
+            var expect = m.Groups["expect"].Value;
+            var holds = expect.StartsWith('!')
+                ? target is { Installed: false }
+                : target is { Installed: true } && (expect.Contains(" -e ", StringComparison.Ordinal)
+                    ? target.State is EnabledState.Default or EnabledState.Enabled
+                    : !expect.Contains(" -d ", StringComparison.Ordinal) || target.State is not (EnabledState.Default or EnabledState.Enabled));
+            if (!holds) return new ReadOutput(ShellOutcome.Exited, "DD_STATE_CHANGED\n", "", 4, null);
+            var (o, e, x) = Change(transport, d, m, pkg, target);
+            return new ReadOutput(ShellOutcome.Exited, o + $"DD_POST {x}\n", e, 0, null);
         }
+    }
+
+    private static (string Out, string Err, int Exit) Change(FakeTransport transport, SimulatedDevice d, System.Text.RegularExpressions.Match m, string pkg, SimulatedPackage? target)
+    {
+        if (m.Groups["appops"].Success)
+        {
+            var blocked = new HashSet<string>(d.BackgroundBlocked, StringComparer.Ordinal);
+            if (m.Groups["mode"].Value == "ignore") blocked.Add(pkg); else blocked.Remove(pkg);
+            transport.Device = d with { BackgroundBlocked = blocked };
+            return ("", "", 0);
+        }
+        switch (m.Groups["verb"].Value)
+        {
+            case "uninstall":
+                transport.Device = d with
+                {
+                    // A built-in app stays on the system image (installed=false); an app you installed is gone.
+                    Packages = target!.IsSystem
+                        ? d.Packages.Select(p => p.PackageId == pkg ? p with { Installed = false } : p).ToList()
+                        : d.Packages.Where(p => p.PackageId != pkg).ToList(),
+                };
+                return ("Success\n", "", 0);
+            case "install-existing":
+                if (target is null || !target.IsSystem) return ($"android.content.pm.PackageManager$NameNotFoundException: Package {pkg} doesn't exist\n", "", 1);
+                transport.Device = d with { Packages = d.Packages.Select(p => p.PackageId == pkg ? p with { Installed = true, State = EnabledState.Default } : p).ToList() };
+                return ($"Package {pkg} installed for user: 0\n", "", 0);
+        }
+        var (state, word) = m.Groups["verb"].Value switch
+        {
+            "disable-user" => (EnabledState.DisabledUser, "disabled-user"),
+            "enable" => (EnabledState.Enabled, "enabled"),
+            _ => (EnabledState.Default, "default"),
+        };
+        transport.Device = d with { Packages = d.Packages.Select(p => p.PackageId == pkg ? p with { State = state } : p).ToList() };
+        return ($"Package {pkg} new state: {word}\n", "", 0);
     }
 
     private async Task WriteShellAsync(PipeEnd s, ReadOutput output)

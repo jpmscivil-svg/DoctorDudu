@@ -557,8 +557,8 @@ public sealed class MainViewModel : ObservableObject
                 "The app itself stays in the box's system software, so Doctor Dudu can put it back later from the Removed filter, but fresh, without its old data. " +
                 "Switch off does the same job without deleting anything.", true),
             DeviceAction.KeepOutOfBackground => new ChangeConfirmation($"Keep {label} out of the background?",
-                $"On {_device.Alias}, {label} will be stopped now and kept from running in the background. It runs only while you use it.\n\n" +
-                "It may miss notifications, updates or recordings until you open it. Nothing is deleted, and you can allow it again from Doctor Dudu at any time.",
+                $"On {_device.Alias}, Android will be told not to run {label} in the background. If it is running now, it keeps running until Android or you close it.\n\n" +
+                "Afterwards it may miss notifications, updates or recordings until you open it. Nothing is deleted, and you can allow it again from Doctor Dudu at any time.",
                 row.Item.State?.IsSystem ?? true),
             DeviceAction.AllowBackground => new ChangeConfirmation($"Allow {label} in the background?",
                 $"On {_device.Alias}, {label} will be allowed to run in the background again, as before.", false),
@@ -570,6 +570,7 @@ public sealed class MainViewModel : ObservableObject
             _ => new ChangeConfirmation($"Switch {label} back on?",
                 $"On {_device.Alias}, {label} will be switched back on and returned to the state it had before.", false),
         };
+        var shown = DateTimeOffset.UtcNow;
         if (ConfirmChange is null || !ConfirmChange(question))
         {
             StatusText = "Nothing was changed.";
@@ -587,7 +588,7 @@ public sealed class MainViewModel : ObservableObject
         };
         try
         {
-            var result = await _workspace.ApplyChangeAsync(view, row.PackageId, action, CancellationToken.None);
+            var result = await _workspace.ApplyChangeAsync(view, row.PackageId, action, CancellationToken.None, shown);
             _views[view.Device.DeviceId] = result.View;
             if (IsShowing(view.Device.DeviceId)) Show(result.View, row.PackageId);
             StatusText = result.Message;

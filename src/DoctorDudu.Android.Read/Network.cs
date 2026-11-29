@@ -138,18 +138,29 @@ public static class AppOpsParser
 {
     public const string Op = "RUN_ANY_IN_BACKGROUND";
 
-    /// <summary>"RUN_ANY_IN_BACKGROUND: ignore; time=..." gives "ignore"; "No operations." means default (allowed).</summary>
+    /// <summary>
+    /// "RUN_ANY_IN_BACKGROUND: ignore; time=..." gives "ignore"; "No operations." means default (allowed).
+    /// The package's own mode is what Doctor Dudu sets. A UID-wide mode that disagrees with it, or two package
+    /// lines that disagree, is ambiguous and returns null, so nothing is changed or confirmed on it (DD-069).
+    /// </summary>
     public static string? ParseMode(string stdout)
     {
+        string? package = null, uid = null;
         foreach (var raw in stdout.Replace("\r", "", StringComparison.Ordinal).Split('\n'))
         {
             var line = raw.Trim();
-            if (line.StartsWith("Uid mode: ", StringComparison.Ordinal)) line = line["Uid mode: ".Length..];
+            var isUid = line.StartsWith("Uid mode: ", StringComparison.Ordinal);
+            if (isUid) line = line["Uid mode: ".Length..];
             if (!line.StartsWith(Op + ": ", StringComparison.Ordinal)) continue;
             var mode = line[(Op.Length + 2)..].Split(';')[0].Trim();
-            return mode is "allow" or "ignore" or "deny" or "default" or "foreground" ? mode : null;
+            if (mode is not ("allow" or "ignore" or "deny" or "default" or "foreground")) return null;
+            ref var slot = ref isUid ? ref uid : ref package;
+            if (slot is not null && slot != mode) return null;
+            slot = mode;
         }
-        return stdout.Trim() == "No operations." ? "default" : null;
+        if (package is null && uid is null) return stdout.Trim() == "No operations." ? "default" : null;
+        if (package is not null && uid is not null && uid != package && uid != "default") return null;
+        return package ?? uid;
     }
 
     /// <summary>query-op prints one package per line, or "No operations." when none match.</summary>

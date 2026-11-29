@@ -52,16 +52,17 @@ public static class WriteTests
     public static void Guarded_command_is_one_exact_template_and_rejects_injection()
     {
         var fp = "doctordudu/ddbox/ddbox:9/PI.DEMO.A/0001:user/release-keys";
-        var cmd = GuardedCommand.Build(Hex("s"), Hex("d"), fp, ChangeVerb.SwitchOff, "com.demo.oem.analytics");
+        var cmd = GuardedCommand.Build(Hex("s"), Hex("d"), fp, ChangeVerb.SwitchOff, "com.demo.oem.analytics", ExpectedPackageState.Enabled);
         Check.True(GuardedCommand.Matches(cmd.Text), "matches its own pattern");
-        Check.Contains("then pm disable-user --user 0 com.demo.oem.analytics; else echo DD_GUARD_MISMATCH; exit 3; fi", cmd.Text);
+        Check.Contains("then if pm list packages --user 0 -e | grep -qxF package:com.demo.oem.analytics; then pm disable-user --user 0 com.demo.oem.analytics; echo DD_POST $?; " +
+                       "else echo DD_STATE_CHANGED; exit 4; fi; else echo DD_GUARD_MISMATCH; exit 3; fi", cmd.Text);
         Check.False(ShellCommand.IsAcceptable(cmd.Text), "not acceptable as a read");
         Check.False(DoctorDudu.Android.Read.ReadRegistry.TryRecogniseText(cmd.Text, out _), "not a registered read");
 
-        Check.Throws<ArgumentException>(() => GuardedCommand.Build(Hex("s"), Hex("d"), fp, ChangeVerb.SwitchOff, "com.demo.a;reboot"), "package injection");
-        Check.Throws<ArgumentException>(() => GuardedCommand.Build(Hex("s"), Hex("d"), fp + "\" ; reboot ; \"", ChangeVerb.SwitchOff, "com.demo.a"), "fingerprint injection");
-        Check.Throws<ArgumentException>(() => GuardedCommand.Build(Hex("s").ToUpperInvariant(), Hex("d"), fp, ChangeVerb.SwitchOff, "com.demo.a"), "salt");
-        Check.Throws<ArgumentException>(() => GuardedCommand.Build(Hex("s"), "$(id)", fp, ChangeVerb.SwitchOff, "com.demo.a"), "digest");
+        Check.Throws<ArgumentException>(() => GuardedCommand.Build(Hex("s"), Hex("d"), fp, ChangeVerb.SwitchOff, "com.demo.a;reboot", ExpectedPackageState.Enabled), "package injection");
+        Check.Throws<ArgumentException>(() => GuardedCommand.Build(Hex("s"), Hex("d"), fp + "\" ; reboot ; \"", ChangeVerb.SwitchOff, "com.demo.a", ExpectedPackageState.Enabled), "fingerprint injection");
+        Check.Throws<ArgumentException>(() => GuardedCommand.Build(Hex("s").ToUpperInvariant(), Hex("d"), fp, ChangeVerb.SwitchOff, "com.demo.a", ExpectedPackageState.Enabled), "salt");
+        Check.Throws<ArgumentException>(() => GuardedCommand.Build(Hex("s"), "$(id)", fp, ChangeVerb.SwitchOff, "com.demo.a", ExpectedPackageState.Enabled), "digest");
 
         foreach (var bad in new[]
         {
@@ -76,6 +77,12 @@ public static class WriteTests
             cmd.Text.Replace("disable-user --user 0", "disable-user --user 10", StringComparison.Ordinal),
             cmd.Text.Replace("else echo DD_GUARD_MISMATCH; exit 3;", "else", StringComparison.Ordinal),
             cmd.Text.Replace("\" ] && [", "\" ] || [", StringComparison.Ordinal),
+            // The compare-and-set must stay exact (DD-064): no other package, no loose match, no skipping it.
+            cmd.Text.Replace("grep -qxF package:com.demo.oem.analytics", "grep -qxF package:com.demo.other", StringComparison.Ordinal),
+            cmd.Text.Replace("grep -qxF", "grep -q", StringComparison.Ordinal),
+            cmd.Text.Replace("if pm list packages --user 0 -e | grep -qxF package:com.demo.oem.analytics; then ", "if true; then ", StringComparison.Ordinal),
+            cmd.Text.Replace("else echo DD_STATE_CHANGED; exit 4; ", "", StringComparison.Ordinal),
+            cmd.Text.Replace("; echo DD_POST $?", "", StringComparison.Ordinal),
         })
             Check.False(GuardedCommand.Matches(bad), "matched: " + bad);
     }
@@ -104,10 +111,10 @@ public static class WriteTests
 
     private sealed class SpySender(Func<Task> atSend, IChangeSender inner) : IChangeSender
     {
-        public async Task<SendResult> SendAsync(IDeviceSource source, string packageId, ChangeVerb verb, string fp, CancellationToken ct)
+        public async Task<SendResult> SendAsync(IDeviceSource source, string packageId, ChangeVerb verb, ExpectedPackageState expected, string fp, CancellationToken ct)
         {
             await atSend();
-            return await inner.SendAsync(source, packageId, verb, fp, ct);
+            return await inner.SendAsync(source, packageId, verb, expected, fp, ct);
         }
     }
 
@@ -135,11 +142,65 @@ public static class WriteTests
     public static async Task A_different_box_behind_the_same_connection_is_refused_by_the_box_itself()
     {
         using var rig = await Rig.StartAsync();
-        rig.Server.ReplaceDeviceBehindTransport(rig.TransportId, DemoFleet.CreateBoxA() with { IdentitySeed = "another-box-same-model" });
+        // Swapped after the fresh reads, just before the change: the box's own identity check refuses.
+        rig.Server.BeforeGuardedChange = t => t.Device = DemoFleet.CreateBoxA() with { IdentitySeed = "another-box-same-model" };
         var r = await rig.Do("com.demo.oem.analytics", DeviceAction.Disable);
         Check.Equal(ChangeResultKind.NotMade, r.Kind, r.Message);
         Check.Equal(EnabledState.Default, rig.DeviceState("com.demo.oem.analytics"), "unchanged");
         Check.Equal(1, rig.Server.ChangeCommands.Count, "sent once, refused on the box, not retried");
+    }
+
+    [Test("DD-063")]
+    public static async Task A_different_box_before_the_fresh_reads_gets_nothing_sent()
+    {
+        using var rig = await Rig.StartAsync();
+        rig.Server.ReplaceDeviceBehindTransport(rig.TransportId, DemoFleet.CreateBoxA() with { IdentitySeed = "another-box-same-model" });
+        var r = await rig.Do("com.demo.oem.analytics", DeviceAction.Disable);
+        Check.Equal(ChangeResultKind.Blocked, r.Kind, r.Message);
+        Check.Equal(0, rig.Server.ChangeCommands.Count, "every read proves its box, so the change was never built");
+        var scan = await rig.Ws.ScanAsync(rig.View.Device.DeviceId, CancellationToken.None);
+        Check.True(scan.Apps.Count == 0 || scan.Apps.All(a => a.Status != ObservationStatus.Observed), "a scan of the other box shows none of its data as this box's");
+    }
+
+    [Test("DD-063")]
+    public static async Task A_different_box_after_the_change_makes_the_result_unknown_not_done()
+    {
+        using var rig = await Rig.StartAsync();
+        rig.Server.AfterGuardedChange = t => t.Device = DemoFleet.CreateBoxA() with { IdentitySeed = "another-box-same-model" };
+        var r = await rig.Do("com.demo.oem.analytics", DeviceAction.Disable);
+        Check.Equal(ChangeResultKind.Unknown, r.Kind, "the read-back came from another box, so it proves nothing: " + r.Message);
+        Check.Equal(1, rig.Server.ChangeCommands.Count, "not retried");
+    }
+
+    [Test("DD-064")]
+    public static async Task A_state_change_between_the_fresh_read_and_the_command_is_caught_on_the_box()
+    {
+        using var rig = await Rig.StartAsync();
+        rig.Server.BeforeGuardedChange = t => t.Device = t.Device with
+        {
+            Packages = t.Device.Packages.Select(p => p.PackageId == "com.demo.oem.analytics" ? p with { State = EnabledState.DisabledUser } : p).ToList(),
+        };
+        var r = await rig.Do("com.demo.oem.analytics", DeviceAction.Disable);
+        Check.Equal(ChangeResultKind.NotMade, r.Kind, r.Message);
+        Check.Contains("changed on the box", r.Message);
+        Check.Equal(1, rig.Server.ChangeCommands.Count, "one command, refused by its own precondition");
+    }
+
+    [Test("DD-064")]
+    public static async Task A_change_the_owner_did_not_see_or_an_old_confirmation_sends_nothing()
+    {
+        using var rig = await Rig.StartAsync();
+        var stale = rig.View;
+        rig.Server.ReplaceDeviceBehindTransport(rig.TransportId, rig.Server.Transport(rig.TransportId).Device with
+        {
+            Packages = rig.Server.Transport(rig.TransportId).Device.Packages.Select(p => p.PackageId == "com.demo.oem.analytics" ? p with { State = EnabledState.DisabledUser } : p).ToList(),
+        });
+        var r = await rig.Ws.ApplyChangeAsync(stale, "com.demo.oem.analytics", DeviceAction.Restore, CancellationToken.None);
+        Check.Equal(ChangeResultKind.Blocked, r.Kind, r.Message);
+        Check.Contains("since you looked", r.Message);
+        var old = await rig.Ws.ApplyChangeAsync(rig.View, "com.demo.oem.analytics", DeviceAction.Disable, CancellationToken.None, DateTimeOffset.UtcNow.AddMinutes(-3));
+        Check.Equal(ChangeResultKind.Blocked, old.Kind, old.Message);
+        Check.Equal(0, rig.Server.ChangeCommands.Count, "nothing sent");
     }
 
     [Test("G3")]
@@ -199,9 +260,9 @@ public static class WriteTests
     private sealed class CrashAfterApplying(Rig rigRef) : IChangeSender
     {
         public Rig? Rig { get; set; } = rigRef;
-        public async Task<SendResult> SendAsync(IDeviceSource source, string packageId, ChangeVerb verb, string fp, CancellationToken ct)
+        public async Task<SendResult> SendAsync(IDeviceSource source, string packageId, ChangeVerb verb, ExpectedPackageState expected, string fp, CancellationToken ct)
         {
-            await new ChangeSender().SendAsync(source, packageId, verb, fp, ct);
+            await new ChangeSender().SendAsync(source, packageId, verb, expected, fp, ct);
             throw new InvalidOperationException("app closed mid-change");
         }
     }
@@ -365,15 +426,16 @@ public static class WriteTests
     public static void Background_and_cache_commands_are_exact_templates()
     {
         var fp = "doctordudu/ddbox/ddbox:9/PI.DEMO.A/0001:user/release-keys";
-        var block = GuardedCommand.Build(Hex("s"), Hex("d"), fp, ChangeVerb.BlockBackground, "com.demo.player");
-        Check.Contains("then cmd appops set --user 0 com.demo.player RUN_ANY_IN_BACKGROUND ignore && am force-stop --user 0 com.demo.player; else", block.Text);
-        Check.True(GuardedCommand.Matches(GuardedCommand.Build(Hex("s"), Hex("d"), fp, ChangeVerb.BackgroundDefault, "com.demo.player").Text));
+        var block = GuardedCommand.Build(Hex("s"), Hex("d"), fp, ChangeVerb.BlockBackground, "com.demo.player", ExpectedPackageState.Installed);
+        Check.Contains("then cmd appops set --user 0 com.demo.player RUN_ANY_IN_BACKGROUND ignore; echo DD_POST $?; else", block.Text);
+        Check.DoesNotContain("force-stop", block.Text, "nothing is stopped (DD-069)");
+        Check.True(GuardedCommand.Matches(GuardedCommand.Build(Hex("s"), Hex("d"), fp, ChangeVerb.BackgroundDefault, "com.demo.player", ExpectedPackageState.Installed).Text));
         foreach (var bad in new[]
         {
-            block.Text.Replace("am force-stop --user 0 com.demo.player", "am force-stop --user 0 com.other.app", StringComparison.Ordinal),
+            block.Text.Replace("RUN_ANY_IN_BACKGROUND ignore;", "RUN_ANY_IN_BACKGROUND ignore && am force-stop --user 0 com.demo.player;", StringComparison.Ordinal),
             block.Text.Replace("RUN_ANY_IN_BACKGROUND", "WAKE_LOCK", StringComparison.Ordinal),
-            block.Text.Replace(" ignore && ", " deny && ", StringComparison.Ordinal),
-            block.Text.Replace("&& am force-stop --user 0 com.demo.player", "&& reboot", StringComparison.Ordinal),
+            block.Text.Replace(" ignore;", " deny;", StringComparison.Ordinal),
+            block.Text.Replace("ignore; echo", "ignore && reboot; echo", StringComparison.Ordinal),
             block.Text.Replace("--user 0 com.demo.player RUN", "--user all com.demo.player RUN", StringComparison.Ordinal),
         })
             Check.False(GuardedCommand.Matches(bad), bad);
@@ -402,7 +464,7 @@ public static class WriteTests
         Check.Equal(ChangeResultKind.Done, r.Kind, r.Message);
         Check.True(rig.Server.Transport(rig.TransportId).Device.BackgroundBlocked.Contains(pkg), "on the box");
         Check.True(rig.View.Apps.Single(a => a.PackageId == pkg).BackgroundBlocked == true, "shown at once");
-        Check.Contains("am force-stop --user 0 " + pkg, rig.Server.ChangeCommands[^1]);
+        Check.DoesNotContain("force-stop", rig.Server.ChangeCommands[^1], "only the setting changes (DD-069)");
 
         var again = await rig.Ws.ScanAsync(rig.View.Device.DeviceId, CancellationToken.None);
         Check.True(again.Apps.Single(a => a.PackageId == pkg).BackgroundBlocked == true, "a fresh scan agrees");

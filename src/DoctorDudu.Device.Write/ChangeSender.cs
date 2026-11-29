@@ -10,7 +10,7 @@ public sealed class ChangeSender(ReadLog? log = null) : IChangeSender
 {
     private static readonly ShellLimits Limits = new(64 * 1024, TimeSpan.FromSeconds(30));
 
-    public async Task<SendResult> SendAsync(IDeviceSource source, string packageId, ChangeVerb verb, string expectedBuildFingerprint, CancellationToken ct)
+    public async Task<SendResult> SendAsync(IDeviceSource source, string packageId, ChangeVerb verb, ExpectedPackageState expected, string expectedBuildFingerprint, CancellationToken ct)
     {
         if (source is not LiveDeviceSource live || live.Client is null || live.SaltHex is null)
             return new(SendVerdict.NotSent, "this box cannot be changed");
@@ -20,7 +20,7 @@ public sealed class ChangeSender(ReadLog? log = null) : IChangeSender
         ShellCommand command;
         try
         {
-            command = GuardedCommand.Build(live.SaltHex, live.DeviceDigestHex, expectedBuildFingerprint, verb, packageId);
+            command = GuardedCommand.Build(live.SaltHex, live.DeviceDigestHex, expectedBuildFingerprint, verb, packageId, expected);
         }
         catch (ArgumentException ex)
         {
@@ -47,13 +47,24 @@ public sealed class ChangeSender(ReadLog? log = null) : IChangeSender
             return new(SendVerdict.Uncertain, r.Error ?? r.Outcome.ToString());
         if (r.ExitCode == 3 && stdout == GuardedCommand.RefusedMarker)
             return new(SendVerdict.RefusedByBox, "identity or firmware did not match");
-        var expected = GuardedCommand.ExpectedReply(verb, packageId);
-        if (r.ExitCode == 0 && stdout == expected && (expected.Length > 0 || Encoding.UTF8.GetString(r.Stderr).Trim().Length == 0))
-            return new(SendVerdict.Applied, "reported: " + expected);
-        if (verb == ChangeVerb.Remove && stdout.StartsWith("Failure", StringComparison.Ordinal))
-            return new(SendVerdict.Uncertain, "the box said " + (stdout.Length > 120 ? stdout[..120] : stdout));
-        return new(SendVerdict.Uncertain, $"unexpected reply (exit {r.ExitCode?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "-"})");
+        if (r.ExitCode == 4 && stdout == GuardedCommand.StateChangedMarker)
+            return new(SendVerdict.StateChanged, "the app was no longer as you saw it");
+        // The last line must be the completion marker with the change's own exit code; anything else is uncertain.
+        var lastBreak = stdout.LastIndexOf('\n');
+        var last = lastBreak < 0 ? stdout : stdout[(lastBreak + 1)..];
+        var reply = lastBreak < 0 ? "" : stdout[..lastBreak].Trim();
+        if (!last.StartsWith(GuardedCommand.DoneMarker + " ", StringComparison.Ordinal))
+            return new(SendVerdict.Uncertain, "the box's reply was cut short");
+        var exit = last[(GuardedCommand.DoneMarker.Length + 1)..];
+        var want = GuardedCommand.ExpectedReply(verb, packageId);
+        if (r.ExitCode == 0 && exit == "0" && reply == want && (want.Length > 0 || Encoding.UTF8.GetString(r.Stderr).Trim().Length == 0))
+            return new(SendVerdict.Applied, want.Length > 0 ? "reported: " + want : "Android reported success");
+        if (reply.StartsWith("Failure", StringComparison.Ordinal) || exit != "0")
+            return new(SendVerdict.Uncertain, "the box said " + Short(reply.Length > 0 ? reply : Encoding.UTF8.GetString(r.Stderr).Trim()) + $" (exit {exit})");
+        return new(SendVerdict.Uncertain, "unexpected reply");
     }
+
+    private static string Short(string s) => s.Length > 120 ? s[..120] : s;
 
     public async Task<SendResult> FreeAppCachesAsync(IDeviceSource source, CancellationToken ct)
     {

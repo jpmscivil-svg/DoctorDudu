@@ -18,7 +18,7 @@ public enum ChangeVerb
     Remove,
     /// <summary>Put a removed built-in app back for this user.</summary>
     PutBack,
-    /// <summary>RUN_ANY_IN_BACKGROUND -> ignore, then stop the app now.</summary>
+    /// <summary>RUN_ANY_IN_BACKGROUND -> ignore. Nothing is stopped (DD-069).</summary>
     BlockBackground,
     /// <summary>RUN_ANY_IN_BACKGROUND -> default.</summary>
     BackgroundDefault,
@@ -33,6 +33,8 @@ public enum SendVerdict
     Applied,
     /// <summary>The box's own check (same box, same firmware) refused before changing anything.</summary>
     RefusedByBox,
+    /// <summary>The box's own check found the app no longer in the approved state, and changed nothing.</summary>
+    StateChanged,
     /// <summary>Certainly nothing was sent (e.g. could not connect, or Doctor Dudu refused the request).</summary>
     NotSent,
     /// <summary>Sent, but the result is not known (connection lost, timeout, unexpected reply).</summary>
@@ -41,10 +43,23 @@ public enum SendVerdict
 
 public sealed record SendResult(SendVerdict Verdict, string Detail);
 
+/// <summary>The state the owner approved, checked on the box in the same command as the change (compare-and-set, DD-064).</summary>
+public enum ExpectedPackageState
+{
+    /// <summary>Installed for the user and enabled (Android's default or explicitly enabled).</summary>
+    Enabled,
+    /// <summary>Installed for the user and disabled (any disabled state).</summary>
+    Disabled,
+    /// <summary>Installed for the user, enabled or not (background changes).</summary>
+    Installed,
+    /// <summary>Still on the system image but removed for the user.</summary>
+    RemovedForUser,
+}
+
 /// <summary>Sends exactly one guarded change to one live box. Implemented only by the write module; never retries.</summary>
 public interface IChangeSender
 {
-    Task<SendResult> SendAsync(IDeviceSource source, string packageId, ChangeVerb verb, string expectedBuildFingerprint, CancellationToken ct);
+    Task<SendResult> SendAsync(IDeviceSource source, string packageId, ChangeVerb verb, ExpectedPackageState expected, string expectedBuildFingerprint, CancellationToken ct);
 
     /// <summary>Opens one fixed settings screen on the TV (it changes nothing). Implemented by the write module.</summary>
     Task<SendResult> OpenScreenAsync(IDeviceSource source, DeviceScreen screen, CancellationToken ct, string? packageId = null) =>
@@ -89,9 +104,46 @@ public sealed partial class Workspace
     /// firmware, a durable intent, one guarded command (the box re-checks its identity and firmware), then a
     /// read-back. Anything uncertain is recorded as UNKNOWN and never retried.
     /// </summary>
-    public async Task<ChangeResult> ApplyChangeAsync(DeviceView view, string packageId, DeviceAction action, CancellationToken ct)
+    public async Task<ChangeResult> ApplyChangeAsync(DeviceView view, string packageId, DeviceAction action, CancellationToken ct, DateTimeOffset? approvedAt = null)
     {
         ArgumentNullException.ThrowIfNull(view);
+        // An approval is for what the owner saw, a moment ago (DD-064).
+        if (approvedAt is { } at && _clock.GetUtcNow() - at > ApprovalLifetime)
+            return new(ChangeResultKind.Blocked, "That confirmation is more than two minutes old, so nothing was changed. Try again.", view);
+        // One change at a time per box: no two commands can race on the same box (DD-064).
+        var gate = _deviceLocks.GetOrAdd(view.Device.DeviceId, _ => new SemaphoreSlim(1, 1));
+        if (!await gate.WaitAsync(0, ct).ConfigureAwait(false))
+            return new(ChangeResultKind.Blocked, "Another change on this box is still running. Nothing else was sent.", view);
+        try
+        {
+            return await ApplyChangeCoreAsync(view, packageId, action, ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            gate.Release();
+        }
+    }
+
+    /// <summary>How long the owner's confirmation stays valid.</summary>
+    public static readonly TimeSpan ApprovalLifetime = TimeSpan.FromMinutes(2);
+
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<Guid, SemaphoreSlim> _deviceLocks = new();
+
+    /// <summary>The on-box precondition for the state just read (compare-and-set).</summary>
+    private static ExpectedPackageState ExpectedFor(PackageObservation state) =>
+        !state.Installed ? ExpectedPackageState.RemovedForUser
+        : state.EnabledState is EnabledState.Default or EnabledState.Enabled ? ExpectedPackageState.Enabled
+        : ExpectedPackageState.Disabled;
+
+    /// <summary>True when the fresh state is not the one the owner was shown (installed, or enabled-or-not).</summary>
+    private static bool DiffersFromWhatOwnerSaw(DeviceView view, string packageId, PackageObservation fresh)
+    {
+        var seen = view.Snapshot.Packages.FirstOrDefault(r => r.PackageId == packageId)?.State;
+        return seen is not null && (seen.Installed != fresh.Installed || ExpectedFor(seen) != ExpectedFor(fresh));
+    }
+
+    private async Task<ChangeResult> ApplyChangeCoreAsync(DeviceView view, string packageId, DeviceAction action, CancellationToken ct)
+    {
         var source = _sources.FirstOrDefault(s => s.DeviceId == view.Device.DeviceId);
         if (source is null) return new(ChangeResultKind.Blocked, "That box is no longer connected. Use Find boxes.", view);
         if (_changes is null || source.IsSimulated) return new(ChangeResultKind.Blocked, "Demo boxes cannot be changed.", view);
@@ -103,6 +155,8 @@ public sealed partial class Workspace
         var fresh = UpdateRow(view, row);
         if (row.Status != ObservationStatus.Observed || row.State is null)
             return new(ChangeResultKind.Blocked, "The app's current state could not be read cleanly, so nothing was changed.", fresh);
+        if (DiffersFromWhatOwnerSaw(view, packageId, row.State))
+            return new(ChangeResultKind.Blocked, "The app changed on the box since you looked, so nothing was sent. Check it again and decide.", fresh);
         var fingerprint = await inspector.ReadFingerprintAsync(ct).ConfigureAwait(false);
         if (fingerprint != view.Device.Firmware.BuildFingerprint)
             return new(ChangeResultKind.Blocked, "The box's firmware is not the one Doctor Dudu last read. Rescan before changing anything.", fresh);
@@ -151,9 +205,12 @@ public sealed partial class Workspace
         var nonce = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(12));
         _store.RecordChangeIntent(nonce, view.Device.DeviceId, UserId, packageId, from, to, requested, kind);
 
-        var sent = await _changes.SendAsync(source, packageId, verb, fingerprint!, ct).ConfigureAwait(false);
+        var sent = await _changes.SendAsync(source, packageId, verb, ExpectedFor(row.State), fingerprint!, ct).ConfigureAwait(false);
         switch (sent.Verdict)
         {
+            case SendVerdict.StateChanged:
+                _store.RecordChangeOutcome(nonce, ChangeOutcomeKind.NotMade, from, "Not changed: the box's own check found the app had changed since it was read.");
+                return new(ChangeResultKind.NotMade, "Nothing changed: the app changed on the box just before the change. Rescan and decide again.", fresh);
             case SendVerdict.RefusedByBox:
                 _store.RecordChangeOutcome(nonce, ChangeOutcomeKind.NotMade, from, $"Not changed: the box's own check refused ({sent.Detail}).");
                 return new(ChangeResultKind.NotMade, "Nothing changed: the box did not match the one Doctor Dudu read. Rescan and try again.", fresh);
@@ -219,12 +276,16 @@ public sealed partial class Workspace
         _store.RecordChangeIntent(nonce, view.Device.DeviceId, UserId, packageId, (EnabledState)(int)mode.Value, (EnabledState)(int)to,
             $"Requested: {(block ? "keep out of the background" : "allow in the background")}: {label} ({packageId})", ChangeKind.Background);
 
-        var sent = await _changes!.SendAsync(source, packageId, verb, fingerprint, ct).ConfigureAwait(false);
-        if (sent.Verdict is SendVerdict.RefusedByBox or SendVerdict.NotSent)
+        var sent = await _changes!.SendAsync(source, packageId, verb, ExpectedPackageState.Installed, fingerprint, ct).ConfigureAwait(false);
+        if (sent.Verdict is SendVerdict.RefusedByBox or SendVerdict.NotSent or SendVerdict.StateChanged)
         {
             _store.RecordChangeOutcome(nonce, ChangeOutcomeKind.NotMade, (EnabledState)(int)mode.Value, $"Not changed: {sent.Detail}.");
-            return new(ChangeResultKind.NotMade, sent.Verdict == SendVerdict.RefusedByBox
-                ? "Nothing changed: the box did not match the one Doctor Dudu read. Rescan and try again." : $"Nothing changed: {sent.Detail}", fresh);
+            return new(ChangeResultKind.NotMade, sent.Verdict switch
+            {
+                SendVerdict.RefusedByBox => "Nothing changed: the box did not match the one Doctor Dudu read. Rescan and try again.",
+                SendVerdict.StateChanged => "Nothing changed: the app is no longer installed on the box.",
+                _ => $"Nothing changed: {sent.Detail}",
+            }, fresh);
         }
 
         var after = BackgroundModeText.Parse(await inspector.ReadBackgroundModeAsync(packageId, UserId, ct).ConfigureAwait(false));
@@ -240,7 +301,7 @@ public sealed partial class Workspace
         if (reached == true)
         {
             var msg = block
-                ? $"Kept out of the background: {label}. It was stopped and runs only while you use it. Confirmed by reading it back."
+                ? $"Kept out of the background: {label}. Android will not start it in the background from now on. Confirmed by reading it back."
                 : $"Allowed in the background again: {label}. Confirmed by reading it back.";
             _store.RecordChangeOutcome(nonce, ChangeOutcomeKind.Done, (EnabledState)(int)after!.Value, msg);
             return new(ChangeResultKind.Done, msg, final);

@@ -189,7 +189,9 @@ public sealed class LiveDiscovery(AdbHostClient client, InstallationSecret secre
             var model = modelOut.Usable ? GetPropParser.Parse(modelOut.Stdout).Value ?? label : label;
             // "adb connect" serials are host:port; anything else is attached by USB. The serial itself is not kept.
             var kind = e.Serial.Contains(':', StringComparison.Ordinal) ? ConnectionKind.LegacyTcpPlaintext : ConnectionKind.Usb;
-            sources.Add(new LiveDeviceSource(id, model, executor, fingerprint, kind)
+            // Every later read proves, in the same stream, that it came from this box (DD-063).
+            IReadExecutor reader = digest is null ? executor : executor.BoundTo(secret.SaltHex, Convert.ToHexStringLower(digest));
+            sources.Add(new LiveDeviceSource(id, model, reader, fingerprint, kind)
             {
                 Client = client,
                 TransportId = e.TransportId,

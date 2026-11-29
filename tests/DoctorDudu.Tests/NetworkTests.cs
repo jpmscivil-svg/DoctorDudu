@@ -64,6 +64,9 @@ public static class NetworkTests
         Check.Equal("ignore", AppOpsParser.ParseMode("RUN_ANY_IN_BACKGROUND: ignore; time=+3m2s ago\n"));
         Check.Equal("allow", AppOpsParser.ParseMode("Uid mode: RUN_ANY_IN_BACKGROUND: allow\n"));
         Check.Equal("default", AppOpsParser.ParseMode("No operations.\n"));
+        Check.Equal(null, AppOpsParser.ParseMode("Uid mode: RUN_ANY_IN_BACKGROUND: allow\nRUN_ANY_IN_BACKGROUND: ignore\n"), "UID and package disagree: ambiguous (DD-069)");
+        Check.Equal("ignore", AppOpsParser.ParseMode("Uid mode: RUN_ANY_IN_BACKGROUND: default\nRUN_ANY_IN_BACKGROUND: ignore\n"));
+        Check.Equal(null, AppOpsParser.ParseMode("RUN_ANY_IN_BACKGROUND: ignore\nRUN_ANY_IN_BACKGROUND: allow\n"));
         Check.True(AppOpsParser.ParseMode("Error: Unknown operation string") is null);
         Check.Equal(0, AppOpsParser.ParsePackages("No operations.\n")!.Count);
         Check.True(AppOpsParser.ParsePackages("com.a.b\ncom.c.d\n")!.SetEquals(["com.a.b", "com.c.d"]));

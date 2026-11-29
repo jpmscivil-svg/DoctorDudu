@@ -14,13 +14,38 @@ public sealed class ReadLog
 {
     private readonly string _path;
     private readonly Lock _gate = new();
+    private bool _broken;
+
+    /// <summary>Also keep the raw output of a few large reads (off by default: it is disk activity nobody needs day to day) (DD-072).</summary>
+    public bool SaveRawDumps { get; init; }
 
     public ReadLog(string path)
     {
         _path = path;
-        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        File.WriteAllText(path, $"Doctor Dudu read log, session started {DateTimeOffset.Now:yyyy-MM-dd HH:mm:ss zzz}{Environment.NewLine}");
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.WriteAllText(path, $"Doctor Dudu read log, session started {DateTimeOffset.Now:yyyy-MM-dd HH:mm:ss zzz}{Environment.NewLine}");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _broken = true; // Diagnostics only: a log that cannot be written never stops a scan or a change.
+        }
     }
+
+    /// <summary>Appends one line. Never throws: a full disk or a locked file must not turn a confirmed change into an error (DD-072).</summary>
+    private void Append(string line)
+    {
+        lock (_gate)
+        {
+            if (_broken) return;
+            try { File.AppendAllText(_path, line); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { _broken = true; }
+        }
+    }
+
+    /// <summary>A free-form diagnostics line (for example scan timings).</summary>
+    public void Note(string text) => Append($"{DateTimeOffset.Now:HH:mm:ss} {OneLine(text, 400)}{Environment.NewLine}");
 
     internal static long Start() => Stopwatch.GetTimestamp();
 
@@ -36,10 +61,9 @@ public sealed class ReadLog
         var showOutput = !clean || command.TemplateId == "thermal";
         if (showOutput && r.Stderr.Length > 0) sb.Append(" stderr=\"").Append(OneLine(Encoding.UTF8.GetString(r.Stderr), 300)).Append('"');
         if (showOutput && r.Stdout.Length > 0 && command.TemplateId != "identity-digest") sb.Append(" stdout=\"").Append(OneLine(Encoding.UTF8.GetString(r.Stdout, 0, Math.Min(r.Stdout.Length, 4000)), 600)).Append('"');
-        lock (_gate) File.AppendAllText(_path, sb.Append(Environment.NewLine).ToString());
+        Append(sb.Append(Environment.NewLine).ToString());
     }
 
-    /// <summary>Logs a change's outcome without the command text (it contains the identity check values).</summary>
     /// <summary>
     /// Keeps the latest raw output of a few reads next to the log (diagnostics folder only), so a format surprise
     /// on a real box can be checked. Overwritten on every scan; never stored in the medical record.
@@ -57,11 +81,12 @@ public sealed class ReadLog
         }
     }
 
+    /// <summary>Logs a change's outcome without the command text (it contains the identity check values).</summary>
     public void RecordChange(long transportId, string packageId, string verb, ShellResult r)
     {
         var line = string.Create(CultureInfo.InvariantCulture,
             $"{DateTimeOffset.Now:HH:mm:ss} t{transportId} CHANGE {verb} {packageId} {r.Outcome} exit={r.ExitCode?.ToString(CultureInfo.InvariantCulture) ?? "-"} stdout=\"{OneLine(Encoding.UTF8.GetString(r.Stdout), 200)}\" stderr=\"{OneLine(Encoding.UTF8.GetString(r.Stderr), 200)}\"{Environment.NewLine}");
-        lock (_gate) File.AppendAllText(_path, line);
+        Append(line);
     }
 
     private static string OneLine(string s, int max)
