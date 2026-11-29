@@ -518,8 +518,18 @@
         <ColumnDefinition Width="440" />
       </Grid.ColumnDefinitions>
       <DockPanel>
-        <TextBox DockPanel.Dock="Top" Style="{StaticResource SearchBox}" Tag="Search by name or app id" Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}"
-                 AutomationProperties.Name="Search LG apps" Margin="0,0,0,10" />
+        <DockPanel DockPanel.Dock="Top" Margin="0,0,0,10">
+          <Button DockPanel.Dock="Right" Command="{Binding SendToPhoneCommand}" Style="{StaticResource PrimaryButton}" Margin="12,0,0,0"
+                  ToolTip="Saves a checklist to the folders that sync to your phone (OneDrive and Google Drive), to use in front of the TV"
+                  AutomationProperties.Name="Send the checklist to your phone">
+            <StackPanel Orientation="Horizontal">
+              <TextBlock Text="&#xE8EA;" Style="{StaticResource Icon}" FontSize="13" Margin="0,0,8,0" Foreground="{StaticResource OnAccentBrush}" />
+              <TextBlock Text="Send to phone" />
+            </StackPanel>
+          </Button>
+          <TextBox Style="{StaticResource SearchBox}" Tag="Search by name or app id" Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}"
+                   AutomationProperties.Name="Search LG apps" />
+        </DockPanel>
         <ListBox DockPanel.Dock="Top" ItemsSource="{Binding Filters}" SelectedItem="{Binding SelectedFilter}" Style="{StaticResource PlainList}"
                  ItemContainerStyle="{StaticResource ChipItem}" AutomationProperties.Name="Filters" Margin="0,0,0,10" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
           <ListBox.ItemsPanel>
@@ -595,6 +605,8 @@
         <DockPanel Margin="0,0,0,10">
           <Button DockPanel.Dock="Right" Content="Open Settings on the TV" Command="{Binding OpenSettingsCommand}" Style="{StaticResource PrimaryButton}"
                   AutomationProperties.Name="Open the Settings app on the TV" />
+          <Button DockPanel.Dock="Right" Content="Send to phone" Command="{Binding SendToPhoneCommand}" Style="{StaticResource SecondaryButton}" Margin="0,0,10,0"
+                  ToolTip="Saves a checklist to the folders that sync to your phone (OneDrive and Google Drive)" AutomationProperties.Name="Send the checklist to your phone" />
           <TextBlock Text="{Binding Progress}" Style="{StaticResource H2}" VerticalAlignment="Center" />
         </DockPanel>
         <TextBlock Text="{Binding AdPartsText}" Style="{StaticResource Body}" Foreground="{StaticResource CautionBrush}" Margin="0,0,0,12"

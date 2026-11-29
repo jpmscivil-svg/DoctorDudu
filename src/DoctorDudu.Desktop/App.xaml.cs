@@ -86,6 +86,7 @@ public partial class App : System.Windows.Application
         if (!demo)
         {
             vm.InvestigatePage.OnlineChanged = on => Settings.SaveOnlineResearch(Path.Combine(root, "live", "settings.json"), on);
+            vm.SaveForPhone = PhoneFolders.Save;
             vm.LgTvsChanged = list => Settings.SaveLgTvAddresses(Path.Combine(root, "live", "settings.json"), list);
             vm.LgPrivacyChanged = (address, done) => Settings.SaveLgPrivacyDone(Path.Combine(root, "live", "settings.json"), address, done);
             vm.NetworkPage.NamesChanged = on => Settings.SaveNameLookup(Path.Combine(root, "live", "settings.json"), on);

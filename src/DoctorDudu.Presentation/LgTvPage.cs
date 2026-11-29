@@ -90,6 +90,7 @@ public sealed class LgAppsPageViewModel : PageViewModel
         _filter = Filters[0];
     }
 
+    public RelayCommand? SendToPhoneCommand { get; set; }
     public override string Title => "Apps";
     public override string Subtitle => "Doctor Dudu's view of every app on the TV, from what the TV reports. LG lets you uninstall store apps on the TV itself; built-in parts stay.";
 
@@ -162,6 +163,7 @@ public sealed class LgPrivacyPageViewModel : PageViewModel
 
     public ObservableCollection<PrivacyStep> Steps { get; } = [];
     public RelayCommand? OpenSettingsCommand { get; set; }
+    public RelayCommand? SendToPhoneCommand { get; set; }
     public string Progress => $"{Steps.Count(s => s.IsDone)} of {Steps.Count} done";
     public string AdPartsText { get; private set; } = "";
     public Action<IReadOnlyList<string>>? DoneChanged { get; set; }

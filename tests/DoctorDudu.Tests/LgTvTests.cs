@@ -169,6 +169,9 @@ public static class LgTvTests
         Check.Equal(LgVerdict.UninstallCandidate, V("com.miniclip.eightballpool", "8 Ball Pool", false, true));
         Check.Equal(LgVerdict.YourCall, V("bbc.iplayer.3.0", "BBC iPlayer", false, true));
         Check.Equal(LgVerdict.YourCall, V("com.unknown.app", "Something", false, true));
+        var html = PhoneChecklist.ForLgTv(new LgTvReport("x", "OLED<script>", "11", null, null, [new LgApp("com.miniclip.eightballpool", "<b>8 Ball</b>", "1", false, true, true)], null, true, [], DateTimeOffset.Now),
+            LgAdvisor.AdviseAll([new LgApp("com.miniclip.eightballpool", "<b>8 Ball</b>", "1", false, true, true)]), []);
+        Check.False(html.Contains("<b>8 Ball</b>", StringComparison.Ordinal) || html.Contains("OLED<script>", StringComparison.Ordinal), "text from the TV is escaped");
         var ad = LgAdvisor.Advise(new LgApp("com.webos.app.adhdmi1", "Ad Overlay App", null, true, false, false));
         Check.Contains("over what comes in from your boxes on HDMI", ad.Why);
         Check.Contains("calls it \"Ad Overlay App\"", ad.Why, "the basis is the TV's own name");
@@ -226,6 +229,18 @@ public static class LgTvTests
         for (var i = 0; i < 50 && !vm.StatusText.Contains("Software Update is open", StringComparison.Ordinal); i++) await Task.Delay(20);
         Check.Contains("\"id\":\"com.webos.app.softwareupdate\"", tv.Received.Last());
         Check.Throws<ArgumentException>(() => WebOsProtocol.Request("x", WebOsProtocol.Launch, "com.webos.app.factorywin"));
+
+        // Send to phone: one self-contained page, no address or identifier of the TV in it.
+        (string Name, string Html)? sent = null;
+        vm.SaveForPhone = (n, h) => { sent = (n, h); return "saved"; };
+        vm.LgAppsPage.SendToPhoneCommand!.Execute(null);
+        Check.Equal("Doctor Dudu - OLED55C1PUB checklist.html", sent!.Value.Name);
+        var html = sent.Value.Html;
+        Check.Contains("8 Ball Pool", html);
+        Check.Contains("press and hold OK", html);
+        Check.False(html.Contains("Live Plus</b>", StringComparison.Ordinal), "a privacy step already ticked is left out");
+        Check.Contains("Advertising</b>", html);
+        Check.False(html.Contains(Lan(), StringComparison.Ordinal) || html.Contains("http", StringComparison.Ordinal), "no address, nothing loaded from elsewhere");
 
         // Back to a box: its sections return.
         vm.SelectedDevice = vm.Devices.First(d => !d.IsLgTv);

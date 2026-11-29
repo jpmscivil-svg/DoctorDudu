@@ -58,8 +58,12 @@ public sealed class MainViewModel : ObservableObject
         ConnectCommand = new RelayCommand(async () => await ConnectAsync());
         DevicesPage = new DevicesPageViewModel(this);
         HealthPage = new HealthPageViewModel();
-        LgAppsPage = new LgAppsPageViewModel();
-        LgPrivacyPage = new LgPrivacyPageViewModel { OpenSettingsCommand = new RelayCommand(async () => await OpenLgSettingsAsync()) };
+        LgAppsPage = new LgAppsPageViewModel { SendToPhoneCommand = new RelayCommand(SendChecklistToPhone) };
+        LgPrivacyPage = new LgPrivacyPageViewModel
+        {
+            OpenSettingsCommand = new RelayCommand(async () => await OpenLgSettingsAsync()),
+            SendToPhoneCommand = new RelayCommand(SendChecklistToPhone),
+        };
         LgPrivacyPage.DoneChanged = done =>
         {
             if (_device?.Address is not { } addr) return;
@@ -351,6 +355,18 @@ public sealed class MainViewModel : ObservableObject
     public Action<string, IReadOnlyList<string>>? LgPrivacyChanged { get; set; }
 
     public RelayCommand AddLgTvCommand { get; }
+
+    /// <summary>Saves a file where the owner's phone can open it (the desktop app writes to the folders that sync to the phone). Returns a message.</summary>
+    public Func<string, string, string>? SaveForPhone { get; set; }
+
+    /// <summary>Makes the TV's checklist and saves it for the phone.</summary>
+    public void SendChecklistToPhone()
+    {
+        if (_device?.Address is not { } a || !_lgReports.TryGetValue(a, out var r)) { StatusText = "Read the TV first."; return; }
+        if (SaveForPhone is null) { StatusText = "Demo: on your PC this saves the checklist to the folders that sync to your phone."; return; }
+        var done = _lgPrivacy.TryGetValue(a, out var d) ? d : [];
+        StatusText = SaveForPhone(PhoneChecklist.FileName(r), PhoneChecklist.ForLgTv(r, LgAdvisor.AdviseAll(r.Apps), done));
+    }
     public bool CanAddLgTv => _lg is not null;
     public string LgAddress { get => _lgAddress; set => Set(ref _lgAddress, value ?? ""); }
     public string LgAddResult { get => _lgAddResult; private set => Set(ref _lgAddResult, value); }
