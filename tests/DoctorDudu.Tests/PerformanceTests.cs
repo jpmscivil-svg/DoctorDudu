@@ -63,6 +63,38 @@ public static class PerformanceTests
     }
 
     [Test("G4b")]
+    public static void Batch_reads_are_only_registered_properties_and_settings_joined_by_the_fixed_separator()
+    {
+        var batch = ReadRegistry.Build(new ReadRequest.Batch([new ReadRequest.GetProp("ro.product.model"), new ReadRequest.GetSetting(SettingsNamespace.Global, "window_animation_scale", 0)]));
+        Check.Equal("getprop ro.product.model; echo DD_SEP; settings get --user 0 global window_animation_scale", batch.Text);
+        Check.True(ReadRegistry.TryRecogniseText(batch.Text, out _), "recognised");
+        foreach (var bad in new[]
+        {
+            batch.Text + "; echo DD_SEP; pm disable-user --user 0 com.demo.a",
+            "getprop ro.product.model; echo DD_SEP; dumpsys package packages",
+            "getprop ro.product.model; reboot",
+            "getprop ro.product.model; echo DD_SEP; getprop ro.secret.thing",
+            "getprop ro.product.model && echo DD_SEP && reboot",
+        })
+            Check.False(ReadRegistry.TryRecogniseText(bad, out _), bad);
+        Check.Equal(null, BatchOutput.Split("a\nDD_SEP\nb\n", 3), "a wrong part count is never guessed");
+        Check.Equal("b\n", BatchOutput.Split("a\nDD_SEP\nb\n", 2)![1]);
+    }
+
+    [Test("G4b")]
+    public static async Task Scans_read_small_values_in_one_batch_and_per_app_memory_only_on_request()
+    {
+        var reads = new Counting(Sim(DemoFleet.CreateBoxA()));
+        var inspector = new DeviceInspector(reads, TimeProvider.System);
+        var snap = await inspector.SnapshotAsync(0, CancellationToken.None);
+        Check.Equal(1, reads.Templates.Count(t => t == "batch"), "one batch");
+        Check.Equal(0, reads.Templates.Count(t => t is "getprop" or "settings-get"), "no single small reads");
+        Check.Equal(null, snap.MemoryByProcess);
+        Check.Equal("Observed", snap.Model.Status.ToString());
+        Check.True((await inspector.ReadMemoryByProcessAsync(CancellationToken.None)).Value is { Count: > 0 }, "read on request");
+    }
+
+    [Test("G4b")]
     public static async Task Scans_do_not_read_network_use_until_the_network_page_asks()
     {
         var reads = new Counting(Sim(DemoFleet.CreateBoxA()));

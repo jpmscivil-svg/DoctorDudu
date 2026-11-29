@@ -297,6 +297,7 @@ public static class TransportTests
         Check.True(before.SequenceEqual(device.Packages.Select(p => (p.PackageId, p.State))), "device state unchanged");
         Check.True(server.ServiceLog.Where(s => s.StartsWith("shell", StringComparison.Ordinal))
             .All(s => ReadRegistry.TryRecogniseText(s["shell,v2,raw:".Length..], out _)), "every device command was a registered read");
-        Check.True(exec.Connections > 10, "one connection per command, no reuse");
+        Check.Equal(server.ServiceLog.Count(s => s.StartsWith("shell", StringComparison.Ordinal)), exec.Connections, "one connection per command, no reuse");
+        Check.True(exec.Connections >= 5, "several reads");
     }
 }

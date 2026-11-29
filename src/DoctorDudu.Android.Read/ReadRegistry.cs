@@ -16,6 +16,12 @@ public abstract record ReadRequest
     public sealed record GetProp(string Key) : ReadRequest;
     public sealed record ListPackages(int UserId, PackageListKind Kind) : ReadRequest;
     public sealed record DumpPackage(string PackageId) : ReadRequest;
+    /// <summary>Several system properties and settings in one shell session (G4b). Only GetProp and GetSetting parts.</summary>
+    public sealed record Batch(IReadOnlyList<ReadRequest> Parts) : ReadRequest
+    {
+        public bool Equals(Batch? other) => other is not null && Parts.SequenceEqual(other.Parts);
+        public override int GetHashCode() => Parts.Count;
+    }
     /// <summary>Every package's settings block in one read ("dumpsys package packages"): the fast inventory path.</summary>
     public sealed record DumpAllPackages : ReadRequest;
     public sealed record GetSetting(SettingsNamespace Namespace, string Key, int UserId) : ReadRequest;
@@ -81,6 +87,8 @@ public static class ReadRegistry
         ReadRequest.DumpPackage d when PackageId.IsValid(d.PackageId)
             => new("dumpsys-package", $"dumpsys package {d.PackageId}"),
         ReadRequest.DumpAllPackages => new("dumpsys-packages", "dumpsys package packages"),
+        ReadRequest.Batch b when b.Parts.Count >= 2 && b.Parts.All(p => p is ReadRequest.GetProp or ReadRequest.GetSetting)
+            => ShellCommand.Batch("batch", b.Parts.Select(Build).ToList()),
         ReadRequest.GetSetting s when ValidUser(s.UserId) && AllowedSettings.Contains((s.Namespace, s.Key))
             => new("settings-get", $"settings get --user {I(s.UserId)} {Ns(s.Namespace)} {s.Key}"),
         ReadRequest.MemInfo => new("meminfo", "cat /proc/meminfo"),
@@ -138,6 +146,11 @@ public static class ReadRegistry
         var identity = ShellCommand.IdentityDigestPattern().Match(text);
         if (identity.Success && TryUser(identity.Groups["u"].Value, out var iu))
             return new ReadRequest.IdentityDigest(identity.Groups["salt"].Value, iu);
+        if (ShellCommand.BatchParts(text) is { } batchParts)
+        {
+            var matched = batchParts.Select(Match).ToList();
+            return matched.All(p => p is ReadRequest.GetProp or ReadRequest.GetSetting) ? new ReadRequest.Batch(matched!) : null;
+        }
         var bound = ShellCommand.BoundPattern().Match(text);
         if (bound.Success && TryUser(bound.Groups["u"].Value, out var bu) && Match(bound.Groups["inner"].Value) is { } inner and not (ReadRequest.Bound or ReadRequest.IdentityDigest))
             return new ReadRequest.Bound(bound.Groups["salt"].Value, bu, inner);

@@ -45,9 +45,16 @@ public sealed record DeviceSnapshot(
 public sealed class DeviceInspector(IReadExecutor executor, TimeProvider clock)
 {
     /// <param name="includeNetwork">Network use is read only when the Network page is opened (lazy), unless asked for here.</param>
-    public async Task<DeviceSnapshot> SnapshotAsync(int userId, CancellationToken ct, bool includeNetwork = false)
+    /// <param name="includeProcesses">Per-app memory ("dumpsys meminfo", about 5 s on a Mi Box) is read when the Memory panel is opened, unless asked for here.</param>
+    public async Task<DeviceSnapshot> SnapshotAsync(int userId, CancellationToken ct, bool includeNetwork = false, bool includeProcesses = false)
     {
         var now = clock.GetUtcNow();
+        // The small reads (system properties and settings) in one shell session instead of one each (G4b).
+        // If the batch cannot be split cleanly, each is read on its own as before.
+        await PrefetchAsync(
+            ReadRegistry.AllowedProps.OrderBy(k => k, StringComparer.Ordinal).Select(k => (ReadRequest)new ReadRequest.GetProp(k))
+                .Concat(ReadRegistry.AllowedSettings.OrderBy(x => x.Item2, StringComparer.Ordinal).Select(x => (ReadRequest)new ReadRequest.GetSetting(x.Item1, x.Item2, userId)))
+                .ToList(), ct).ConfigureAwait(false);
 
         async Task<Observation<string>> Prop(string key)
         {
@@ -138,10 +145,7 @@ public sealed class DeviceInspector(IReadExecutor executor, TimeProvider clock)
             ? Observation<StorageBreakdown>.Of("storage-breakdown", b, "dumpsys diskstats", now, "bytes")
             : Observation<StorageBreakdown>.Missing("storage-breakdown", diskOut.Usable ? ObservationStatus.Unsupported : StatusFor(diskOut), "dumpsys diskstats", now);
 
-        var procOut = await Run(new ReadRequest.MemoryByProcess(), ct);
-        var procs = procOut.Usable && MemoryByProcessParser.Parse(procOut.Stdout) is { } pl
-            ? Observation<IReadOnlyList<ProcessMemory>>.Of("memory-by-process", pl, "dumpsys meminfo", now, "kB")
-            : Observation<IReadOnlyList<ProcessMemory>>.Missing("memory-by-process", procOut.Usable ? ObservationStatus.ParseError : StatusFor(procOut), "dumpsys meminfo", now);
+        var procs = includeProcesses ? await ReadMemoryByProcessAsync(ct).ConfigureAwait(false) : null;
 
         var network = includeNetwork ? await ReadNetworkAsync(ct).ConfigureAwait(false) : null;
         var bgOut = await Run(new ReadRequest.BackgroundBlocked(userId), ct);
@@ -161,6 +165,16 @@ public sealed class DeviceInspector(IReadExecutor executor, TimeProvider clock)
             MemoryByProcess = procs,
             InventoryComplete = inventoryComplete,
         };
+    }
+
+    /// <summary>Per-app memory now ("dumpsys meminfo"): slow on a TV box, so read when the Memory panel opens.</summary>
+    public async Task<Observation<IReadOnlyList<ProcessMemory>>> ReadMemoryByProcessAsync(CancellationToken ct)
+    {
+        var now = clock.GetUtcNow();
+        var procOut = await Run(new ReadRequest.MemoryByProcess(), ct).ConfigureAwait(false);
+        return procOut.Usable && MemoryByProcessParser.Parse(procOut.Stdout) is { } pl
+            ? Observation<IReadOnlyList<ProcessMemory>>.Of("memory-by-process", pl, "dumpsys meminfo", now, "kB")
+            : Observation<IReadOnlyList<ProcessMemory>>.Missing("memory-by-process", procOut.Usable ? ObservationStatus.ParseError : StatusFor(procOut), "dumpsys meminfo", now);
     }
 
     /// <summary>Reads traffic records and the open connections (quick; used by the Network page's Refresh too).</summary>
@@ -219,8 +233,25 @@ public sealed class DeviceInspector(IReadExecutor executor, TimeProvider clock)
         return status == ObservationStatus.Observed ? value : null;
     }
 
+    private readonly Dictionary<ReadRequest, ReadOutput> _prefetched = [];
+
     private Task<ReadOutput> Run(ReadRequest request, CancellationToken ct) =>
-        executor.ExecuteAsync(ReadRegistry.Build(request), ct);
+        _prefetched.Remove(request, out var ready) ? Task.FromResult(ready) : executor.ExecuteAsync(ReadRegistry.Build(request), ct);
+
+    private async Task PrefetchAsync(IReadOnlyList<ReadRequest> parts, CancellationToken ct)
+    {
+        var o = await executor.ExecuteAsync(ReadRegistry.Build(new ReadRequest.Batch(parts)), ct).ConfigureAwait(false);
+        if (!o.Usable) return;
+        var split = BatchOutput.Split(o.Stdout, parts.Count);
+        if (split is null) return;
+        for (var i = 0; i < parts.Count; i++)
+        {
+            // "settings get" always prints something (a value or "null"); an empty part means that command failed
+            // (for example "settings: not found" went to stderr), so it is read on its own to get its real status.
+            if (parts[i] is ReadRequest.GetSetting && split[i].Trim().Length == 0) continue;
+            _prefetched[parts[i]] = new ReadOutput(ShellOutcome.Exited, split[i], "", 0, null);
+        }
+    }
 
     private static ObservationStatus StatusFor(ReadOutput o)
     {

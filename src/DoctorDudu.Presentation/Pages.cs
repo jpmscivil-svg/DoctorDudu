@@ -74,6 +74,10 @@ public sealed class HealthPageViewModel : PageViewModel
     public Func<Task>? CheckForUpdate { get; set; }
     /// <summary>Frees every app's cache on the box, after the owner confirms (set by the main view model).</summary>
     public Func<Task>? FreeCaches { get; set; }
+    /// <summary>Reads per-app memory when the Memory card is first opened (set by the main view model).</summary>
+    public Func<Task>? ReadProcesses { get; set; }
+    private bool _processesNotRead;
+    private const string MemoryTitle = "Memory available";
     public override string Subtitle => "Facts read from the box, each with its status. Click a card for details. There is no overall health score.";
     public ObservableCollection<HealthCard> Cards { get; } = [];
 
@@ -84,6 +88,8 @@ public sealed class HealthPageViewModel : PageViewModel
         {
             if (!Set(ref _selected, value)) return;
             Detail = value is not null && _details.TryGetValue(value.Title, out var make) ? make() : null;
+            // Per-app memory is slow to read on a TV box, so it is read the first time this card is opened.
+            if (value?.Title == MemoryTitle && _processesNotRead && ReadProcesses is { } read) { _processesNotRead = false; _ = read(); }
         }
     }
 
@@ -104,6 +110,7 @@ public sealed class HealthPageViewModel : PageViewModel
 
         // ---- Memory ----
         var procs = s.MemoryByProcess?.Value;
+        _processesNotRead = s.MemoryByProcess is null;
         var background = procs?.Where(p => p.Role == ProcessRole.Background).ToList() ?? [];
         DetailRow ProcRow(ProcessMemory p)
         {
@@ -112,8 +119,8 @@ public sealed class HealthPageViewModel : PageViewModel
             return new DetailRow(Label(id), Formatting.Kb(p.Kb), note, -1, OpenApp is not null && labels.ContainsKey(id) ? new RelayCommand(() => OpenApp(id)) : null);
         }
         if (s.Memory.Value is { } m)
-            Add(new("Memory available", Formatting.Kb(m.AvailableKb),
-                    $"of {Formatting.Kb(m.TotalKb)}. " + (background.Count > 0 ? $"{background.Count} app{(background.Count == 1 ? "" : "s")} running in the background. Low memory is not a speed score." : "Available memory is not a speed score: Android keeps apps cached on purpose."),
+            Add(new(MemoryTitle, Formatting.Kb(m.AvailableKb),
+                    $"of {Formatting.Kb(m.TotalKb)}. " + (s.MemoryByProcess is null ? "Click to see which apps use it." : background.Count > 0 ? $"{background.Count} app{(background.Count == 1 ? "" : "s")} running in the background. Low memory is not a speed score." : "Available memory is not a speed score: Android keeps apps cached on purpose."),
                     "Observed", Tone.Neutral),
                 () => new HealthDetail
                 {
@@ -125,7 +132,8 @@ public sealed class HealthPageViewModel : PageViewModel
                     Extra = background.Select(ProcRow).ToList(),
                     ListHeading = "USING THE MOST MEMORY RIGHT NOW",
                     List = procs?.Take(12).Select(ProcRow).ToList() ?? [],
-                    Footnote = procs is null ? "Per-app memory could not be read on this box."
+                    Footnote = s.MemoryByProcess is null ? "Reading which apps use memory from the box (a few seconds)..."
+                        : procs is null ? "Per-app memory could not be read on this box."
                         : "From the box's own memory report (dumpsys meminfo). Figures change from minute to minute. To stop an app running in the background, open it and use Keep out of the background or Switch off.",
                 });
         else

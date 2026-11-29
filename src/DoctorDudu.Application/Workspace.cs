@@ -148,7 +148,8 @@ public sealed partial class Workspace : IDisposable
         var counter = new CountingReader(source.Reader);
         var started = System.Diagnostics.Stopwatch.GetTimestamp();
         var inspector = new DeviceInspector(counter, _clock);
-        var snap = await inspector.SnapshotAsync(UserId, ct).ConfigureAwait(false);
+        // Demo boxes answer instantly, so they read everything; real boxes read per-app memory when it is asked for.
+        var snap = await inspector.SnapshotAsync(UserId, ct, includeProcesses: source.IsSimulated).ConfigureAwait(false);
         ScanCompleted?.Invoke(new ScanStats(source.Alias, System.Diagnostics.Stopwatch.GetElapsedTime(started), counter.Reads, counter.Bytes));
 
         var firmware = new FirmwareEpoch(snap.Fingerprint.Value ?? "unknown", snap.AndroidRelease.Value ?? "?",

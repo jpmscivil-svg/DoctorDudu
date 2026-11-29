@@ -26,6 +26,23 @@ public static class GetPropParser
     }
 }
 
+/// <summary>Splits a batch read's output back into its parts (G4b). Null unless the separator count is exact.</summary>
+public static class BatchOutput
+{
+    public static IReadOnlyList<string>? Split(string stdout, int parts)
+    {
+        var result = new List<string>();
+        var current = new System.Text.StringBuilder();
+        foreach (var line in stdout.Replace("\r", "", StringComparison.Ordinal).TrimEnd('\n').Split('\n'))
+        {
+            if (line == Transport.Adb.ShellCommand.BatchSeparator) { result.Add(current.ToString()); current.Clear(); continue; }
+            current.Append(line).Append('\n');
+        }
+        result.Add(current.ToString());
+        return result.Count == parts ? result : null;
+    }
+}
+
 public static class PackageListParser
 {
     public sealed record Result(IReadOnlyList<string> Packages, int RejectedLines);

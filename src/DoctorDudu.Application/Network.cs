@@ -84,6 +84,14 @@ public sealed partial class Workspace
         return view with { Snapshot = view.Snapshot with { Network = network } };
     }
 
+    /// <summary>Reads per-app memory now (the Memory panel), keeping the rest of the scan.</summary>
+    public async Task<DeviceView> ReadMemoryByProcessAsync(DeviceView view, CancellationToken ct)
+    {
+        var source = _sources.SingleOrDefault(s => s.DeviceId == view.Device.DeviceId) ?? throw new InvalidOperationException("That box is no longer listed.");
+        var procs = await new DeviceInspector(source.Reader, _clock).ReadMemoryByProcessAsync(ct).ConfigureAwait(false);
+        return view with { Snapshot = view.Snapshot with { MemoryByProcess = procs } };
+    }
+
     /// <summary>
     /// Names for internet addresses, only when the owner switched it on: each lookup sends the address to the PC's
     /// DNS server. Local-network addresses are never looked up.

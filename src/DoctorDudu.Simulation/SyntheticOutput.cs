@@ -15,6 +15,7 @@ public static class SyntheticOutput
         ReadRequest.ListPackages l => Ok(ListPackages(d, l)),
         ReadRequest.DumpPackage dp => DumpPackage(d, dp.PackageId),
         ReadRequest.DumpAllPackages => DumpAllPackages(d),
+        ReadRequest.Batch b => Ok(string.Join(Transport.Adb.ShellCommand.BatchSeparator + "\n", b.Parts.Select(p => Render(d, p).Stdout))),
         ReadRequest.GetSetting s => Setting(d, s),
         ReadRequest.MemInfo => Ok($"MemTotal:        {d.MemTotalKb} kB\nMemFree:          {d.MemAvailableKb / 3} kB\nMemAvailable:     {d.MemAvailableKb} kB\nBuffers:           20480 kB\nCached:           {d.MemAvailableKb / 2} kB\n"),
         ReadRequest.DataStorage => Ok($"Filesystem     1K-blocks    Used Available Use% Mounted on\n/dev/block/dm-2 {d.DataSizeKb} {d.DataUsedKb} {d.DataSizeKb - d.DataUsedKb} {d.DataUsedKb * 100 / d.DataSizeKb}% /data\n"),

@@ -73,7 +73,7 @@ public sealed partial record ShellCommand
     public static ShellCommand Bound(string saltHex, int userId, ShellCommand inner)
     {
         ArgumentNullException.ThrowIfNull(inner);
-        if (!IsSafe(inner.Text)) throw new ArgumentException("Only a safe registered read can be bound.", nameof(inner));
+        if (!IsSafe(inner.Text) && !IsBatch(inner.Text)) throw new ArgumentException("Only a safe registered read can be bound.", nameof(inner));
         return new ShellCommand("bound-" + inner.TemplateId, IdentityText(saltHex, userId) + "; echo " + BoundMarker + "; " + inner.Text);
     }
 
@@ -102,7 +102,33 @@ public sealed partial record ShellCommand
     }
 
     public static bool IsAcceptable(string? text) =>
-        IsSafe(text) || (text is not null && (IdentityDigestPattern().IsMatch(text) || (BoundPattern().Match(text) is { Success: true } b && IsSafe(b.Groups["inner"].Value))));
+        IsSafe(text) || IsBatch(text) || (text is not null && (IdentityDigestPattern().IsMatch(text) ||
+            (BoundPattern().Match(text) is { Success: true } b && (IsSafe(b.Groups["inner"].Value) || IsBatch(b.Groups["inner"].Value)))));
+
+    /// <summary>Separator between the parts of a batch read, printed on its own line.</summary>
+    public const string BatchSeparator = "DD_SEP";
+    private const string BatchJoin = "; echo " + BatchSeparator + "; ";
+
+    /// <summary>
+    /// Several tiny reads in one shell session (G4b): each part must itself be a safe command, joined only by a
+    /// fixed separator echo. Saves a connection and an identity proof per part. Parts are split again by the reader.
+    /// </summary>
+    public static ShellCommand Batch(string templateId, IReadOnlyList<ShellCommand> parts)
+    {
+        ArgumentNullException.ThrowIfNull(parts);
+        if (parts.Count < 2 || parts.Any(p => !IsSafe(p.Text))) throw new ArgumentException("A batch is two or more safe commands.", nameof(parts));
+        return new ShellCommand(templateId, string.Join(BatchJoin, parts.Select(p => p.Text)));
+    }
+
+    /// <summary>The parts of a batch text, or null if it is not exactly safe parts joined by the separator.</summary>
+    public static IReadOnlyList<string>? BatchParts(string? text)
+    {
+        if (text is null || text.Length > MaxLength || !text.Contains(BatchJoin, StringComparison.Ordinal)) return null;
+        var parts = text.Split(BatchJoin);
+        return parts.Length >= 2 && parts.All(IsSafe) ? parts : null;
+    }
+
+    private static bool IsBatch(string? text) => BatchParts(text) is not null;
 
     private const string IdentityRegex =
         @"i=\$\(settings get --user (?<u>0|[1-9][0-9]{0,3}) secure android_id\); case ""\$i"" in """"\|\*\[!0-9a-f\]\*\|\?\|\?\?\|\?\?\?\|\?\?\?\?\|\?\?\?\?\?\|\?\?\?\?\?\?\|\?\?\?\?\?\?\?\) echo DD_ID_INVALID;; " +
@@ -111,7 +137,7 @@ public sealed partial record ShellCommand
     [GeneratedRegex(@"\A" + IdentityRegex + @"\z", RegexOptions.CultureInvariant)]
     public static partial Regex IdentityDigestPattern();
 
-    [GeneratedRegex(@"\A" + IdentityRegex + @"; echo DD_ID_END; (?<inner>[^;|&$`\n]+)\z", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"\A" + IdentityRegex + @"; echo DD_ID_END; (?<inner>[^|&$`\n]+)\z", RegexOptions.CultureInvariant)]
     public static partial Regex BoundPattern();
 
     /// <summary>Raw (non-PTY) shell with the v2 protocol: separate stdout/stderr and an exit code.</summary>

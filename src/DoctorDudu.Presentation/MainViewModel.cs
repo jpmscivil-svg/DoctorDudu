@@ -86,6 +86,7 @@ public sealed class MainViewModel : ObservableObject
         HealthPage.FreeCaches = FreeCachesAsync;
         AppsPage.OpenOnTv = row => _ = OpenOnTvAsync(row);
         NetworkPage.OpenApp = OpenApp;
+        HealthPage.ReadProcesses = ReadProcessesAsync;
         HealthPage.OpenApp = OpenApp;
         HealthPage.OpenLgSoftwareUpdate = OpenLgSoftwareUpdateAsync;
         HealthPage.OpenLgPrivacy = () => SelectedSection = Sections.First(x => x.Key == "privacy");
@@ -364,6 +365,22 @@ public sealed class MainViewModel : ObservableObject
         if (now is null || IsBusy) return;
         var unread = now.IsLgTv ? !_lgReports.ContainsKey(now.Address!) : !_views.ContainsKey(now.DeviceId);
         if (unread) await RescanAsync();
+    }
+
+    private async Task ReadProcessesAsync()
+    {
+        if (_device is null || _device.IsLgTv || !_views.TryGetValue(_device.DeviceId, out var view) || view.Device.IsSimulated && view.Snapshot.MemoryByProcess is not null) return;
+        var id = view.Device.DeviceId;
+        StatusText = "Reading which apps use memory...";
+        try
+        {
+            var updated = await _workspace.ReadMemoryByProcessAsync(view, CancellationToken.None);
+            if (!_views.TryGetValue(id, out var current) || current.Snapshot.TakenAt != view.Snapshot.TakenAt) return; // rescanned meanwhile
+            _views[id] = updated;
+            if (IsShowing(id)) Show(updated, AppsPage.SelectedRow?.PackageId);
+            StatusText = $"Memory use read at {DateTime.Now:HH:mm}. Nothing was changed.";
+        }
+        catch (InvalidOperationException ex) { StatusText = ex.Message; }
     }
 
     private async Task RefreshNetworkAsync()
