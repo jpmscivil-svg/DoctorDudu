@@ -214,7 +214,11 @@
           </ItemsControl.ItemsPanel>
           <ItemsControl.ItemTemplate>
             <DataTemplate>
-              <Border Style="{StaticResource Card}" Width="360" Margin="0,0,16,16">
+              <Border Style="{StaticResource Card}" Width="360" Margin="0,0,16,16" Cursor="Hand" ToolTip="Double-click to open">
+                <Border.InputBindings>
+                  <MouseBinding Gesture="LeftDoubleClick" Command="{Binding DataContext.SelectCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                                CommandParameter="{Binding}" />
+                </Border.InputBindings>
                 <StackPanel>
                   <DockPanel>
                     <Border DockPanel.Dock="Right" Style="{StaticResource Badge}" Background="{StaticResource CautionSoftBrush}">

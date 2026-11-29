@@ -17,10 +17,10 @@ public sealed class DevicesPageViewModel(MainViewModel main) : PageViewModel
 {
     public override string Title => "Devices";
     public override string Subtitle => main.IsLive
-        ? "Boxes adb can see on this PC. Doctor Dudu only reads them."
+        ? "Your boxes and TVs. Double-click one (or press Open) to go to it."
         : "Two simulated boxes of the same model. Start Doctor Dudu without --demo to read a real box.";
     public ObservableCollection<DeviceCardViewModel> Devices => main.Devices;
-    public RelayCommand<DeviceCardViewModel> SelectCommand => main.SelectDeviceCommand;
+    public RelayCommand<DeviceCardViewModel> SelectCommand => main.OpenDeviceCommand;
     public bool IsLive => main.IsLive;
     public string AddDeviceReason => main.IsLive
         ? "Type the box's IP address (Settings > Network on the box). The TV will ask you to allow debugging the first time."

@@ -53,6 +53,7 @@ public sealed class MainViewModel : ObservableObject
         Devices = new ObservableCollection<DeviceCardViewModel>(workspace.Sources.Select(s => new DeviceCardViewModel(s.DeviceId, s.Alias, s.IsSimulated)).Concat(_lgCards));
         AddLgTvCommand = new RelayCommand(async () => await AddLgTvAsync());
         SelectDeviceCommand = new RelayCommand<DeviceCardViewModel>(d => { if (d is not null) SelectedDevice = d; });
+        OpenDeviceCommand = new RelayCommand<DeviceCardViewModel>(OpenDevice);
         RescanCommand = new RelayCommand(async () => await RescanAsync());
         FindDevicesCommand = new RelayCommand(async () => await FindDevicesAsync());
         ConnectCommand = new RelayCommand(async () => await ConnectAsync());
@@ -103,6 +104,15 @@ public sealed class MainViewModel : ObservableObject
     public ObservableCollection<SectionItem> Sections { get; }
     public ObservableCollection<DeviceCardViewModel> Devices { get; }
     public RelayCommand<DeviceCardViewModel> SelectDeviceCommand { get; }
+    /// <summary>From the Devices page (Open, or a double-click on the card): select the device and go to its Health.</summary>
+    public RelayCommand<DeviceCardViewModel> OpenDeviceCommand { get; }
+
+    private void OpenDevice(DeviceCardViewModel? d)
+    {
+        if (d is null) return;
+        SelectedDevice = d;
+        SelectedSection = Sections.First(x => x.Key == "health");
+    }
     public RelayCommand RescanCommand { get; }
     public RelayCommand FindDevicesCommand { get; }
     public RelayCommand ConnectCommand { get; }
@@ -259,22 +269,32 @@ public sealed class MainViewModel : ObservableObject
     public bool HasDevices => Devices.Count > 0;
     public bool HasWaiting => Waiting.Count > 0;
 
+    /// <summary>True when the device with this id is the one on screen now (the owner may switch while a read runs).</summary>
+    private bool IsShowing(Guid deviceId) => _device?.DeviceId == deviceId;
+
     public async Task RescanAsync()
     {
-        if (_device is null || IsBusy) return;
-        if (_device.IsLgTv) { await ReadLgAsync(_device); return; }
+        // The card is captured: the owner may select another device while this read runs, and the result
+        // must land on the device that was read, never on whichever one is selected when it finishes.
+        var card = _device;
+        if (card is null || IsBusy) return;
+        if (card.IsLgTv) { await ReadLgAsync(card); return; }
         IsBusy = true;
-        StatusText = IsLive ? $"Reading {_device.Alias}... a real box can take a minute. Nothing is changed." : $"Reading {_device.Alias} (simulated)...";
+        StatusText = IsLive ? $"Reading {card.Alias}... a real box can take a minute. Nothing is changed." : $"Reading {card.Alias} (simulated)...";
         try
         {
-            var view = await _workspace.ScanAsync(_device.DeviceId, CancellationToken.None);
-            _views[_device.DeviceId] = view;
-            _device.Update(view);
-            Show(view);
+            var view = await _workspace.ScanAsync(card.DeviceId, CancellationToken.None);
+            _views[card.DeviceId] = view;
+            card.Update(view);
             Scanned?.Invoke(view);
+            if (IsShowing(card.DeviceId))
+            {
+                Show(view);
+                OnPropertyChanged(nameof(DeviceSubheader));
+            }
             StatusText = view.FirmwareChanged is { } fc
-                ? $"{_device.Alias} has new firmware ({FirmwareChange.BuildPart(fc.ToFingerprint)}). Every app was re-read" + (fc.Undone.Count == 0 ? "; your switch-offs and removals are still in place." : $"; {fc.Undone.Count} app(s) you switched off or removed are back - see Health > Firmware.")
-                : $"{_device.Alias} read at {DateTime.Now:HH:mm}. No changes were made.";
+                ? $"{card.Alias} has new firmware ({FirmwareChange.BuildPart(fc.ToFingerprint)}). Every app was re-read" + (fc.Undone.Count == 0 ? "; your switch-offs and removals are still in place." : $"; {fc.Undone.Count} app(s) you switched off or removed are back - see Health > Firmware.")
+                : $"{card.Alias} read at {DateTime.Now:HH:mm}. No changes were made.";
         }
         catch (InvalidOperationException)
         {
@@ -284,6 +304,16 @@ public sealed class MainViewModel : ObservableObject
         {
             IsBusy = false;
         }
+        await ReadSelectedIfUnreadAsync();
+    }
+
+    /// <summary>If the owner selected a device while another was being read, read that one now.</summary>
+    private async Task ReadSelectedIfUnreadAsync()
+    {
+        var now = _device;
+        if (now is null || IsBusy) return;
+        var unread = now.IsLgTv ? !_lgReports.ContainsKey(now.Address!) : !_views.ContainsKey(now.DeviceId);
+        if (unread) await RescanAsync();
     }
 
     private async Task RefreshNetworkAsync()
@@ -294,8 +324,8 @@ public sealed class MainViewModel : ObservableObject
         try
         {
             var updated = await _workspace.ReadNetworkAsync(view, CancellationToken.None);
-            _views[_device.DeviceId] = updated;
-            NetworkPage.Load(updated);
+            _views[view.Device.DeviceId] = updated;
+            if (IsShowing(view.Device.DeviceId)) NetworkPage.Load(updated);
             StatusText = $"Network use read at {DateTime.Now:HH:mm}. Nothing was changed.";
         }
         catch (InvalidOperationException ex) { StatusText = ex.Message; }
@@ -442,6 +472,7 @@ public sealed class MainViewModel : ObservableObject
         {
             IsBusy = false;
         }
+        if (_device != card) await ReadSelectedIfUnreadAsync();
     }
 
     private void ShowLg(LgTvReport report, bool keepPage = false)
@@ -539,7 +570,7 @@ public sealed class MainViewModel : ObservableObject
         {
             var result = await _workspace.ApplyChangeAsync(view, row.PackageId, action, CancellationToken.None);
             _views[view.Device.DeviceId] = result.View;
-            Show(result.View, row.PackageId);
+            if (IsShowing(view.Device.DeviceId)) Show(result.View, row.PackageId);
             StatusText = result.Message;
         }
         finally
@@ -575,7 +606,7 @@ public sealed class MainViewModel : ObservableObject
                 StatusText = p.Done < p.Total ? $"Looking up {p.Done + 1} of {p.Total}: {p.PackageId}..." : "Finishing...");
             var updated = await _workspace.ResearchAllAsync(view, progress, CancellationToken.None);
             _views[updated.Device.DeviceId] = updated;
-            Show(updated, AppsPage.SelectedRow?.PackageId);
+            if (IsShowing(updated.Device.DeviceId)) Show(updated, AppsPage.SelectedRow?.PackageId);
             var moved = updated.Apps.Where(a => before.Contains(a.PackageId)).ToList();
             var keep = moved.Count(a => a.Recommendation.Suggestion == SuggestedDecision.Keep);
             var off = moved.Count(a => a.Recommendation.Suggestion == SuggestedDecision.DisableCandidate);

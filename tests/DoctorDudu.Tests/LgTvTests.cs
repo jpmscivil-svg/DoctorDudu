@@ -247,6 +247,47 @@ public static class LgTvTests
         Check.True(vm.Sections.Any(x => x.Key == "network") && !vm.Sections.Any(x => x.Key == "privacy"), "box sidebar");
     }
 
+    /// <summary>A box whose reads wait on a gate, so the owner can switch device mid-scan.</summary>
+    private sealed class GatedSource(IDeviceSource inner, TaskCompletionSource gate) : IDeviceSource
+    {
+        public Guid DeviceId => inner.DeviceId;
+        public string Alias => inner.Alias;
+        public bool IsSimulated => inner.IsSimulated;
+        public DoctorDudu.Domain.ConnectionKind Connection => inner.Connection;
+        public ReadOnlyMemory<byte> IdentityFingerprint => inner.IdentityFingerprint;
+        public DoctorDudu.Android.Read.IReadExecutor Reader { get; } = new GatedReader(inner.Reader, gate);
+
+        private sealed class GatedReader(DoctorDudu.Android.Read.IReadExecutor r, TaskCompletionSource gate) : DoctorDudu.Android.Read.IReadExecutor
+        {
+            public async Task<DoctorDudu.Android.Read.ReadOutput> ExecuteAsync(DoctorDudu.Transport.Adb.ShellCommand c, CancellationToken ct)
+            {
+                await gate.Task;
+                return await r.ExecuteAsync(c, ct);
+            }
+        }
+    }
+
+    [Test("LG")]
+    public static async Task Switching_device_during_a_scan_never_puts_one_devices_data_on_another()
+    {
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var demo = Simulation.DemoFleet.CreateSources(TimeProvider.System, out _);
+        var sources = new IDeviceSource[] { new GatedSource(demo[0], gate) };
+        using var dir = new TempDir();
+        using var ws = new Workspace(sources, dir.File("race.db"), TimeProvider.System);
+        var vm = new MainViewModel(ws, null, new WebOsConnector(new FakeTv(), new MemoryPairings()), [Lan()]);
+        var box = vm.Devices.Single(d => !d.IsLgTv);
+        var tv = vm.Devices.Single(d => d.IsLgTv);
+        vm.SelectedDevice = box;              // starts the box scan, held at the gate
+        vm.OpenDeviceCommand.Execute(tv);     // owner opens the TV meanwhile
+        gate.SetResult();
+        for (var i = 0; i < 200 && (box.LastScan.Length == 0 || tv.LastScan.Length == 0); i++) await Task.Delay(20);
+        Check.True(box.Model.Contains("DD-Box", StringComparison.Ordinal) || box.Model.Contains("Doctor", StringComparison.Ordinal), "box card has the box: " + box.Model);
+        Check.Equal("LG OLED55C1PUB", tv.Model, "TV card has the TV, not the box");
+        Check.True(vm.SelectedDevice == tv && vm.CurrentPage == vm.HealthPage && vm.Sections.Any(x => x.Key == "privacy"), "the TV's own area is showing");
+        Check.True(vm.HealthPage.Cards.Any(c => c.Title == "Advertising parts"), "TV health, not box health");
+    }
+
     private sealed class SyncProgress(Action<string> a) : IProgress<string>
     {
         public void Report(string value) => a(value);
