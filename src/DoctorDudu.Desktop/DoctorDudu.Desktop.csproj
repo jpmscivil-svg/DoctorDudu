@@ -13,5 +13,6 @@
     <ProjectReference Include="..\DoctorDudu.Simulation\DoctorDudu.Simulation.csproj" />
     <ProjectReference Include="..\DoctorDudu.Transport.Live\DoctorDudu.Transport.Live.csproj" />
     <ProjectReference Include="..\DoctorDudu.Device.Write\DoctorDudu.Device.Write.csproj" />
+    <ProjectReference Include="..\DoctorDudu.Evidence.Web\DoctorDudu.Evidence.Web.csproj" />
   </ItemGroup>
 </Project>

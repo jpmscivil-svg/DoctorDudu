@@ -71,14 +71,14 @@ public sealed class CatalogueExplainer(Catalogue catalogue) : IAdvisor
         if (entry is null)
         {
             return Task.FromResult(new Explanation(packageId, Mode, "No evidence available", [], [], [],
-                "Doctor Dudu has no catalogue information about this package. Nothing is asserted about what it does. " +
-                "Online research is switched off."));
+                "Doctor Dudu has no catalogue information about this app, so nothing is asserted about what it does. " +
+                "Switch on online research and press Look it up to see what public sources say."));
         }
 
         var docs = new List<EvidenceDocument>
         {
             new($"catalogue:{packageId}:entry", entry.Label,
-                $"{packageId}. {entry.Purpose} {entry.WhatYouLose}", Catalogue.SeedProvenance),
+                $"{packageId}. {entry.Purpose} {entry.WhatYouLose}", entry.Evidence.FirstOrDefault()?.Provenance ?? Catalogue.SeedProvenance),
         };
         docs.AddRange(entry.Evidence.Select(e => new EvidenceDocument($"catalogue:{packageId}:{e.EvidenceId}", e.SourceName, e.Claim, e.Provenance)));
         var byId = docs.ToDictionary(d => d.DocId, StringComparer.Ordinal);
@@ -92,6 +92,6 @@ public sealed class CatalogueExplainer(Catalogue catalogue) : IAdvisor
 
         var (verified, rejected) = ClaimValidator.Validate(claims, byId, packageId);
         return Task.FromResult(new Explanation(packageId, Mode, $"Catalogue explanation: {entry.Label}", verified, rejected, docs,
-            "This is an explanation of Doctor Dudu's own catalogue, not an investigation. The G1 catalogue is synthetic and unverified."));
+            "This explains Doctor Dudu's own catalogue (not an investigation); each sentence shows its source. Switch on online research and press Look it up for what public sources say."));
     }
 }

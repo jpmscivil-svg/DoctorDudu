@@ -24,6 +24,9 @@ The source is visible while the repository is public during development, but no 
 | CleanYourTV (`Gathin23/CleanYourTV`), `examples/xiaomi-mi-box-s/debloat.txt` and `docs/devices/xiaomi-mi-box-s.md` | `3de030ded68a046cd45a79aab9e53fb031ce639b` | MIT, Copyright (c) 2026 Gathin | Exact-firmware reports for `Xiaomi/oneday/oneday:9/PI/3933` |
 | TV Slim catalogue (`jolabs40/TVSlim`) | `c7a7f468b74ea5e0e03ddb3be25db556494b869d` | Apache-2.0 (logos excluded; none used) | General package descriptions and protected-package list |
 
+### Online research ("Look it up", off by default)
+When the owner switches it on, Doctor Dudu reads the reviewed sources in `allowlist.v1.json` (version `od5-v2`) on demand and shows short, exact quotes with their source, link and licence. Nothing fetched is stored in the repository. Google Play listings are quoted briefly as the publisher's own text.
+
 **Excluded by policy:** GPL/AGPL code or data (e.g. UAD-NG, TV Control Center) and anything from ATV Optimizer (all rights reserved).
 
 ## G1 demo catalogue

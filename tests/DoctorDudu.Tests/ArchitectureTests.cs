@@ -23,7 +23,15 @@ public static class ArchitectureTests
         typeof(Presentation.MainViewModel).Assembly,
         typeof(Transport.Live.AdbHostClient).Assembly,
         typeof(Device.Write.GuardedCommand).Assembly,
+        typeof(Evidence.Web.HttpEvidenceFetcher).Assembly,
     ];
+
+    private static readonly Assembly Web = typeof(Evidence.Web.HttpEvidenceFetcher).Assembly;
+
+    /// <summary>The internet types the evidence fetcher may use; nothing else may use them.</summary>
+    private static readonly string[] WebAllowedTypes =
+        ["System.Net.Http.HttpClient", "System.Net.Http.HttpMessageHandler", "System.Net.Http.SocketsHttpHandler", "System.Net.Dns",
+         "System.Net.Sockets.Socket", "System.Net.Sockets.NetworkStream"];
 
     private static readonly Assembly Write = typeof(Device.Write.GuardedCommand).Assembly;
 
@@ -73,6 +81,7 @@ public static class ArchitectureTests
                     var t = md.GetTypeReference(h);
                     var full = md.GetString(t.Namespace) + "." + md.GetString(t.Name);
                     if (a == Live && LiveAllowedTypes.Contains(full)) continue;
+                    if (a == Web && WebAllowedTypes.Contains(full)) continue;
                     Check.False(ForbiddenTypes.Contains(full), $"{a.GetName().Name} references {full}");
                 }
             }
@@ -117,6 +126,9 @@ public static class ArchitectureTests
         foreach (var a in Shipped.Where(a => a != Live && a != Write))
             Check.False(Refs(a).Contains("DoctorDudu.Transport.Live"), $"{a.GetName().Name} must not reference the live transport");
         Check.True(Refs(Write).SetEquals(["DoctorDudu.Domain", "DoctorDudu.Transport.Adb", "DoctorDudu.Transport.Live", "DoctorDudu.Application"]), "Write refs");
+        Check.True(Refs(Web).SetEquals(["DoctorDudu.Evidence.Fetch"]), "the web fetcher knows nothing about boxes, storage or changes");
+        foreach (var a in Shipped.Where(a => a != Web))
+            Check.False(Refs(a).Contains("DoctorDudu.Evidence.Web"), $"{a.GetName().Name} must not reference the web fetcher");
         foreach (var a in Shipped.Where(a => a != Write))
             Check.False(Refs(a).Contains("DoctorDudu.Device.Write"), $"{a.GetName().Name} must not reference the write module");
     }

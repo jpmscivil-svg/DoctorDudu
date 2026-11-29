@@ -69,6 +69,7 @@ git config core.hooksPath .githooks
 | `Application` | Workflows |
 | `Simulation` | The two demo boxes (used only with `--demo`) |
 | `Device.Write` | The only change commands: one guarded template for switch off / switch on (`disable-user`, `enable`, `default-state`) |
+| `Evidence.Web` | The only internet code: "Look it up" fetches reviewed sources (HTTPS, re-checked redirects, public addresses only, size and time caps). Off until the owner switches it on |
 | `Transport.Live` | The only network code: talks to adb on this PC (127.0.0.1:5037) using listing, connect (home-network addresses only) and registered reads |
 | `Presentation` | View models (OS-independent) |
 | `Desktop` | WPF views |

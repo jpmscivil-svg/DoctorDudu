@@ -354,20 +354,52 @@
         <ScrollViewer VerticalScrollBarVisibility="Auto">
           <StackPanel>
             <DockPanel>
-              <Border DockPanel.Dock="Right" Style="{StaticResource Badge}" Background="{StaticResource NeutralSoftBrush}">
+              <Button DockPanel.Dock="Right" Content="{Binding ToggleText}" Command="{Binding ToggleOnlineCommand}" Style="{StaticResource GhostButton}"
+                      AutomationProperties.Name="Switch online research on or off" />
+              <Border DockPanel.Dock="Right" Style="{StaticResource Badge}" Background="{StaticResource NeutralSoftBrush}" Margin="0,0,8,0" VerticalAlignment="Center">
                 <TextBlock Text="{Binding OnlineStatus}" Style="{StaticResource BadgeText}" Foreground="{StaticResource NeutralBrush}" />
               </Border>
-              <TextBlock Text="Online research" Style="{StaticResource H2}" />
+              <TextBlock Text="Online research" Style="{StaticResource H2}" VerticalAlignment="Center" />
             </DockPanel>
-            <TextBlock Text="{Binding OnlineExplanation}" Style="{StaticResource Muted}" Margin="0,10,0,0" />
-            <TextBlock Text="TRUSTED SOURCES (REVIEWED LIST)" Style="{StaticResource SectionLabel}" />
+            <TextBlock Text="{Binding OnlineExplanation}" Style="{StaticResource Caption}" Margin="0,8,0,0" />
+            <Button Content="Look it up" Command="{Binding LookUpCommand}" IsEnabled="{Binding CanLookUp}" Style="{StaticResource PrimaryButton}"
+                    HorizontalAlignment="Left" Margin="0,14,0,0" AutomationProperties.Name="Look this app up in the reviewed sources" />
+            <TextBlock Text="{Binding WebStatus}" Style="{StaticResource Caption}" Margin="0,8,0,0" Visibility="{Binding WebStatus, Converter={StaticResource Visible}}" />
+
+            <ItemsControl ItemsSource="{Binding WebFindings}" Margin="0,10,0,0">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate>
+                  <Border Background="{StaticResource Surface2Brush}" CornerRadius="8" Padding="12,10" Margin="0,0,0,6">
+                    <StackPanel>
+                      <TextBlock Text="{Binding Context}" Style="{StaticResource Caption}" Foreground="{StaticResource InfoBrush}" />
+                      <TextBlock Text="{Binding Quote}" Style="{StaticResource Body}" FontSize="13" FontStyle="Italic" Margin="0,4,0,0" />
+                      <TextBlock Text="{Binding Source}" Style="{StaticResource Caption}" Margin="0,6,0,0" />
+                      <TextBlock Text="{Binding Licence}" Style="{StaticResource Caption}" />
+                      <TextBlock Text="{Binding Url}" Style="{StaticResource Mono}" TextWrapping="Wrap" />
+                    </StackPanel>
+                  </Border>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+
+            <ItemsControl ItemsSource="{Binding WebSources}" Margin="0,6,0,0">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate>
+                  <DockPanel Margin="0,2,0,0">
+                    <TextBlock DockPanel.Dock="Right" Text="{Binding Outcome}" Style="{StaticResource Caption}" Margin="8,0,0,0" />
+                    <TextBlock Text="{Binding Source}" Style="{StaticResource Caption}" Foreground="{StaticResource TextBrush}" />
+                  </DockPanel>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+
+            <TextBlock Text="REVIEWED SOURCES" Style="{StaticResource SectionLabel}" />
             <ItemsControl ItemsSource="{Binding TrustedSources}">
               <ItemsControl.ItemTemplate>
                 <DataTemplate>
                   <StackPanel Margin="0,0,0,10">
                     <TextBlock Text="{Binding Description}" Style="{StaticResource Body}" FontSize="13" />
                     <TextBlock Text="{Binding Host}" Style="{StaticResource Mono}" />
-                    <TextBlock Text="{Binding PathPrefix}" Style="{StaticResource Mono}" />
                   </StackPanel>
                 </DataTemplate>
               </ItemsControl.ItemTemplate>

@@ -7,6 +7,7 @@ using DoctorDudu.Presentation;
 using DoctorDudu.Simulation;
 using DoctorDudu.Transport.Live;
 using DoctorDudu.Device.Write;
+using DoctorDudu.Evidence.Web;
 
 namespace DoctorDudu.Desktop;
 
@@ -63,7 +64,10 @@ public partial class App : System.Windows.Application
             // Diagnostics go to app data by default, or to a folder the owner chooses with --diagnostics <folder>.
             var diagnostics = DiagnosticsFolder(e.Args) ?? Path.Combine(folder, "diagnostics");
             var log = new ReadLog(Path.Combine(diagnostics, "read-log.txt"));
-            _workspace = new Workspace([], Path.Combine(folder, "medical-record.db"), TimeProvider.System, Catalogue.LoadEmbeddedKnowledge(), new ChangeSender(log));
+            _workspace = new Workspace([], Path.Combine(folder, "medical-record.db"), TimeProvider.System, Catalogue.LoadEmbeddedKnowledge(), new ChangeSender(log),
+                (gate, settings) => new HttpEvidenceFetcher(gate, settings, TimeProvider.System));
+            var settingsFile = Path.Combine(folder, "settings.json");
+            _workspace.FetchSettings.Enabled = Settings.LoadOnlineResearch(settingsFile);
             vm = new MainViewModel(_workspace, new LiveDiscovery(AdbHostClient.Loopback(), secret, log))
             {
                 // A local copy of the latest scan per box, for diagnostics and building app knowledge. Never in the repository.
@@ -74,6 +78,7 @@ public partial class App : System.Windows.Application
             };
         }
 
+        if (!demo) vm.InvestigatePage.OnlineChanged = on => Settings.SaveOnlineResearch(Path.Combine(root, "live", "settings.json"), on);
         var window = new MainWindow { DataContext = vm };
         MainWindow = window;
         window.Show();

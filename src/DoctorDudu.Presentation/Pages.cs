@@ -87,28 +87,71 @@ public sealed class SettingsPageViewModel : PageViewModel
     }
 }
 
-public sealed class InvestigatePageViewModel(Workspace workspace) : PageViewModel
+public sealed record WebFindingRow(string Source, string Context, string Quote, string Url, string Licence);
+
+public sealed class InvestigatePageViewModel : PageViewModel
 {
-    private string _heading = "Choose an app in Apps & Services, then press Investigate.";
+    private readonly Workspace _workspace;
+    private string _heading = "Choose an app in Apps & Services, then press Open investigation.";
     private string _mode = "";
     private string _limitation = "";
     private string _packageId = "";
+    private string _webStatus = "";
+    private bool _busy;
+    private AppItem? _item;
+
+    public InvestigatePageViewModel(Workspace workspace)
+    {
+        _workspace = workspace;
+        LookUpCommand = new RelayCommand(async () => await LookUpAsync(), () => CanLookUp);
+        ToggleOnlineCommand = new RelayCommand(() => OnlineEnabled = !OnlineEnabled);
+    }
 
     public override string Title => "Investigate";
-    public override string Subtitle => "Explains what Doctor Dudu knows, with the source of every sentence. Nothing here can change a device.";
+    public override string Subtitle => "What Doctor Dudu knows, and what reviewed public sources say, with the source of every sentence. Nothing here changes a box.";
 
     public string Heading { get => _heading; private set => Set(ref _heading, value); }
     public string PackageId { get => _packageId; private set => Set(ref _packageId, value); }
     public string ModeText { get => _mode; private set => Set(ref _mode, value); }
     public string Limitation { get => _limitation; private set => Set(ref _limitation, value); }
     public ObservableCollection<EvidenceRow> Claims { get; } = [];
-    public string OnlineStatus => workspace.FetchSettings.Enabled ? "On (trusted sources only)" : "Off";
-    public string OnlineExplanation => "Online research is optional and off by default. When you switch it on in a later build, Doctor Dudu will read only these reviewed public sources, and never send serial numbers, fingerprints, IP addresses or your app list.";
-    public IReadOnlyList<AllowedSource> TrustedSources => workspace.FetchGate.Sources;
+
+    /// <summary>Called when the owner switches online research on or off, so the choice can be remembered.</summary>
+    public Action<bool>? OnlineChanged { get; set; }
+
+    public bool OnlineEnabled
+    {
+        get => _workspace.FetchSettings.Enabled;
+        set
+        {
+            if (_workspace.FetchSettings.Enabled == value) return;
+            _workspace.FetchSettings.Enabled = value;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(OnlineStatus));
+            OnPropertyChanged(nameof(ToggleText));
+            OnPropertyChanged(nameof(CanLookUp));
+            LookUpCommand.Refresh();
+            OnlineChanged?.Invoke(value);
+        }
+    }
+
+    public string OnlineStatus => OnlineEnabled ? "On" : "Off";
+    public string ToggleText => OnlineEnabled ? "Switch off" : "Switch on";
+    public string OnlineExplanation => "When on, Look it up reads only the reviewed sources below and shows short, exact quotes with links. Only the app's id is sent (to Google Play); nothing about your box, your network or your app list ever leaves this PC. Quotes are not checked by Doctor Dudu and never change a recommendation.";
+    public IReadOnlyList<AllowedSource> TrustedSources => _workspace.FetchGate.Sources;
+
+    public RelayCommand LookUpCommand { get; }
+    public RelayCommand ToggleOnlineCommand { get; }
+    public bool CanLookUp => _item is not null && OnlineEnabled && !IsLookingUp;
+    public bool IsLookingUp { get => _busy; private set { if (Set(ref _busy, value)) { OnPropertyChanged(nameof(CanLookUp)); LookUpCommand.Refresh(); } } }
+    public string WebStatus { get => _webStatus; private set => Set(ref _webStatus, value); }
+    public ObservableCollection<WebFindingRow> WebFindings { get; } = [];
+    public ObservableCollection<ResearchSourceResult> WebSources { get; } = [];
 
     public async Task LoadAsync(AppItem item, CancellationToken ct = default)
     {
-        var e = await workspace.ExplainAsync(item, ct);
+        _item = item;
+        var e = await _workspace.ExplainAsync(item, ct);
         PackageId = item.PackageId;
         Heading = e.Title;
         ModeText = e.Mode == AdvisorMode.CatalogueExplanation ? "Catalogue explanation (offline)" : "Local investigation";
@@ -118,6 +161,33 @@ public sealed class InvestigatePageViewModel(Workspace workspace) : PageViewMode
         {
             var doc = e.Documents.First(d => d.DocId == c.DocId);
             Claims.Add(new EvidenceRow(c.Text, "Quote checked against source", doc.Title, doc.Provenance));
+        }
+        WebFindings.Clear();
+        WebSources.Clear();
+        WebStatus = OnlineEnabled ? "Press Look it up to read the reviewed sources." : "Online research is off.";
+        OnPropertyChanged(nameof(CanLookUp));
+        LookUpCommand.Refresh();
+    }
+
+    public async Task LookUpAsync(CancellationToken ct = default)
+    {
+        if (_item is null || !OnlineEnabled || IsLookingUp) return;
+        IsLookingUp = true;
+        WebStatus = "Reading the reviewed sources...";
+        try
+        {
+            var report = await _workspace.ResearchAsync(_item, ct);
+            WebFindings.Clear();
+            foreach (var f in report.Findings) WebFindings.Add(new WebFindingRow(f.Source, f.Context, f.Quote, f.Url, f.Licence));
+            WebSources.Clear();
+            foreach (var s in report.Sources) WebSources.Add(s);
+            WebStatus = report.Findings.Count == 0
+                ? "No reviewed source says anything about this app yet."
+                : $"{report.Findings.Count} quote{(report.Findings.Count == 1 ? "" : "s")} found at {report.At.ToLocalTime():HH:mm}. Not checked by Doctor Dudu.";
+        }
+        finally
+        {
+            IsLookingUp = false;
         }
     }
 }

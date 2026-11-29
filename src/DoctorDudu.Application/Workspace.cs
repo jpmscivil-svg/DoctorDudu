@@ -59,7 +59,8 @@ public sealed partial class Workspace : IDisposable
 
     private readonly IChangeSender? _changes;
 
-    public Workspace(IReadOnlyList<IDeviceSource> sources, string databasePath, TimeProvider clock, Catalogue? catalogue = null, IChangeSender? changes = null)
+    public Workspace(IReadOnlyList<IDeviceSource> sources, string databasePath, TimeProvider clock, Catalogue? catalogue = null, IChangeSender? changes = null,
+        Func<UrlGate, FetchSettings, IEvidenceFetcher>? fetcher = null)
     {
         _changes = changes;
         _sources = sources;
@@ -69,7 +70,7 @@ public sealed partial class Workspace : IDisposable
         _recommender = new Recommender(_catalogue);
         _advisor = new CatalogueExplainer(_catalogue);
         FetchGate = UrlGate.LoadEmbedded();
-        _fetcher = new DisabledEvidenceFetcher(FetchGate);
+        _fetcher = fetcher?.Invoke(FetchGate, FetchSettings) ?? new DisabledEvidenceFetcher(FetchGate);
     }
 
     public IReadOnlyList<IDeviceSource> Sources => _sources;
@@ -148,6 +149,10 @@ public sealed partial class Workspace : IDisposable
     public Task<Explanation> ExplainAsync(AppItem item, CancellationToken ct) => _advisor.ExplainAsync(item.PackageId, item.Recommendation, ct);
 
     public Task<FetchResult> PreviewFetchAsync(string url, CancellationToken ct) => _fetcher.FetchAsync(url, ct);
+
+    /// <summary>"Look it up": short exact quotes from the reviewed sources. Only the app id leaves the PC. Advice only.</summary>
+    public Task<ResearchReport> ResearchAsync(AppItem item, CancellationToken ct) =>
+        WebResearch.RunAsync(_fetcher, item.PackageId, item.DeviceModel, _clock, ct);
 
     public void Dispose() => _store.Dispose();
 

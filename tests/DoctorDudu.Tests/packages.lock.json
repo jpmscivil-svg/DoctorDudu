@@ -42,6 +42,12 @@
       "doctordudu.evidence.fetch": {
         "type": "Project"
       },
+      "doctordudu.evidence.web": {
+        "type": "Project",
+        "dependencies": {
+          "DoctorDudu.Evidence.Fetch": "[0.1.0-g1, )"
+        }
+      },
       "doctordudu.knowledge": {
         "type": "Project",
         "dependencies": {
