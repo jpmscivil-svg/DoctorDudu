@@ -19,7 +19,8 @@ public sealed record SimulatedPackage(
     string VersionName,
     long VersionCode,
     EnabledState State,
-    DumpQuirk Quirk = DumpQuirk.None);
+    DumpQuirk Quirk = DumpQuirk.None,
+    bool Installed = true);
 
 public enum SettingPresence { Value, LiteralNullOrAbsent, Unsupported }
 

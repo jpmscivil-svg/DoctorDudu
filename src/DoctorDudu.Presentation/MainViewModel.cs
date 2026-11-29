@@ -257,13 +257,26 @@ public sealed class MainViewModel : ObservableObject
         if (_device is null || IsBusy || !_views.TryGetValue(_device.DeviceId, out var view)) return;
         var entry = row.Item.Entry;
         var label = row.DisplayName;
-        var question = action == DeviceAction.Disable
-            ? new ChangeConfirmation($"Switch off {label}?",
+        var system = row.Item.State?.IsSystem ?? true;
+        var question = action switch
+        {
+            DeviceAction.Disable => new ChangeConfirmation($"Switch off {label}?",
                 $"On {_device.Alias}, {label} will be switched off.\n\nWhat you lose: {entry?.WhatYouLose ?? "not known"}\n\n" +
                 $"Doctor Dudu's view: {row.Item.Recommendation.Headline}.\n\nNothing is deleted. You can switch it back on from Doctor Dudu at any time.",
-                entry?.Risk == RiskTier.Caution || row.Item.Recommendation.Suggestion != SuggestedDecision.DisableCandidate)
-            : new ChangeConfirmation($"Switch {label} back on?",
-                $"On {_device.Alias}, {label} will be switched back on and returned to the state it had before.", false);
+                entry?.Risk == RiskTier.Caution || row.Item.Recommendation.Suggestion != SuggestedDecision.DisableCandidate),
+            DeviceAction.Remove when system => new ChangeConfirmation($"Remove {label}?",
+                $"On {_device.Alias}, {label} will be removed for your user, and ITS DATA ON THE BOX WILL BE DELETED.\n\n" +
+                $"What you lose: {entry?.WhatYouLose ?? "not known"}\n\nDoctor Dudu's view: {row.Item.Recommendation.Headline}.\n\n" +
+                "The app itself stays in the box's system software, so Doctor Dudu can put it back later from the Removed filter, but fresh, without its old data. " +
+                "Switch off does the same job without deleting anything.", true),
+            DeviceAction.Remove => new ChangeConfirmation($"Uninstall {label}?",
+                $"On {_device.Alias}, {label} (an app you installed) will be uninstalled, WITH ITS DATA.\n\n" +
+                "Doctor Dudu cannot put it back: to get it again, reinstall it from the Play Store.", true),
+            _ when row.Item.State is { Installed: false } => new ChangeConfirmation($"Put {label} back?",
+                $"On {_device.Alias}, {label} will be put back. It comes back fresh, without the data it had before.", false),
+            _ => new ChangeConfirmation($"Switch {label} back on?",
+                $"On {_device.Alias}, {label} will be switched back on and returned to the state it had before.", false),
+        };
         if (ConfirmChange is null || !ConfirmChange(question))
         {
             StatusText = "Nothing was changed.";
@@ -271,7 +284,12 @@ public sealed class MainViewModel : ObservableObject
         }
 
         IsBusy = true;
-        StatusText = action == DeviceAction.Disable ? $"Switching off {label} on {_device.Alias}..." : $"Switching {label} back on...";
+        StatusText = action switch
+        {
+            DeviceAction.Disable => $"Switching off {label} on {_device.Alias}...",
+            DeviceAction.Remove => $"Removing {label} from {_device.Alias}...",
+            _ => $"Putting {label} back...",
+        };
         try
         {
             var result = await _workspace.ApplyChangeAsync(view, row.PackageId, action, CancellationToken.None);

@@ -2,7 +2,7 @@
 
 **Diagnose. Optimise. Take control.** A Windows desktop "device doctor" for Android TV and Google TV boxes.
 
-> **Status: G3, guarded changes.** Doctor Dudu reads a real box through Google's adb on your PC and can **switch apps off and back on**, only after you confirm, and always reversibly. It never removes apps and never touches protected parts. The two simulated boxes are still available with `--demo` (they can never be changed).
+> **Status: G3, guarded changes.** Doctor Dudu reads a real box through Google's adb on your PC and can **switch apps off and back on**, **remove** them, and **put removed built-in apps back**, only after you confirm. It never touches protected parts. Removing deletes the app's data: a removed built-in app comes back fresh; an app you installed must be reinstalled from the Play Store. The two simulated boxes are still available with `--demo` (they can never be changed).
 
 ### How a change is made (G3)
 1. Policy: only apps with evidence that are not protected; switching back on is always offered for apps you switched off.
@@ -68,7 +68,7 @@ git config core.hooksPath .githooks
 | `Evidence.Fetch` | Allowlist, URL and address rules; disabled fetcher |
 | `Application` | Workflows |
 | `Simulation` | The two demo boxes (used only with `--demo`) |
-| `Device.Write` | The only change commands: one guarded template for switch off / switch on (`disable-user`, `enable`, `default-state`) |
+| `Device.Write` | The only change commands: one guarded template for switch off / switch on (`disable-user`, `enable`, `default-state`), remove for this user (`pm uninstall --user 0`) and put back (`cmd package install-existing --user 0`) |
 | `Evidence.Web` | The only internet code: "Look it up" fetches reviewed sources (HTTPS, re-checked redirects, public addresses only, size and time caps). Off until the owner switches it on |
 | `Transport.Live` | The only network code: talks to adb on this PC (127.0.0.1:5037) using listing, connect (home-network addresses only) and registered reads |
 | `Presentation` | View models (OS-independent) |

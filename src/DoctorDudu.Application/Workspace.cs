@@ -205,6 +205,15 @@ public sealed partial class Workspace : IDisposable
         foreach (var p in _store.PendingChanges(deviceId))
         {
             var row = snap.Packages.FirstOrDefault(r => r.PackageId == p.PackageId);
+            if (p.Kind != ChangeKind.State)
+            {
+                var installed = row?.State?.Installed;
+                var done = p.Kind == ChangeKind.Remove ? row is null || installed == false : installed == true;
+                var notMade = p.Kind == ChangeKind.Remove ? installed == true : installed == false || row is null;
+                if (done) _store.RecordChangeOutcome(p.Nonce, ChangeOutcomeKind.Done, row?.State?.EnabledState, $"Confirmed on a later read: {p.PackageId} was {(p.Kind == ChangeKind.Remove ? "removed" : "put back")}.");
+                else if (notMade) _store.RecordChangeOutcome(p.Nonce, ChangeOutcomeKind.NotMade, row?.State?.EnabledState, $"Confirmed on a later read: {p.PackageId} did not change.");
+                continue;
+            }
             var now = row?.State?.EnabledState;
             if (now == p.To) _store.RecordChangeOutcome(p.Nonce, ChangeOutcomeKind.Done, now, $"Confirmed on a later read: {p.PackageId} is {EnabledStateText.Describe(now.Value).ToLowerInvariant()}.");
             else if (now == p.From) _store.RecordChangeOutcome(p.Nonce, ChangeOutcomeKind.NotMade, now, $"Confirmed on a later read: {p.PackageId} did not change.");

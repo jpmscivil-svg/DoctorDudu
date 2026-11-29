@@ -47,9 +47,11 @@ public sealed class ChangeSender(ReadLog? log = null) : IChangeSender
             return new(SendVerdict.Uncertain, r.Error ?? r.Outcome.ToString());
         if (r.ExitCode == 3 && stdout == GuardedCommand.RefusedMarker)
             return new(SendVerdict.RefusedByBox, "identity or firmware did not match");
-        var expected = $"Package {packageId} new state: {GuardedCommand.ExpectedStateText(verb)}";
+        var expected = GuardedCommand.ExpectedReply(verb, packageId);
         if (r.ExitCode == 0 && stdout == expected)
-            return new(SendVerdict.Applied, "reported " + GuardedCommand.ExpectedStateText(verb));
+            return new(SendVerdict.Applied, "reported: " + expected);
+        if (verb == ChangeVerb.Remove && stdout.StartsWith("Failure", StringComparison.Ordinal))
+            return new(SendVerdict.Uncertain, "the box said " + (stdout.Length > 120 ? stdout[..120] : stdout));
         return new(SendVerdict.Uncertain, $"unexpected reply (exit {r.ExitCode?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "-"})");
     }
 }

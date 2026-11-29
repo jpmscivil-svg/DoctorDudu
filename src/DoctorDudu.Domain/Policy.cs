@@ -71,19 +71,21 @@ public static class ActionGate
 {
     public static ActionAvailability For(DeviceAction action, CatalogueEntry? entry, PackageObservation? state, ChangeTarget target = ChangeTarget.Demo)
     {
-        if (action == DeviceAction.Remove)
-            return new(action, false, "Removing apps is not part of version 1. It needs its own safety gate because app data cannot be restored.");
-
         if (target == ChangeTarget.Demo)
             return new(action, false, "Demo box: nothing here is real, so it cannot be changed.");
         if (target == ChangeTarget.LiveWithoutIdentity)
             return new(action, false, "Doctor Dudu cannot confirm this box's identity (tier C), so changes are blocked.");
-
         if (state is null)
             return new(action, false, "The app's current state could not be read. Rescan first.");
 
+        var isProtected = entry is not null && (entry.Protected || entry.Risk == RiskTier.Critical);
+
         if (action == DeviceAction.Restore)
         {
+            if (!state.Installed)
+                return state.IsSystem
+                    ? new(action, true, "Puts this built-in app back. It comes back fresh, without the data it had before it was removed.")
+                    : new(action, false, "Apps you installed cannot be put back by Doctor Dudu. Reinstall it from the Play Store.");
             // Switching back on is the safe direction, so it is offered for any app you switched off, known or not.
             if (state.EnabledState != EnabledState.DisabledUser)
                 return new(action, false, TransitionPolicy.Evaluate(state.EnabledState, EnabledState.Default) == TransitionVerdict.ObserveOnly
@@ -92,9 +94,27 @@ public static class ActionGate
             return new(action, true, "Switches the app back on, restoring its state from before Doctor Dudu switched it off.");
         }
 
+        if (!state.Installed)
+            return new(action, false, "Already removed.");
+
+        if (action == DeviceAction.Remove)
+        {
+            if (isProtected) return new(action, false, "Protected: this app is needed for the box to work.");
+            if (!state.IsSystem)
+                return new(action, true, "Uninstalls this app you installed, with its data. To get it back, reinstall it from the Play Store.");
+            if (entry is null)
+                return new(action, false, "Unknown built-in app: there is no evidence about what it does, so removing it is blocked. Use Investigate.");
+            if (entry.Risk == RiskTier.Unknown)
+                return new(action, false, "Its risk is not established yet, so removing it is blocked. Use Investigate.");
+            return new(action, true, entry.Risk == RiskTier.Caution
+                ? "Possible, but you would lose a feature, and its data on the box is deleted: " + entry.WhatYouLose
+                : "Removes this built-in app for your user and deletes its data. Doctor Dudu can put the app back later (fresh).");
+        }
+
+        // Switch off.
         if (entry is null)
             return new(action, false, "Unknown app: there is no evidence about what it does, so switching it off is blocked. Use Investigate.");
-        if (entry.Protected || entry.Risk == RiskTier.Critical)
+        if (isProtected)
             return new(action, false, "Protected: this app is needed for the box to work.");
         if (entry.Risk == RiskTier.Unknown)
             return new(action, false, "Its risk is not established yet, so switching it off is blocked. Use Investigate.");

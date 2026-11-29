@@ -48,7 +48,8 @@ public sealed class DeviceInspector(IReadExecutor executor, TimeProvider clock)
         var serialPlaceholder = serial.Status != ObservationStatus.Observed || SerialNumbers.IsPlaceholder(serial.Value);
         // The raw serial goes no further than this method.
 
-        var listOut = await Run(new ReadRequest.ListPackages(userId, PackageListKind.All), ct);
+        // -u also lists built-in apps removed for this user, so they can be shown and put back.
+        var listOut = await Run(new ReadRequest.ListPackages(userId, PackageListKind.IncludingRemoved), ct);
         var rows = new List<PackageRow>();
         if (listOut.Usable)
         {

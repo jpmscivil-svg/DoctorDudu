@@ -65,11 +65,11 @@ public sealed class AppRowViewModel : ObservableObject
     public string Origin => (Item.State is null ? "Unknown origin" : Item.State.IsSystem ? "System" : "Installed by you") + (Item.Research is null ? "" : " · researched");
 
     public string StateText => Item.Status == ObservationStatus.Observed && Item.State is not null
-        ? EnabledStateText.Describe(Item.State.EnabledState)
+        ? (Item.State.Installed ? EnabledStateText.Describe(Item.State.EnabledState) : "Removed (can be put back)")
         : ObservationStatusText.Describe(Item.Status);
 
     public Tone StateTone => Item.Status != ObservationStatus.Observed ? Tone.Warning
-        : Item.State is { } s && !EnabledStateText.IsEffectivelyEnabled(s.EnabledState) ? Tone.Info : Tone.Neutral;
+        : Item.State is { } s && (!s.Installed || !EnabledStateText.IsEffectivelyEnabled(s.EnabledState)) ? Tone.Info : Tone.Neutral;
 
     public string SuggestionText => Item.Recommendation.Suggestion switch
     {
@@ -104,7 +104,7 @@ public sealed class AppRowViewModel : ObservableObject
 
     /// <summary>True when the owner still needs to look at it: no decision yet, and it is not a clear-cut keep.</summary>
     /// <summary>You already dealt with it: you chose Keep or Investigate, or it is switched off.</summary>
-    public bool IsSettled => Item.Decision != OwnerDecision.None || Item.State?.EnabledState == EnabledState.DisabledUser;
+    public bool IsSettled => Item.Decision != OwnerDecision.None || Item.State is { Installed: false } || Item.State?.EnabledState == EnabledState.DisabledUser;
 
     public bool NeedsDecision => !IsSettled &&
         (Item.Recommendation.Suggestion != SuggestedDecision.Keep || Item.Status != ObservationStatus.Observed);

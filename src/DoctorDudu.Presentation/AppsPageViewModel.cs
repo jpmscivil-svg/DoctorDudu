@@ -4,7 +4,7 @@ using DoctorDudu.Domain;
 
 namespace DoctorDudu.Presentation;
 
-public enum AppFilter { NeedsDecision, All, Candidates, Investigate, Kept, MarkedInvestigate, SwitchedOff, System, InstalledByYou, Unreadable }
+public enum AppFilter { NeedsDecision, All, Candidates, Investigate, Kept, MarkedInvestigate, SwitchedOff, Removed, System, InstalledByYou, Unreadable }
 
 public sealed class FilterOption(AppFilter filter, string label) : ObservableObject
 {
@@ -64,7 +64,12 @@ public sealed class AppDetailViewModel : ObservableObject
 
     public IReadOnlyList<ActionRow> Actions => Item.Actions
         .Select(a => new ActionRow(
-            a.Action switch { DeviceAction.Disable => "Switch off", DeviceAction.Restore => "Switch on", _ => "Remove" },
+            a.Action switch
+            {
+                DeviceAction.Disable => "Switch off",
+                DeviceAction.Restore => Item.State is { Installed: false } ? "Put back" : "Switch on",
+                _ => Item.State is { IsSystem: false } ? "Uninstall" : "Remove",
+            },
             a.Reason, a.Available, new RelayCommand(() => { if (a.Available) _change(a.Action); })))
         .ToList();
 
@@ -104,6 +109,7 @@ public sealed class AppsPageViewModel : PageViewModel
             new(AppFilter.Kept, "You chose Keep"),
             new(AppFilter.MarkedInvestigate, "You chose Investigate"),
             new(AppFilter.SwitchedOff, "Switched off"),
+            new(AppFilter.Removed, "Removed"),
             new(AppFilter.System, "System"),
             new(AppFilter.InstalledByYou, "Installed by you"),
             new(AppFilter.Unreadable, "Could not be read"),
@@ -112,7 +118,7 @@ public sealed class AppsPageViewModel : PageViewModel
     }
 
     public override string Title => "Apps & Services";
-    public override string Subtitle => "Keep and Investigate are your notes. Switch off and Switch on change the box, only after you confirm, and can always be undone.";
+    public override string Subtitle => "Keep and Investigate are your notes. Switch off, Remove and Put back change the box, only after you confirm.";
 
     public ObservableCollection<FilterOption> Filters { get; }
     public ObservableCollection<AppRowViewModel> Rows { get; } = [];
@@ -169,7 +175,8 @@ public sealed class AppsPageViewModel : PageViewModel
         AppFilter.Candidates => !r.IsSettled && r.Item.Recommendation.Suggestion == SuggestedDecision.DisableCandidate,
         AppFilter.Investigate => !r.IsSettled && r.Item.Recommendation.Suggestion == SuggestedDecision.Investigate,
         AppFilter.Kept => r.Item.Decision == OwnerDecision.Keep,
-        AppFilter.SwitchedOff => r.Item.State?.EnabledState == EnabledState.DisabledUser,
+        AppFilter.SwitchedOff => r.Item.State is { Installed: true, EnabledState: EnabledState.DisabledUser },
+        AppFilter.Removed => r.Item.State is { Installed: false },
         AppFilter.MarkedInvestigate => r.Item.Decision == OwnerDecision.Investigate,
         AppFilter.System => r.Item.State?.IsSystem == true,
         AppFilter.InstalledByYou => r.Item.State?.IsSystem == false,

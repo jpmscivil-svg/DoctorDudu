@@ -21,15 +21,26 @@ public static partial class GuardedCommand
         ChangeVerb.SwitchOff => "disable-user",
         ChangeVerb.SwitchOnEnabled => "enable",
         ChangeVerb.SwitchOnDefault => "default-state",
+        ChangeVerb.Remove => "uninstall",
+        ChangeVerb.PutBack => "install-existing",
         _ => throw new ArgumentOutOfRangeException(nameof(verb)),
     };
 
-    /// <summary>Android's reply for each verb (PackageManagerShellCommand.enabledSettingToString, Android 9).</summary>
-    public static string ExpectedStateText(ChangeVerb verb) => verb switch
+    /// <summary>The one command line for each verb. Always for one user (never all users), never with -k or other options.</summary>
+    private static string Action(ChangeVerb verb, string u, string packageId) => verb switch
     {
-        ChangeVerb.SwitchOff => "disabled-user",
-        ChangeVerb.SwitchOnEnabled => "enabled",
-        ChangeVerb.SwitchOnDefault => "default",
+        ChangeVerb.PutBack => $"cmd package install-existing --user {u} {packageId}",
+        _ => $"pm {VerbText(verb)} --user {u} {packageId}",
+    };
+
+    /// <summary>Android 9's exact success reply for each verb (PackageManagerShellCommand: runSetEnabledSetting, runUninstall, runInstallExisting).</summary>
+    public static string ExpectedReply(ChangeVerb verb, string packageId, int userId = 0) => verb switch
+    {
+        ChangeVerb.SwitchOff => $"Package {packageId} new state: disabled-user",
+        ChangeVerb.SwitchOnEnabled => $"Package {packageId} new state: enabled",
+        ChangeVerb.SwitchOnDefault => $"Package {packageId} new state: default",
+        ChangeVerb.Remove => "Success",
+        ChangeVerb.PutBack => $"Package {packageId} installed for user: {userId.ToString(CultureInfo.InvariantCulture)}",
         _ => throw new ArgumentOutOfRangeException(nameof(verb)),
     };
 
@@ -43,7 +54,7 @@ public static partial class GuardedCommand
         var text =
             $"d=$(printf %s \"{ShellCommand.IdentityPrefix}|user={u}|salt={saltHex}|id=$(settings get --user {u} secure android_id)\" | sha256sum); " +
             $"if [ \"${{d%% *}}\" = \"{deviceDigestHex}\" ] && [ \"$(getprop ro.build.fingerprint)\" = \"{buildFingerprint}\" ]; " +
-            $"then pm {VerbText(verb)} --user {u} {packageId}; else echo {RefusedMarker}; exit 3; fi";
+            $"then {Action(verb, u, packageId)}; else echo {RefusedMarker}; exit 3; fi";
         return ShellCommand.FromVerifiedTemplate("guarded-change", text, t => Pattern().IsMatch(t));
     }
 
@@ -56,7 +67,7 @@ public static partial class GuardedCommand
 
     [GeneratedRegex(@"\Ad=\$\(printf %s ""DoctorDudu/identity/v2\|user=(?<u>0|[1-9][0-9]{0,3})\|salt=[0-9a-f]{64}\|id=\$\(settings get --user \k<u> secure android_id\)"" \| sha256sum\); " +
                     @"if \[ ""\$\{d%% \*\}"" = ""[0-9a-f]{64}"" \] && \[ ""\$\(getprop ro\.build\.fingerprint\)"" = ""[A-Za-z0-9._/:-]{1,160}"" \]; " +
-                    @"then pm (?:disable-user|enable|default-state) --user \k<u> [A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z0-9_]+)+; else echo DD_GUARD_MISMATCH; exit 3; fi\z",
+                    @"then (?:pm (?:disable-user|enable|default-state|uninstall)|cmd package install-existing) --user \k<u> [A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z0-9_]+)+; else echo DD_GUARD_MISMATCH; exit 3; fi\z",
         RegexOptions.CultureInvariant)]
     private static partial Regex Pattern();
 }

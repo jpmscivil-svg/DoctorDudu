@@ -47,10 +47,11 @@ public static class SyntheticOutput
         var sb = new StringBuilder();
         IEnumerable<SimulatedPackage> items = l.Kind switch
         {
-            PackageListKind.System => d.Packages.Where(p => p.IsSystem),
-            PackageListKind.ThirdParty => d.Packages.Where(p => !p.IsSystem),
-            PackageListKind.Disabled => d.Packages.Where(p => !EnabledStateText.IsEffectivelyEnabled(p.State)),
-            _ => d.Packages,
+            PackageListKind.IncludingRemoved => d.Packages,
+            PackageListKind.System => d.Packages.Where(p => p.Installed && p.IsSystem),
+            PackageListKind.ThirdParty => d.Packages.Where(p => p.Installed && !p.IsSystem),
+            PackageListKind.Disabled => d.Packages.Where(p => p.Installed && !EnabledStateText.IsEffectivelyEnabled(p.State)),
+            _ => d.Packages.Where(p => p.Installed),
         };
         foreach (var p in items) sb.Append("package:").Append(p.PackageId).Append('\n');
         return sb.ToString();
@@ -92,7 +93,7 @@ public static class SyntheticOutput
         sb.Append("    pkgFlags=").Append(flags).Append('\n');
         if (includeUser)
         {
-            sb.Append("    User 0: ceDataInode=4101 installed=true hidden=false suspended=false ");
+            sb.Append(p.Installed ? "    User 0: ceDataInode=4101 installed=true hidden=false suspended=false " : "    User 0: ceDataInode=0 installed=false hidden=false suspended=false ");
             if (d.VendorExtraKeys) sb.Append("appLockEnabled=false distractionFlags=0 ");
             sb.Append("stopped=false notLaunched=false enabled=").Append((int)p.State).Append(" instant=false virtual=false\n");
             sb.Append("      gids=[3003]\n      runtime permissions:\n");

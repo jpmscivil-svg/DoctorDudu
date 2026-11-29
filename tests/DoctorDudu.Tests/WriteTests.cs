@@ -67,7 +67,11 @@ public static class WriteTests
         {
             cmd.Text + "; reboot",
             cmd.Text.Replace("disable-user", "disable", StringComparison.Ordinal),
-            cmd.Text.Replace("disable-user", "uninstall", StringComparison.Ordinal),
+            cmd.Text.Replace("disable-user --user 0", "uninstall -k --user 0", StringComparison.Ordinal),
+            cmd.Text.Replace("pm disable-user --user 0", "pm uninstall", StringComparison.Ordinal),
+            cmd.Text.Replace("disable-user --user 0", "uninstall --user all", StringComparison.Ordinal),
+            cmd.Text.Replace("pm disable-user --user 0", "cmd package install-existing", StringComparison.Ordinal),
+            cmd.Text.Replace("pm disable-user", "pm install", StringComparison.Ordinal),
             cmd.Text.Replace("disable-user", "clear", StringComparison.Ordinal),
             cmd.Text.Replace("disable-user --user 0", "disable-user --user 10", StringComparison.Ordinal),
             cmd.Text.Replace("else echo DD_GUARD_MISMATCH; exit 3;", "else", StringComparison.Ordinal),
@@ -157,7 +161,8 @@ public static class WriteTests
         {
             ("com.demo.oem.updater", DeviceAction.Disable),          // protected
             ("com.example.demo.streamplayer", DeviceAction.Disable), // not in catalogue
-            ("com.demo.oem.analytics", DeviceAction.Remove),         // never in v1
+            ("com.demo.oem.updater", DeviceAction.Remove),           // protected
+            ("com.demo.oem.remoteconfig", DeviceAction.Remove),      // unknown built-in app
             ("com.demo.oem.analytics", DeviceAction.Restore),        // nothing to restore
         })
         {
@@ -253,5 +258,31 @@ public static class WriteTests
         Check.Equal(1, server.ChangeCommands.Count, "Yes sends exactly one change");
         Check.Equal(EnabledState.DisabledUser, server.Transport(tid).Device.Packages.Single(p => p.PackageId == "com.demo.oem.analytics").State);
         Check.Contains("Switched off", vm.StatusText);
+    }
+
+    [Test("G3")]
+    public static async Task Remove_then_put_back_a_built_in_app_and_uninstall_your_own_app()
+    {
+        using var rig = await Rig.StartAsync();
+        var gone = await rig.Do("com.demo.oem.analytics", DeviceAction.Remove);
+        Check.Equal(ChangeResultKind.Done, gone.Kind, gone.Message);
+        Check.False(rig.Server.Transport(rig.TransportId).Device.Packages.Single(p => p.PackageId == "com.demo.oem.analytics").Installed, "removed for the user");
+        Check.True(rig.View.Apps.Single(a => a.PackageId == "com.demo.oem.analytics").State is { Installed: false }, "still listed, as removed");
+        Check.False(rig.View.Apps.Single(a => a.PackageId == "com.demo.oem.analytics").Actions.Single(a => a.Action == DeviceAction.Disable).Available, "no switch off once removed");
+
+        var back = await rig.Do("com.demo.oem.analytics", DeviceAction.Restore);
+        Check.Equal(ChangeResultKind.Done, back.Kind, back.Message);
+        Check.True(rig.Server.Transport(rig.TransportId).Device.Packages.Single(p => p.PackageId == "com.demo.oem.analytics").Installed, "put back");
+        Check.Contains("cmd package install-existing --user 0 com.demo.oem.analytics", rig.Server.ChangeCommands[^1]);
+
+        var mine = await rig.Do("com.example.demo.streamplayer", DeviceAction.Remove);
+        Check.Equal(ChangeResultKind.Done, mine.Kind, mine.Message);
+        Check.Contains("Play Store", mine.Message);
+        Check.False(rig.View.Apps.Any(a => a.PackageId == "com.example.demo.streamplayer"), "an uninstalled app of yours is gone from the list");
+        Check.Equal(3, rig.Server.ChangeCommands.Count, "one command each, never repeated");
+        Check.True(rig.Server.ChangeCommands.Take(1).Single().Contains("pm uninstall --user 0 com.demo.oem.analytics", StringComparison.Ordinal), "always for one user");
+
+        var rescan = await rig.Ws.ScanAsync(rig.View.Device.DeviceId, CancellationToken.None);
+        Check.True(rescan.Apps.Single(a => a.PackageId == "com.demo.oem.analytics").State is { Installed: true }, "rescan agrees");
     }
 }

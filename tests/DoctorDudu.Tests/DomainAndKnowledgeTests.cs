@@ -27,7 +27,7 @@ public static class DomainAndKnowledgeTests
     }
 
     [Test("G3")]
-    public static void Changes_are_offered_only_on_identified_live_boxes_and_never_for_protected_unknown_or_remove()
+    public static void Changes_are_offered_only_on_identified_live_boxes_and_never_for_protected_or_unknown_built_in_apps()
     {
         Check.True(BuildCapabilities.DeviceWritesCompiledIn, "writes compiled in");
         var catalogue = Catalogue.LoadEmbeddedSeed();
@@ -42,7 +42,15 @@ public static class DomainAndKnowledgeTests
             Check.False(ActionGate.For(action, optional, state, ChangeTarget.LiveWithoutIdentity).Available, "tier C " + action);
             Check.True(demo.Reason.Length > 20, "reason given");
         }
-        Check.False(ActionGate.For(DeviceAction.Remove, optional, state, ChangeTarget.Live).Available, "remove never");
+        Check.True(ActionGate.For(DeviceAction.Remove, optional, state, ChangeTarget.Live).Available, "an optional built-in app can be removed");
+        Check.False(ActionGate.For(DeviceAction.Remove, catalogue.Find("com.android.systemui"), state, ChangeTarget.Live).Available, "never a protected one");
+        Check.False(ActionGate.For(DeviceAction.Remove, null, state, ChangeTarget.Live).Available, "never an unknown built-in app");
+        var mine = state with { IsSystem = false };
+        Check.True(ActionGate.For(DeviceAction.Remove, null, mine, ChangeTarget.Live).Available, "an app you installed can be uninstalled");
+        var removed = state with { Installed = false };
+        Check.True(ActionGate.For(DeviceAction.Restore, null, removed, ChangeTarget.Live).Available, "a removed built-in app can be put back");
+        Check.False(ActionGate.For(DeviceAction.Restore, null, mine with { Installed = false }, ChangeTarget.Live).Available, "not an app you installed");
+        Check.False(ActionGate.For(DeviceAction.Disable, optional, removed, ChangeTarget.Live).Available, "nothing to switch off once removed");
         Check.True(ActionGate.For(DeviceAction.Disable, optional, state, ChangeTarget.Live).Available, "optional can be switched off");
         Check.False(ActionGate.For(DeviceAction.Restore, optional, state, ChangeTarget.Live).Available, "nothing to restore");
         Check.True(ActionGate.For(DeviceAction.Restore, optional, off, ChangeTarget.Live).Available, "restore what was switched off");

@@ -14,6 +14,10 @@ public enum ChangeVerb
     SwitchOnEnabled,
     /// <summary>3 -> 0.</summary>
     SwitchOnDefault,
+    /// <summary>Remove for this user (built-in: put-back possible; your own app: uninstalled).</summary>
+    Remove,
+    /// <summary>Put a removed built-in app back for this user.</summary>
+    PutBack,
 }
 
 /// <summary>What the guarded command reported. Interpreted by the sender, which knows the wire format.</summary>
@@ -72,29 +76,47 @@ public sealed partial class Workspace
         if (!gate.Available) return new(ChangeResultKind.Blocked, gate.Reason, fresh);
 
         var from = row.State.EnabledState;
-        var to = action == DeviceAction.Disable
-            ? EnabledState.DisabledUser
-            : _store.StateBeforeSwitchOff(view.Device.DeviceId, UserId, packageId) ?? EnabledState.Default;
-        if (TransitionPolicy.Evaluate(from, to) != TransitionVerdict.Allowed)
-            return new(ChangeResultKind.Blocked, "This change is not one Doctor Dudu allows.", fresh);
-        var verb = to switch
-        {
-            EnabledState.DisabledUser => ChangeVerb.SwitchOff,
-            EnabledState.Enabled => ChangeVerb.SwitchOnEnabled,
-            _ => ChangeVerb.SwitchOnDefault,
-        };
-
         var label = entry?.Label ?? packageId;
-        var doing = action == DeviceAction.Disable ? "switch off" : "switch back on";
+        ChangeVerb verb;
+        ChangeKind kind;
+        EnabledState to;
+        string requested;
+        if (action == DeviceAction.Remove)
+        {
+            (verb, kind, to) = (ChangeVerb.Remove, ChangeKind.Remove, from);
+            requested = $"Requested: remove {label} ({packageId}){(row.State.IsSystem ? "" : ", an app you installed")}";
+        }
+        else if (action == DeviceAction.Restore && !row.State.Installed)
+        {
+            (verb, kind, to) = (ChangeVerb.PutBack, ChangeKind.PutBack, from);
+            requested = $"Requested: put back {label} ({packageId})";
+        }
+        else
+        {
+            to = action == DeviceAction.Disable
+                ? EnabledState.DisabledUser
+                : _store.StateBeforeSwitchOff(view.Device.DeviceId, UserId, packageId) ?? EnabledState.Default;
+            if (TransitionPolicy.Evaluate(from, to) != TransitionVerdict.Allowed)
+                return new(ChangeResultKind.Blocked, "This change is not one Doctor Dudu allows.", fresh);
+            verb = to switch
+            {
+                EnabledState.DisabledUser => ChangeVerb.SwitchOff,
+                EnabledState.Enabled => ChangeVerb.SwitchOnEnabled,
+                _ => ChangeVerb.SwitchOnDefault,
+            };
+            kind = ChangeKind.State;
+            requested = $"Requested: {(action == DeviceAction.Disable ? "switch off" : "switch back on")} {label} ({packageId})";
+        }
+
         var nonce = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(12));
-        _store.RecordChangeIntent(nonce, view.Device.DeviceId, UserId, packageId, from, to, $"Requested: {doing} {label} ({packageId})");
+        _store.RecordChangeIntent(nonce, view.Device.DeviceId, UserId, packageId, from, to, requested, kind);
 
         var sent = await _changes.SendAsync(source, packageId, verb, fingerprint!, ct).ConfigureAwait(false);
         switch (sent.Verdict)
         {
             case SendVerdict.RefusedByBox:
                 _store.RecordChangeOutcome(nonce, ChangeOutcomeKind.NotMade, from, $"Not changed: the box's own check refused ({sent.Detail}).");
-                return new(ChangeResultKind.NotMade, $"Nothing changed: the box did not match the one Doctor Dudu read. Rescan and try again.", fresh);
+                return new(ChangeResultKind.NotMade, "Nothing changed: the box did not match the one Doctor Dudu read. Rescan and try again.", fresh);
             case SendVerdict.NotSent:
                 _store.RecordChangeOutcome(nonce, ChangeOutcomeKind.NotMade, from, $"Not sent: {sent.Detail}");
                 return new(ChangeResultKind.NotMade, $"Nothing changed: {sent.Detail}", fresh);
@@ -102,25 +124,42 @@ public sealed partial class Workspace
 
         // Applied or uncertain: read back. A read is never a retry of the change.
         var after = await inspector.ReadPackageAsync(packageId, UserId, ct).ConfigureAwait(false);
-        var final = UpdateRow(view, after);
-        var now = after.Status == ObservationStatus.Observed ? after.State?.EnabledState : null;
-        if (now == to)
+        var goneEntirely = after.Status == ObservationStatus.Absent; // an app you installed, uninstalled
+        var final = goneEntirely ? RemoveRow(view, packageId) : UpdateRow(view, after);
+        var observed = after.Status == ObservationStatus.Observed ? after.State : null;
+        bool? reached = kind switch
         {
-            var msg = action == DeviceAction.Disable
-                ? $"Switched off: {label}. Confirmed by reading it back."
-                : $"Switched back on: {label} ({EnabledStateText.Describe(to).ToLowerInvariant()}). Confirmed by reading it back.";
-            _store.RecordChangeOutcome(nonce, ChangeOutcomeKind.Done, now, msg);
+            ChangeKind.Remove => goneEntirely || observed is { Installed: false } ? true : observed is { Installed: true } ? false : null,
+            ChangeKind.PutBack => observed is { Installed: true } ? true : observed is { Installed: false } ? false : null,
+            _ => observed is null ? null : observed.EnabledState == to ? true : observed.EnabledState == from ? false : null,
+        };
+        if (reached == true)
+        {
+            var msg = kind switch
+            {
+                ChangeKind.Remove => row.State.IsSystem
+                    ? $"Removed: {label}. Doctor Dudu can put it back (fresh) from the Removed filter."
+                    : $"Uninstalled: {label}. Reinstall it from the Play Store if you want it back.",
+                ChangeKind.PutBack => $"Put back: {label}. Confirmed by reading it back.",
+                _ => action == DeviceAction.Disable
+                    ? $"Switched off: {label}. Confirmed by reading it back."
+                    : $"Switched back on: {label} ({EnabledStateText.Describe(to).ToLowerInvariant()}). Confirmed by reading it back.",
+            };
+            _store.RecordChangeOutcome(nonce, ChangeOutcomeKind.Done, observed?.EnabledState, msg);
             return new(ChangeResultKind.Done, msg, final);
         }
-        if (now == from && sent.Verdict == SendVerdict.Uncertain)
+        if (reached == false && sent.Verdict == SendVerdict.Uncertain)
         {
-            _store.RecordChangeOutcome(nonce, ChangeOutcomeKind.NotMade, now, $"Not changed ({sent.Detail}). Confirmed by reading it back.");
+            _store.RecordChangeOutcome(nonce, ChangeOutcomeKind.NotMade, observed?.EnabledState, $"Not changed ({sent.Detail}). Confirmed by reading it back.");
             return new(ChangeResultKind.NotMade, $"Nothing changed ({sent.Detail}).", final);
         }
         var unknown = $"UNKNOWN: Doctor Dudu could not confirm whether {label} changed ({sent.Detail}). It will not retry. Rescan to see its state.";
-        _store.RecordChangeOutcome(nonce, ChangeOutcomeKind.Unknown, now, unknown);
+        _store.RecordChangeOutcome(nonce, ChangeOutcomeKind.Unknown, observed?.EnabledState, unknown);
         return new(ChangeResultKind.Unknown, unknown, final);
     }
+
+    private DeviceView RemoveRow(DeviceView view, string packageId) =>
+        Build(view.Device, view.Snapshot with { Packages = view.Snapshot.Packages.Where(r => r.PackageId != packageId).ToList() });
 
     private DeviceView UpdateRow(DeviceView view, PackageRow row)
     {

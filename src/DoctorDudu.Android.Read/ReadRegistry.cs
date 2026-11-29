@@ -6,7 +6,7 @@ namespace DoctorDudu.Android.Read;
 
 public sealed class ReadDeniedException(string message) : Exception(message);
 
-public enum PackageListKind { All, System, ThirdParty, Disabled }
+public enum PackageListKind { All, System, ThirdParty, Disabled, IncludingRemoved }
 
 public enum SettingsNamespace { Global, System }
 
@@ -133,6 +133,7 @@ public static class ReadRegistry
         PackageListKind.System => " -s",
         PackageListKind.ThirdParty => " -3",
         PackageListKind.Disabled => " -d",
+        PackageListKind.IncludingRemoved => " -u",
         _ => throw new ReadDeniedException("Unknown list kind."),
     };
     private static string Ns(SettingsNamespace n) => n == SettingsNamespace.Global ? "global" : "system";
@@ -142,7 +143,7 @@ public static class ReadRegistry
 
     private static bool TryKind(string f, out PackageListKind k)
     {
-        k = f switch { "-s" => PackageListKind.System, "-3" => PackageListKind.ThirdParty, "-d" => PackageListKind.Disabled, _ => (PackageListKind)(-1) };
+        k = f switch { "-s" => PackageListKind.System, "-3" => PackageListKind.ThirdParty, "-d" => PackageListKind.Disabled, "-u" => PackageListKind.IncludingRemoved, _ => (PackageListKind)(-1) };
         return Enum.IsDefined(k);
     }
 

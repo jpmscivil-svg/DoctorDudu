@@ -218,7 +218,7 @@ public sealed class FakeAdbServer
     private ReadOutput ApplyGuardedChange(FakeTransport transport, string text)
     {
         var m = System.Text.RegularExpressions.Regex.Match(text,
-            @"salt=(?<salt>[0-9a-f]{64})\|.*\$\{d%% \*\}"" = ""(?<digest>[0-9a-f]{64})"" \] && \[ ""\$\(getprop ro\.build\.fingerprint\)"" = ""(?<fp>[^""]+)"" \]; then pm (?<verb>[a-z-]+) --user (?<u>\d+) (?<pkg>[A-Za-z0-9_.]+);");
+            @"salt=(?<salt>[0-9a-f]{64})\|.*\$\{d%% \*\}"" = ""(?<digest>[0-9a-f]{64})"" \] && \[ ""\$\(getprop ro\.build\.fingerprint\)"" = ""(?<fp>[^""]+)"" \]; then (?:pm |cmd package )(?<verb>[a-z-]+) --user (?<u>\d+) (?<pkg>[A-Za-z0-9_.]+);");
         if (!m.Success) return new ReadOutput(ShellOutcome.Exited, "", "sh: syntax error\n", 2, null);
         lock (_gate)
         {
@@ -228,6 +228,24 @@ public sealed class FakeAdbServer
             if (digest != m.Groups["digest"].Value || d.Fingerprint != m.Groups["fp"].Value)
                 return new ReadOutput(ShellOutcome.Exited, "DD_GUARD_MISMATCH\n", "", 3, null);
             var pkg = m.Groups["pkg"].Value;
+            var target = d.Packages.FirstOrDefault(p => p.PackageId == pkg);
+            switch (m.Groups["verb"].Value)
+            {
+                case "uninstall":
+                    if (target is null || !target.Installed) return new ReadOutput(ShellOutcome.Exited, "Failure [not installed for 0]\n", "", 1, null);
+                    transport.Device = d with
+                    {
+                        // A built-in app stays on the system image (installed=false); an app you installed is gone.
+                        Packages = target.IsSystem
+                            ? d.Packages.Select(p => p.PackageId == pkg ? p with { Installed = false } : p).ToList()
+                            : d.Packages.Where(p => p.PackageId != pkg).ToList(),
+                    };
+                    return new ReadOutput(ShellOutcome.Exited, "Success\n", "", 0, null);
+                case "install-existing":
+                    if (target is null || !target.IsSystem) return new ReadOutput(ShellOutcome.Exited, $"android.content.pm.PackageManager$NameNotFoundException: Package {pkg} doesn't exist\n", "", 1, null);
+                    transport.Device = d with { Packages = d.Packages.Select(p => p.PackageId == pkg ? p with { Installed = true, State = EnabledState.Default } : p).ToList() };
+                    return new ReadOutput(ShellOutcome.Exited, $"Package {pkg} installed for user: 0\n", "", 0, null);
+            }
             var (state, word) = m.Groups["verb"].Value switch
             {
                 "disable-user" => (EnabledState.DisabledUser, "disabled-user"),

@@ -104,7 +104,7 @@ public static class ArchitectureTests
                     foreach (var bad in ForbiddenLiterals.Where(b => a != Write || !WriteOnlyLiterals.Contains(b)))
                         Check.False(s.Contains(bad, StringComparison.Ordinal), $"{a.GetName().Name} contains \"{bad}\" in \"{(s.Length > 60 ? s[..60] : s)}\"");
                     if (a == Write)
-                        foreach (var never in new[] { "uninstall", "clear", "disable-until-used", "suspend", "hide", "pm disable ", "install", "settings put", "reboot" })
+                        foreach (var never in new[] { "clear", "disable-until-used", "suspend", "hide", "pm disable ", "pm install ", "install-create", "install-write", "--user all", " -k ", "settings put", "reboot" })
                             Check.False(s.Contains(never, StringComparison.Ordinal), $"write module contains \"{never}\"");
                     handle = md.GetNextHandle(handle);
                 }

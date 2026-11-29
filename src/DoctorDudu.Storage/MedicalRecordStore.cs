@@ -27,7 +27,9 @@ public enum ChangeOutcomeKind
     Unknown,
 }
 
-public sealed record PendingChange(string Nonce, Guid DeviceId, int UserId, string PackageId, EnabledState From, EnabledState To, DateTimeOffset RequestedAt);
+public enum ChangeKind { State, Remove, PutBack }
+
+public sealed record PendingChange(string Nonce, Guid DeviceId, int UserId, string PackageId, EnabledState From, EnabledState To, DateTimeOffset RequestedAt, ChangeKind Kind = ChangeKind.State);
 
 public sealed record RecordEvent(long Sequence, Guid DeviceId, DateTimeOffset At, RecordEventKind Kind, string Summary, string? Detail);
 
@@ -40,7 +42,7 @@ public sealed record StoredDecision(Guid DeviceId, int UserId, string PackageId,
 /// </summary>
 public sealed class MedicalRecordStore : IDisposable
 {
-    public const int SchemaVersion = 3;
+    public const int SchemaVersion = 4;
 
     private readonly SqliteDatabase _db;
     private readonly TimeProvider _clock;
@@ -146,6 +148,13 @@ public sealed class MedicalRecordStore : IDisposable
                         payload TEXT NOT NULL,
                         PRIMARY KEY (device_id, user_id, package_id));
                     """);
+                _db.Execute("INSERT INTO schema_version (version) VALUES (3);");
+                current = 3;
+            }
+            if (current == 3)
+            {
+                // v4: what kind of change an intent is: an enabled-state change, a removal, or putting a removed app back.
+                _db.Execute("ALTER TABLE change_intents ADD COLUMN action TEXT NOT NULL DEFAULT 'State';");
                 _db.Execute("INSERT INTO schema_version (version) VALUES (?);", SchemaVersion);
             }
             else if (current != SchemaVersion)
@@ -247,13 +256,14 @@ public sealed class MedicalRecordStore : IDisposable
     }
 
     /// <summary>Records the intent of a change and syncs it to disk before the caller sends anything (WAL + synchronous FULL).</summary>
-    public void RecordChangeIntent(string nonce, Guid deviceId, int userId, string packageId, EnabledState from, EnabledState to, string summary)
+    public void RecordChangeIntent(string nonce, Guid deviceId, int userId, string packageId, EnabledState from, EnabledState to, string summary,
+        ChangeKind kind = ChangeKind.State)
     {
         PackageId.Require(packageId);
         _db.InTransaction(() =>
         {
-            _db.Execute("INSERT INTO change_intents VALUES (?, ?, ?, ?, ?, ?, ?);",
-                nonce, deviceId.ToString("D"), userId, packageId, (int)from, (int)to, Now());
+            _db.Execute("INSERT INTO change_intents (nonce, device_id, user_id, package_id, from_state, to_state, requested_at, action) VALUES (?, ?, ?, ?, ?, ?, ?, ?);",
+                nonce, deviceId.ToString("D"), userId, packageId, (int)from, (int)to, Now(), kind.ToString());
             Append(deviceId, RecordEventKind.ChangeRequested, summary, nonce);
             return 0;
         });
@@ -279,11 +289,12 @@ public sealed class MedicalRecordStore : IDisposable
     /// <summary>Changes whose outcome was never recorded (e.g. the app closed mid-change). Resolved by the next read.</summary>
     public IReadOnlyList<PendingChange> PendingChanges(Guid deviceId) =>
         _db.Query("""
-                SELECT i.nonce, i.user_id, i.package_id, i.from_state, i.to_state, i.requested_at FROM change_intents i
+                SELECT i.nonce, i.user_id, i.package_id, i.from_state, i.to_state, i.requested_at, i.action FROM change_intents i
                 LEFT JOIN change_outcomes o ON o.nonce = i.nonce WHERE i.device_id = ? AND o.nonce IS NULL ORDER BY i.requested_at;
                 """, deviceId.ToString("D"))
             .Select(r => new PendingChange((string)r[0]!, deviceId, (int)(long)r[1]!, (string)r[2]!, (EnabledState)(long)r[3]!, (EnabledState)(long)r[4]!,
-                DateTimeOffset.Parse((string)r[5]!, CultureInfo.InvariantCulture)))
+                DateTimeOffset.Parse((string)r[5]!, CultureInfo.InvariantCulture),
+                Enum.TryParse<ChangeKind>((string)r[6]!, out var k) ? k : ChangeKind.State))
             .ToList();
 
     /// <summary>The state an app had before Doctor Dudu last switched it off (confirmed changes only), so Restore can put it back exactly.</summary>
@@ -291,7 +302,7 @@ public sealed class MedicalRecordStore : IDisposable
     {
         var v = _db.Scalar("""
             SELECT i.from_state FROM change_intents i JOIN change_outcomes o ON o.nonce = i.nonce
-            WHERE i.device_id = ? AND i.user_id = ? AND i.package_id = ? AND i.to_state = ? AND o.outcome = 'Done'
+            WHERE i.device_id = ? AND i.user_id = ? AND i.package_id = ? AND i.to_state = ? AND i.action = 'State' AND o.outcome = 'Done'
             ORDER BY i.requested_at DESC LIMIT 1;
             """, deviceId.ToString("D"), userId, packageId, (int)EnabledState.DisabledUser);
         return v is long l ? (EnabledState)l : null;
