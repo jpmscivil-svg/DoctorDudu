@@ -40,7 +40,7 @@ public sealed record StoredDecision(Guid DeviceId, int UserId, string PackageId,
 /// </summary>
 public sealed class MedicalRecordStore : IDisposable
 {
-    public const int SchemaVersion = 2;
+    public const int SchemaVersion = 3;
 
     private readonly SqliteDatabase _db;
     private readonly TimeProvider _clock;
@@ -131,6 +131,21 @@ public sealed class MedicalRecordStore : IDisposable
                     _db.Execute($"CREATE TRIGGER {t}_no_update BEFORE UPDATE ON {t} BEGIN SELECT RAISE(ABORT, 'change history is append-only'); END;");
                     _db.Execute($"CREATE TRIGGER {t}_no_delete BEFORE DELETE ON {t} BEGIN SELECT RAISE(ABORT, 'change history is append-only'); END;");
                 }
+                _db.Execute("INSERT INTO schema_version (version) VALUES (2);");
+                current = 2;
+            }
+            if (current == 2)
+            {
+                // v3: the latest online research per app (public quotes only; replaced on each look-up).
+                _db.Execute("""
+                    CREATE TABLE research (
+                        device_id TEXT NOT NULL REFERENCES devices(device_id),
+                        user_id INTEGER NOT NULL,
+                        package_id TEXT NOT NULL,
+                        researched_at TEXT NOT NULL,
+                        payload TEXT NOT NULL,
+                        PRIMARY KEY (device_id, user_id, package_id));
+                    """);
                 _db.Execute("INSERT INTO schema_version (version) VALUES (?);", SchemaVersion);
             }
             else if (current != SchemaVersion)
@@ -281,6 +296,20 @@ public sealed class MedicalRecordStore : IDisposable
             """, deviceId.ToString("D"), userId, packageId, (int)EnabledState.DisabledUser);
         return v is long l ? (EnabledState)l : null;
     }
+
+    /// <summary>Keeps the latest research for one app (public quotes and source outcomes, as JSON).</summary>
+    public void SaveResearch(Guid deviceId, int userId, string packageId, DateTimeOffset at, string payload)
+    {
+        PackageId.Require(packageId);
+        _db.Execute("""
+            INSERT INTO research VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT(device_id, user_id, package_id) DO UPDATE SET researched_at = excluded.researched_at, payload = excluded.payload;
+            """, deviceId.ToString("D"), userId, packageId, at.ToString("O", CultureInfo.InvariantCulture), payload);
+    }
+
+    public IReadOnlyDictionary<string, string> LoadResearch(Guid deviceId, int userId) =>
+        _db.Query("SELECT package_id, payload FROM research WHERE device_id = ? AND user_id = ?;", deviceId.ToString("D"), userId)
+            .ToDictionary(r => (string)r[0]!, r => (string)r[1]!, StringComparer.Ordinal);
 
     public void BackupTo(string path) => _db.BackupTo(path);
 

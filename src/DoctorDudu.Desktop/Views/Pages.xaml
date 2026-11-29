@@ -12,8 +12,22 @@
       </Grid.ColumnDefinitions>
 
       <DockPanel>
-        <TextBox DockPanel.Dock="Top" Style="{StaticResource SearchBox}" Tag="Search by name or package id"
-                 Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="Search apps" />
+        <Grid DockPanel.Dock="Top">
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="*" />
+            <ColumnDefinition Width="Auto" />
+          </Grid.ColumnDefinitions>
+          <TextBox Style="{StaticResource SearchBox}" Tag="Search by name or package id"
+                   Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="Search apps" />
+          <Button Grid.Column="1" Command="{Binding InvestigateAllCommand}" Style="{StaticResource PrimaryButton}" Margin="12,0,0,0"
+                  AutomationProperties.Name="Look up every app still marked investigate"
+                  ToolTip="Looks up every app still marked Investigate in the reviewed sources and updates its suggestion. Nothing on the box is changed.">
+            <StackPanel Orientation="Horizontal">
+              <TextBlock Text="&#xE721;" Style="{StaticResource Icon}" FontSize="13" Foreground="{StaticResource OnAccentBrush}" Margin="0,0,8,0" />
+              <TextBlock Text="{Binding InvestigateAllText}" VerticalAlignment="Center" />
+            </StackPanel>
+          </Button>
+        </Grid>
         <ListBox DockPanel.Dock="Top" Margin="0,12,0,6" ItemsSource="{Binding Filters}" SelectedItem="{Binding SelectedFilter}"
                  Style="{StaticResource PlainList}" ItemContainerStyle="{StaticResource ChipItem}" AutomationProperties.Name="Filters">
           <ListBox.ItemsPanel>
@@ -98,6 +112,26 @@
                 </ItemsControl.ItemTemplate>
               </ItemsControl>
               <TextBlock Text="{Binding EvidenceScope}" Style="{StaticResource Caption}" Margin="0,6,0,0" />
+
+              <Border Visibility="{Binding HasResearch, Converter={StaticResource Visible}}" Background="{StaticResource InfoSoftBrush}" CornerRadius="10" Padding="14,12" Margin="0,12,0,0">
+                <StackPanel>
+                  <TextBlock Text="FROM RESEARCH" Style="{StaticResource Caption}" Foreground="{StaticResource InfoBrush}" FontWeight="SemiBold" />
+                  <TextBlock Text="{Binding ResearchHeadline}" Style="{StaticResource H3}" Margin="0,4,0,0" />
+                  <ItemsControl ItemsSource="{Binding ResearchQuotes}" Margin="0,6,0,0">
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate>
+                        <StackPanel Margin="0,4,0,4">
+                          <TextBlock Text="{Binding Quote}" Style="{StaticResource Body}" FontSize="13" FontStyle="Italic" />
+                          <TextBlock Text="{Binding Source}" Style="{StaticResource Caption}" Margin="0,2,0,0" />
+                          <TextBlock Text="{Binding Context}" Style="{StaticResource Caption}" />
+                        </StackPanel>
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                  <TextBlock Text="{Binding ResearchSources}" Style="{StaticResource Caption}" Margin="0,6,0,0" />
+                  <TextBlock Text="{Binding ResearchWhen}" Style="{StaticResource Caption}" Margin="0,2,0,0" />
+                </StackPanel>
+              </Border>
 
               <TextBlock Text="EVIDENCE" Style="{StaticResource SectionLabel}" />
               <ItemsControl ItemsSource="{Binding Evidence}">

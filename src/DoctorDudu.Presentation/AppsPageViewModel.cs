@@ -39,6 +39,14 @@ public sealed class AppDetailViewModel : ObservableObject
     public IReadOnlyList<string> Reasons => Item.Recommendation.Reasons;
     public string EvidenceScope => EvidenceScopeText.Describe(Item.Recommendation.BestEvidenceScope);
 
+    // ---- From research (online look-up) ----
+    public bool HasResearch => Item.Research is not null;
+    public string ResearchHeadline => Item.Research?.Headline ?? "";
+    public string ResearchWhen => Item.Research is { } r ? $"Looked up {r.At.ToLocalTime():d MMM yyyy, HH:mm} · quotes are not checked by Doctor Dudu" : "";
+    public IReadOnlyList<WebFindingRow> ResearchQuotes => Item.Research?.Findings.Take(4)
+        .Select(f => new WebFindingRow(f.Source, f.Context, f.Quote, f.Url, f.Licence)).ToList() ?? [];
+    public string ResearchSources => Item.Research is { } r ? string.Join(" · ", r.Sources.Select(s => $"{s.Source}: {s.Outcome}")) : "";
+
     public string StateLine => Item.State is { } s
         ? $"{EnabledStateText.Describe(s.EnabledState)} · {(s.IsSystem ? "system package" : "installed by you")} · version {s.VersionName ?? "?"}"
         : $"{ObservationStatusText.Describe(Item.Status)}{(Item.StatusProblem is null ? "" : " - " + Item.StatusProblem)}";
@@ -76,6 +84,11 @@ public sealed class AppsPageViewModel : PageViewModel
     private readonly Action<AppRowViewModel, OwnerDecision> _decide;
     private readonly Action<AppRowViewModel> _investigate;
     private readonly Action<AppRowViewModel, DeviceAction> _change;
+
+    /// <summary>Set by the main view model: looks up every app still marked Investigate.</summary>
+    public RelayCommand? InvestigateAllCommand { get; set; }
+    public int InvestigateCount => _all.Count(r => r.Item.Recommendation.Suggestion == SuggestedDecision.Investigate && r.Item.Status == ObservationStatus.Observed);
+    public string InvestigateAllText => $"Investigate all ({InvestigateCount})";
 
     public AppsPageViewModel(Action<AppRowViewModel, OwnerDecision> decide, Action<AppRowViewModel> investigate, Action<AppRowViewModel, DeviceAction>? change = null)
     {
@@ -135,6 +148,8 @@ public sealed class AppsPageViewModel : PageViewModel
         _all.Clear();
         _all.AddRange(view.Apps.Select(a => new AppRowViewModel(a)).OrderBy(r => r.HasLabel ? 0 : 1).ThenBy(r => r.DisplayName, StringComparer.OrdinalIgnoreCase));
         foreach (var f in Filters) f.Count = _all.Count(r => Passes(r, f.Filter));
+        OnPropertyChanged(nameof(InvestigateCount));
+        OnPropertyChanged(nameof(InvestigateAllText));
         ApplyFilter();
         SelectedRow = keepSelection is null ? null : Rows.FirstOrDefault(r => r.PackageId == keepSelection) ?? _all.FirstOrDefault(r => r.PackageId == keepSelection);
     }

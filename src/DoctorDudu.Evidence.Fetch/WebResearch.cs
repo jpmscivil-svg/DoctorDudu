@@ -5,8 +5,24 @@ using System.Text.RegularExpressions;
 
 namespace DoctorDudu.Evidence.Fetch;
 
+/// <summary>What a finding says about switching the app off, read from the source's own structure (not guessed from prose).</summary>
+public enum ResearchSignal
+{
+    None,
+    /// <summary>The source lists it as protected or says to leave it alone.</summary>
+    Protected,
+    /// <summary>Switched off on boxes of this model in a tested list.</summary>
+    SwitchedOffOnThisModel,
+    /// <summary>Kept or listed as a personal choice on this model: switching it off loses a feature.</summary>
+    PersonalChoiceOnThisModel,
+    /// <summary>A general catalogue rates switching it off as low risk.</summary>
+    LowRisk,
+    MediumRisk,
+    HighRisk,
+}
+
 /// <summary>One short quote from a reviewed public source, exactly as it appears there.</summary>
-public sealed record ResearchFinding(string Source, string Licence, string Url, string Quote, string Context);
+public sealed record ResearchFinding(string Source, string Licence, string Url, string Quote, string Context, ResearchSignal Signal = ResearchSignal.None, bool SameModel = false);
 
 /// <summary>What happened with one source: found something, nothing about this app, not listed, or not reached.</summary>
 public sealed record ResearchSourceResult(string Source, string Url, string Outcome);
@@ -42,7 +58,9 @@ public static partial class WebResearch
         return urls;
     }
 
-    public static async Task<ResearchReport> RunAsync(IEvidenceFetcher fetcher, string packageId, string? model, TimeProvider clock, CancellationToken ct)
+    /// <summary>Looks one app up. Pass the same cache across a bulk run so shared files are fetched once.</summary>
+    public static async Task<ResearchReport> RunAsync(IEvidenceFetcher fetcher, string packageId, string? model, TimeProvider clock, CancellationToken ct,
+        Dictionary<string, FetchResult>? cache = null)
     {
         ArgumentNullException.ThrowIfNull(fetcher);
         if (!ValidPackage(packageId)) throw new ArgumentException("Invalid app id.", nameof(packageId));
@@ -57,7 +75,14 @@ public static partial class WebResearch
                 _ when url.StartsWith(CytBase, StringComparison.Ordinal) => ("CleanYourTV (" + url[(url.LastIndexOf('/') + 1)..] + ")", "MIT"),
                 _ => ("Google Play listing", "Publisher's own text, quoted"),
             };
-            var result = await fetcher.FetchAsync(url, ct).ConfigureAwait(false);
+            FetchResult result;
+            var shared = !url.StartsWith("https://play.google.com/", StringComparison.Ordinal);
+            if (shared && cache is not null && cache.TryGetValue(url, out var cached)) result = cached;
+            else
+            {
+                result = await fetcher.FetchAsync(url, ct).ConfigureAwait(false);
+                if (shared && cache is not null && result is FetchResult.Retrieved) cache[url] = result;
+            }
             switch (result)
             {
                 case FetchResult.Retrieved r:
@@ -65,12 +90,12 @@ public static partial class WebResearch
                     var isPlay = url.StartsWith("https://play.google.com/", StringComparison.Ordinal);
                     var haystack = Normalise(isPlay ? WebUtility.HtmlDecode(r.Document.Text) : r.Document.Text);
                     var found = (url == TvSlimUrl ? FromTvSlim(r.Document.Text, packageId)
-                        : url.StartsWith(CytBase, StringComparison.Ordinal) ? FromText(r.Document.Text, packageId)
+                        : url.StartsWith(CytBase, StringComparison.Ordinal) ? FromText(r.Document.Text, packageId, url.EndsWith(".txt", StringComparison.Ordinal))
                         : FromPlay(r.Document.Text))
                         // JSON fields are exact by construction (parsed values); text and HTML are checked against the page.
                         .Where(f => f.Quote.Length >= 8 && (url == TvSlimUrl || haystack.Contains(Normalise(f.Quote), StringComparison.Ordinal)))
                         .Take(MaxFindingsPerSource)
-                        .Select(f => new ResearchFinding(name, licence, url, Trim(f.Quote), f.Context))
+                        .Select(f => new ResearchFinding(name, licence, url, Trim(f.Quote), f.Context, f.Signal, f.SameModel))
                         .ToList();
                     findings.AddRange(found);
                     sources.Add(new(name, url, found.Count == 0 ? "Nothing about this app" : $"{found.Count} mention{(found.Count == 1 ? "" : "s")}"));
@@ -93,7 +118,7 @@ public static partial class WebResearch
     }
 
     // ---- TV Slim: structured entry for this app ----
-    private static IEnumerable<(string Quote, string Context)> FromTvSlim(string json, string packageId)
+    private static IEnumerable<(string Quote, string Context, ResearchSignal Signal, bool SameModel)> FromTvSlim(string json, string packageId)
     {
         JsonDocument doc;
         try { doc = JsonDocument.Parse(json); } catch (JsonException) { yield break; }
@@ -103,37 +128,72 @@ public static partial class WebResearch
                 foreach (var e in entries.EnumerateArray())
                 {
                     if (Str(e, "paquet") != packageId) continue;
-                    if (Str(e, "description") is { Length: > 0 } d) yield return (d, "What it is");
-                    if (Str(e, "effetDeBord") is { Length: > 0 } fx) yield return (fx, "Side effects reported");
+                    var signal = Str(e, "risque") switch
+                    {
+                        "aucun" or "faible" => ResearchSignal.LowRisk,
+                        "moyen" => ResearchSignal.MediumRisk,
+                        "eleve" => ResearchSignal.HighRisk,
+                        _ => ResearchSignal.None,
+                    };
+                    var risk = Str(e, "risque") switch { "aucun" => "none", "faible" => "low", "moyen" => "medium", "eleve" => "high", var r => r ?? "not rated" };
+                    if (Str(e, "description") is { Length: > 0 } d) yield return (d, $"What it is (risk of switching off: {risk})", signal, false);
+                    if (Str(e, "effetDeBord") is { Length: > 0 } fx) yield return (fx, "Side effects reported", ResearchSignal.None, false);
                 }
             if (doc.RootElement.TryGetProperty("proteges", out var prot) && prot.ValueKind == JsonValueKind.Array)
                 foreach (var p in prot.EnumerateArray())
-                    if (Str(p, "paquet") == packageId && Str(p, "raison") is { Length: > 0 } why) yield return (why, "Listed as protected");
+                    if (Str(p, "paquet") == packageId && Str(p, "raison") is { Length: > 0 } why) yield return (why, "Listed as protected", ResearchSignal.Protected, false);
         }
     }
 
     // ---- CleanYourTV: lines that mention the exact app id, with the section they are in ----
-    private static IEnumerable<(string Quote, string Context)> FromText(string text, string packageId)
+    /// <summary>
+    /// CleanYourTV files for this model. In a tested list (debloat.txt) an active line means "switched off on these boxes",
+    /// except under a "Personal choice" section or the launcher-replacement section; a commented line under "Already disabled"
+    /// also means switched off; a "Leave alone" note means protected. Device notes (.md) give context only.
+    /// </summary>
+    private static IEnumerable<(string Quote, string Context, ResearchSignal Signal, bool SameModel)> FromText(string text, string packageId, bool testedList)
     {
-        var token = new Regex(@"(?<![A-Za-z0-9_.])" + Regex.Escape(packageId) + @"(?![A-Za-z0-9_])", RegexOptions.CultureInvariant);
+        // Whole id only: "com.google.android.tv" must not match "com.google.android.tv.bugreportsender".
+        var token = new Regex(@"(?<![A-Za-z0-9_.])" + Regex.Escape(packageId) + @"(?![A-Za-z0-9_]|\.[A-Za-z0-9_])", RegexOptions.CultureInvariant);
         string section = "";
+        var previousBlank = true;
+        var inLeaveAlone = false;
         foreach (var raw in text.Replace("\r", "", StringComparison.Ordinal).Split('\n'))
         {
             var line = raw.Trim();
-            if (line.StartsWith("# ", StringComparison.Ordinal) && !line.Contains(packageId, StringComparison.Ordinal)) section = line.TrimStart('#', ' ');
-            if (line.StartsWith("## ", StringComparison.Ordinal)) section = line.TrimStart('#', ' ');
-            if (!token.IsMatch(line)) continue;
-            yield return (line.TrimStart('-', '*', ' '), section.Length == 0 ? "Mention" : "Section: " + section);
+            var mentions = token.IsMatch(line);
+            // A "Leave alone:" note can run over several indented comment lines.
+            if (line.Contains("Leave alone", StringComparison.OrdinalIgnoreCase)) inLeaveAlone = true;
+            else if (line.Length == 0 || line.StartsWith("# - ", StringComparison.Ordinal) || !line.StartsWith('#')) inLeaveAlone = false;
+            if (!mentions && line.StartsWith("## ", StringComparison.Ordinal)) section = line.TrimStart('#', ' ');
+            else if (!mentions && previousBlank && line.StartsWith("# ", StringComparison.Ordinal)) section = line.TrimStart('#', ' ');
+            previousBlank = line.Length == 0;
+            if (!mentions) continue;
+
+            var signal = ResearchSignal.None;
+            if (testedList)
+            {
+                var commented = line.StartsWith('#');
+                if (inLeaveAlone) signal = ResearchSignal.Protected;
+                else if (!commented && line.StartsWith(packageId, StringComparison.Ordinal))
+                    signal = section.Contains("Personal choice", StringComparison.OrdinalIgnoreCase) ? ResearchSignal.PersonalChoiceOnThisModel
+                        // Doctor Dudu never replaces the home screen, and a screensaver needs another chosen first.
+                        : section.Contains("Stock", StringComparison.OrdinalIgnoreCase) && section.Contains("launcher", StringComparison.OrdinalIgnoreCase) ? ResearchSignal.Protected
+                        : section.Contains("screensaver", StringComparison.OrdinalIgnoreCase) ? ResearchSignal.PersonalChoiceOnThisModel
+                        : ResearchSignal.SwitchedOffOnThisModel;
+                else if (commented && section.Contains("Already disabled", StringComparison.OrdinalIgnoreCase)) signal = ResearchSignal.SwitchedOffOnThisModel;
+            }
+            yield return (line.TrimStart('-', '*', ' '), section.Length == 0 ? "Mention" : "Section: " + section, signal, true);
         }
     }
 
     // ---- Google Play: the publisher's own title and description ----
-    private static IEnumerable<(string Quote, string Context)> FromPlay(string html)
+    private static IEnumerable<(string Quote, string Context, ResearchSignal Signal, bool SameModel)> FromPlay(string html)
     {
         var title = Meta(html, "og:title", property: true);
         var description = Meta(html, "description", property: false) ?? Meta(html, "og:description", property: true);
-        if (title is { Length: > 0 }) yield return (title, "Listing title");
-        if (description is { Length: > 0 }) yield return (description, "Publisher's description");
+        if (title is { Length: > 0 }) yield return (title, "Listing title", ResearchSignal.None, false);
+        if (description is { Length: > 0 }) yield return (description, "Publisher's description", ResearchSignal.None, false);
     }
 
     private static string? Meta(string html, string name, bool property)

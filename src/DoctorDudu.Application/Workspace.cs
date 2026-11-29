@@ -32,7 +32,8 @@ public sealed record AppItem(
     OwnerDecision Decision,
     IReadOnlyList<ActionAvailability> Actions,
     string DeviceModel,
-    string DeviceBuild);
+    string DeviceBuild,
+    ResearchSummary? Research = null);
 
 public sealed record DeviceView(
     DeviceRecord Device,
@@ -116,15 +117,27 @@ public sealed partial class Workspace : IDisposable
     private DeviceView Build(DeviceRecord record, DeviceSnapshot snap)
     {
         var decisions = _store.GetDecisions(record.DeviceId, UserId);
+        var research = _store.LoadResearch(record.DeviceId, UserId);
         var installed = snap.Packages.Where(p => p.State is { Installed: true }).Select(p => p.PackageId).ToHashSet(StringComparer.Ordinal);
         var apps = snap.Packages.Select(row =>
         {
             var entry = _catalogue.Find(row.PackageId);
             var rec = _recommender.Recommend(row.PackageId, row.State, record.Model, record.Firmware.BuildFingerprint, installed);
+            ResearchSummary? summary = null;
+            if (research.TryGetValue(row.PackageId, out var payload) && ResearchAdvisor.Deserialize(payload) is { } report)
+            {
+                summary = ResearchAdvisor.Conclude(report, entry, row.State);
+                // Research settles an "Investigate" only; it never weakens Keep or the protected list.
+                if (rec.Suggestion == SuggestedDecision.Investigate && summary.Suggestion is { } decided)
+                {
+                    rec = new Recommendation(row.PackageId, decided, summary.Headline + " (from research)", summary.Reasons, summary.Scope);
+                    entry ??= ResearchAdvisor.ProvisionalEntry(row.PackageId, summary, record.Model);
+                }
+            }
             var decision = decisions.TryGetValue(row.PackageId, out var d) ? d.Decision : OwnerDecision.None;
             var actions = Enum.GetValues<DeviceAction>().Select(a => ActionGate.For(a, entry, row.State, TargetFor(record))).ToList();
             return new AppItem(row.PackageId, entry?.Label ?? row.PackageId, row.Status, row.Problem, row.State, entry, rec, decision, actions,
-                record.Model, record.Firmware.BuildFingerprint);
+                record.Model, record.Firmware.BuildFingerprint, summary);
         }).ToList();
 
         var identity = record.Tier switch
@@ -150,9 +163,39 @@ public sealed partial class Workspace : IDisposable
 
     public Task<FetchResult> PreviewFetchAsync(string url, CancellationToken ct) => _fetcher.FetchAsync(url, ct);
 
-    /// <summary>"Look it up": short exact quotes from the reviewed sources. Only the app id leaves the PC. Advice only.</summary>
+    /// <summary>"Look it up": short exact quotes from the reviewed sources. Only the app id leaves the PC.</summary>
     public Task<ResearchReport> ResearchAsync(AppItem item, CancellationToken ct) =>
         WebResearch.RunAsync(_fetcher, item.PackageId, item.DeviceModel, _clock, ct);
+
+    /// <summary>
+    /// "Investigate all": looks up every app whose suggestion is still Investigate, keeps each result, and returns the
+    /// rebuilt view. Shared source files are fetched once per run. Nothing is changed on the box.
+    /// </summary>
+    public async Task<DeviceView> ResearchAllAsync(DeviceView view, IProgress<(int Done, int Total, string PackageId)>? progress, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(view);
+        if (!FetchSettings.Enabled) return view;
+        var targets = view.Apps.Where(a => a.Recommendation.Suggestion == SuggestedDecision.Investigate && a.Status == ObservationStatus.Observed)
+            .Select(a => a.PackageId).ToList();
+        var cache = new Dictionary<string, FetchResult>(StringComparer.Ordinal);
+        for (var i = 0; i < targets.Count; i++)
+        {
+            ct.ThrowIfCancellationRequested();
+            progress?.Report((i, targets.Count, targets[i]));
+            var report = await WebResearch.RunAsync(_fetcher, targets[i], view.Device.Model, _clock, ct, cache).ConfigureAwait(false);
+            _store.SaveResearch(view.Device.DeviceId, UserId, targets[i], report.At, ResearchAdvisor.Serialize(report));
+        }
+        progress?.Report((targets.Count, targets.Count, ""));
+        return Build(view.Device, view.Snapshot);
+    }
+
+    /// <summary>Looks one app up and keeps the result, so its recommendation can update.</summary>
+    public async Task<DeviceView> ResearchOneAsync(DeviceView view, string packageId, CancellationToken ct)
+    {
+        var report = await WebResearch.RunAsync(_fetcher, packageId, view.Device.Model, _clock, ct).ConfigureAwait(false);
+        if (FetchSettings.Enabled) _store.SaveResearch(view.Device.DeviceId, UserId, packageId, report.At, ResearchAdvisor.Serialize(report));
+        return Build(view.Device, view.Snapshot);
+    }
 
     public void Dispose() => _store.Dispose();
 

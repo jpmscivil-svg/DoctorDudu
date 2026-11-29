@@ -45,6 +45,7 @@ public sealed class MainViewModel : ObservableObject
         DevicesPage = new DevicesPageViewModel(this);
         HealthPage = new HealthPageViewModel();
         AppsPage = new AppsPageViewModel(Decide, row => _ = InvestigateAsync(row), (row, action) => _ = ChangeAsync(row, action));
+        AppsPage.InvestigateAllCommand = new RelayCommand(async () => await InvestigateAllAsync());
         SettingsPage = new SettingsPageViewModel();
         InvestigatePage = new InvestigatePageViewModel(workspace);
         RecordPage = new RecordPageViewModel();
@@ -277,6 +278,46 @@ public sealed class MainViewModel : ObservableObject
             _views[view.Device.DeviceId] = result.View;
             Show(result.View, row.PackageId);
             StatusText = result.Message;
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    /// <summary>
+    /// Looks up every app still marked Investigate, then shows each result in place with a new suggestion.
+    /// If online research is off, asks first (only app ids are sent; nothing about the box).
+    /// </summary>
+    public async Task InvestigateAllAsync()
+    {
+        if (_device is null || IsBusy || !_views.TryGetValue(_device.DeviceId, out var view)) return;
+        var count = AppsPage.InvestigateCount;
+        if (count == 0) { StatusText = "Nothing left to investigate."; return; }
+        if (!InvestigatePage.OnlineEnabled)
+        {
+            var ask = new ChangeConfirmation("Switch on online research?",
+                $"Doctor Dudu will look up {count} apps in the reviewed public sources (TV Slim, CleanYourTV for your box model, and Google Play listings).\n\n" +
+                "Only the app ids are sent, to Google Play. Nothing about your box, your network or your app list leaves this PC. Nothing on the box is changed.",
+                false);
+            if (ConfirmChange is null || !ConfirmChange(ask)) { StatusText = "Online research is still off. Nothing was looked up."; return; }
+            InvestigatePage.OnlineEnabled = true;
+        }
+
+        IsBusy = true;
+        var before = view.Apps.Where(a => a.Recommendation.Suggestion == SuggestedDecision.Investigate).Select(a => a.PackageId).ToHashSet();
+        try
+        {
+            var progress = new Progress<(int Done, int Total, string PackageId)>(p =>
+                StatusText = p.Done < p.Total ? $"Looking up {p.Done + 1} of {p.Total}: {p.PackageId}..." : "Finishing...");
+            var updated = await _workspace.ResearchAllAsync(view, progress, CancellationToken.None);
+            _views[updated.Device.DeviceId] = updated;
+            Show(updated, AppsPage.SelectedRow?.PackageId);
+            var moved = updated.Apps.Where(a => before.Contains(a.PackageId)).ToList();
+            var keep = moved.Count(a => a.Recommendation.Suggestion == SuggestedDecision.Keep);
+            var off = moved.Count(a => a.Recommendation.Suggestion == SuggestedDecision.DisableCandidate);
+            var still = moved.Count(a => a.Recommendation.Suggestion == SuggestedDecision.Investigate);
+            StatusText = $"Researched {moved.Count} apps: {keep} now Keep, {off} now candidates to switch off, {still} still unclear. Nothing was changed on the box.";
         }
         finally
         {

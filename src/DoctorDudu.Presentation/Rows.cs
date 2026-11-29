@@ -62,7 +62,7 @@ public sealed class AppRowViewModel : ObservableObject
     public string PackageId => Item.PackageId;
     public string DisplayName => Item.DisplayName;
     public bool HasLabel => Item.Entry is not null;
-    public string Origin => Item.State is null ? "Unknown origin" : Item.State.IsSystem ? "System" : "Installed by you";
+    public string Origin => (Item.State is null ? "Unknown origin" : Item.State.IsSystem ? "System" : "Installed by you") + (Item.Research is null ? "" : " · researched");
 
     public string StateText => Item.Status == ObservationStatus.Observed && Item.State is not null
         ? EnabledStateText.Describe(Item.State.EnabledState)
