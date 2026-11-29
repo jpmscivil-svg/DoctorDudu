@@ -15,17 +15,20 @@ public static partial class ScreenCommand
     {
         DeviceScreen.SystemUpdate => "android.settings.SYSTEM_UPDATE_SETTINGS",
         DeviceScreen.About => "android.settings.DEVICE_INFO_SETTINGS",
+        DeviceScreen.AppInfo => "android.settings.APPLICATION_DETAILS_SETTINGS",
         _ => throw new ArgumentOutOfRangeException(nameof(screen)),
     };
 
-    public static ShellCommand Build(string saltHex, string deviceDigestHex, DeviceScreen screen, int userId = 0)
+    public static ShellCommand Build(string saltHex, string deviceDigestHex, DeviceScreen screen, int userId = 0, string? packageId = null)
     {
         if (!Hex64(saltHex) || !Hex64(deviceDigestHex)) throw new ArgumentException("Bad identity values.");
+        if ((screen == DeviceScreen.AppInfo) != (packageId is not null)) throw new ArgumentException("An app screen needs an app, and only it.", nameof(packageId));
+        if (packageId is not null) Domain.PackageId.Require(packageId);
         if (userId is < 0 or > 1000) throw new ArgumentOutOfRangeException(nameof(userId));
         var u = userId.ToString(System.Globalization.CultureInfo.InvariantCulture);
         var text =
             $"d=$(printf %s \"{ShellCommand.IdentityPrefix}|user={u}|salt={saltHex}|id=$(settings get --user {u} secure android_id)\" | sha256sum); " +
-            $"if [ \"${{d%% *}}\" = \"{deviceDigestHex}\" ]; then am start --user {u} -a {IntentAction(screen)}; else echo {GuardedCommand.RefusedMarker}; exit 3; fi";
+            $"if [ \"${{d%% *}}\" = \"{deviceDigestHex}\" ]; then am start --user {u} -a {IntentAction(screen)}{(packageId is null ? "" : " -d package:" + packageId)}; else echo {GuardedCommand.RefusedMarker}; exit 3; fi";
         return ShellCommand.FromVerifiedTemplate("open-screen", text, t => Pattern().IsMatch(t));
     }
 
@@ -36,10 +39,32 @@ public static partial class ScreenCommand
 
     public static bool Matches(string text) => Pattern().IsMatch(text);
 
+    /// <summary>
+    /// Box-wide cache clean-up: "pm trim-caches" asks Android to free space by deleting app caches (temporary files
+    /// apps rebuild; never app data). Asking for far more space than exists means every cache is cleared.
+    /// Runs only if the identity digest matches. Prints nothing on success.
+    /// </summary>
+    public static ShellCommand FreeAppCaches(string saltHex, string deviceDigestHex, int userId = 0)
+    {
+        if (!Hex64(saltHex) || !Hex64(deviceDigestHex)) throw new ArgumentException("Bad identity values.");
+        var u = userId.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        var text =
+            $"d=$(printf %s \"{ShellCommand.IdentityPrefix}|user={u}|salt={saltHex}|id=$(settings get --user {u} secure android_id)\" | sha256sum); " +
+            $"if [ \"${{d%% *}}\" = \"{deviceDigestHex}\" ]; then pm trim-caches 1000G; else echo {GuardedCommand.RefusedMarker}; exit 3; fi";
+        return ShellCommand.FromVerifiedTemplate("free-caches", text, t => CachePattern().IsMatch(t));
+    }
+
+    public static bool MatchesFreeCaches(string text) => CachePattern().IsMatch(text);
+
+    [GeneratedRegex(@"\Ad=\$\(printf %s ""DoctorDudu/identity/v2\|user=(?<u>0|[1-9][0-9]{0,3})\|salt=[0-9a-f]{64}\|id=\$\(settings get --user \k<u> secure android_id\)"" \| sha256sum\); " +
+                    @"if \[ ""\$\{d%% \*\}"" = ""[0-9a-f]{64}"" \]; then pm trim-caches 1000G; else echo DD_GUARD_MISMATCH; exit 3; fi\z",
+        RegexOptions.CultureInvariant)]
+    private static partial Regex CachePattern();
+
     private static bool Hex64(string s) => s is { Length: 64 } && s.All(c => c is (>= '0' and <= '9') or (>= 'a' and <= 'f'));
 
     [GeneratedRegex(@"\Ad=\$\(printf %s ""DoctorDudu/identity/v2\|user=(?<u>0|[1-9][0-9]{0,3})\|salt=[0-9a-f]{64}\|id=\$\(settings get --user \k<u> secure android_id\)"" \| sha256sum\); " +
-                    @"if \[ ""\$\{d%% \*\}"" = ""[0-9a-f]{64}"" \]; then am start --user \k<u> -a android\.settings\.(?:SYSTEM_UPDATE_SETTINGS|DEVICE_INFO_SETTINGS); else echo DD_GUARD_MISMATCH; exit 3; fi\z",
+                    @"if \[ ""\$\{d%% \*\}"" = ""[0-9a-f]{64}"" \]; then am start --user \k<u> -a android\.settings\.(?:SYSTEM_UPDATE_SETTINGS|DEVICE_INFO_SETTINGS|APPLICATION_DETAILS_SETTINGS -d package:[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z0-9_]+)+); else echo DD_GUARD_MISMATCH; exit 3; fi\z",
         RegexOptions.CultureInvariant)]
     private static partial Regex Pattern();
 }

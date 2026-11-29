@@ -165,6 +165,13 @@ public sealed class DeviceInspector(IReadExecutor executor, TimeProvider clock)
         return new NetworkSnapshot(now, traffic, connections);
     }
 
+    /// <summary>Free space on /data in KB now, or null.</summary>
+    public async Task<long?> ReadFreeKbAsync(CancellationToken ct)
+    {
+        var o = await Run(new ReadRequest.DataStorage(), ct).ConfigureAwait(false);
+        return o.Usable && DfParser.Parse(o.Stdout) is { } s ? s.AvailableKb : null;
+    }
+
     /// <summary>One app's background mode now ("default", "allow", "ignore", ...), or null if it cannot be read cleanly.</summary>
     public async Task<string?> ReadBackgroundModeAsync(string packageId, int userId, CancellationToken ct)
     {

@@ -15,6 +15,8 @@ public enum RecordEventKind
     ChangeDone,
     ChangeNotMade,
     ChangeUnknown,
+    /// <summary>Box-wide maintenance such as freeing app caches.</summary>
+    Maintenance,
 }
 
 public enum ChangeOutcomeKind
@@ -27,7 +29,8 @@ public enum ChangeOutcomeKind
     Unknown,
 }
 
-public enum ChangeKind { State, Remove, PutBack }
+/// <summary>What a change was. For Background, from/to hold a <see cref="BackgroundMode"/> value (stored as an integer).</summary>
+public enum ChangeKind { State, Remove, PutBack, Background }
 
 public sealed record PendingChange(string Nonce, Guid DeviceId, int UserId, string PackageId, EnabledState From, EnabledState To, DateTimeOffset RequestedAt, ChangeKind Kind = ChangeKind.State);
 
@@ -323,6 +326,21 @@ public sealed class MedicalRecordStore : IDisposable
             """, deviceId.ToString("D"), userId, packageId, (int)EnabledState.DisabledUser);
         return v is long l ? (EnabledState)l : null;
     }
+
+    /// <summary>The background mode an app had before Doctor Dudu last kept it out of the background (confirmed changes only).</summary>
+    public BackgroundMode? ModeBeforeBlock(Guid deviceId, int userId, string packageId)
+    {
+        var v = _db.Scalar("""
+            SELECT i.from_state FROM change_intents i JOIN change_outcomes o ON o.nonce = i.nonce
+            WHERE i.device_id = ? AND i.user_id = ? AND i.package_id = ? AND i.to_state = ? AND i.action = 'Background' AND o.outcome = 'Done'
+            ORDER BY i.requested_at DESC LIMIT 1;
+            """, deviceId.ToString("D"), userId, packageId, (int)BackgroundMode.Ignore);
+        return v is long l && Enum.IsDefined((BackgroundMode)l) ? (BackgroundMode)l : null;
+    }
+
+    /// <summary>Logs box-wide maintenance (e.g. freeing app caches) on the timeline.</summary>
+    public void RecordMaintenance(Guid deviceId, string summary) =>
+        _db.InTransaction(() => { Append(deviceId, RecordEventKind.Maintenance, summary, null); return 0; });
 
     /// <summary>Keeps the latest research for one app (public quotes and source outcomes, as JSON).</summary>
     public void SaveResearch(Guid deviceId, int userId, string packageId, DateTimeOffset at, string payload)

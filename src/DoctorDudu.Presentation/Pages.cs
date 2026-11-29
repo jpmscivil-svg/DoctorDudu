@@ -71,6 +71,8 @@ public sealed class HealthPageViewModel : PageViewModel
     public Action<string>? OpenApp { get; set; }
     /// <summary>Opens the box's System update screen on the TV (set by the main view model; live boxes only).</summary>
     public Func<Task>? CheckForUpdate { get; set; }
+    /// <summary>Frees every app's cache on the box, after the owner confirms (set by the main view model).</summary>
+    public Func<Task>? FreeCaches { get; set; }
     public override string Subtitle => "Facts read from the box, each with its status. Click a card for details. There is no overall health score.";
     public ObservableCollection<HealthCard> Cards { get; } = [];
 
@@ -133,7 +135,7 @@ public sealed class HealthPageViewModel : PageViewModel
         {
             var pct = st.SizeKb == 0 ? 0 : st.UsedKb * 100 / st.SizeKb;
             Add(new("App storage free", Formatting.Kb(st.AvailableKb), $"of {Formatting.Kb(st.SizeKb)} ({pct}% used)", "Observed", pct >= 85 ? Tone.Caution : Tone.Neutral),
-                () => StorageDetail(st, s.StorageBreakdown?.Value, Label, v.Apps.ToDictionary(a => a.PackageId, StringComparer.Ordinal), OpenApp));
+                () => StorageDetail(st, s.StorageBreakdown?.Value, Label, v.Apps.ToDictionary(a => a.PackageId, StringComparer.Ordinal), OpenApp, FreeCaches));
         }
         else Add(new("App storage free", "-", "", ObservationStatusText.Describe(s.Storage.Status), Tone.Warning), () => new HealthDetail { Title = "Storage", Summary = "Storage could not be read on this scan." });
 
@@ -218,7 +220,7 @@ public sealed class HealthPageViewModel : PageViewModel
     }
 
     private static HealthDetail StorageDetail(StorageSnapshot st, StorageBreakdown? b, Func<string, string> label,
-        IReadOnlyDictionary<string, Application.AppItem> apps, Action<string>? open)
+        IReadOnlyDictionary<string, Application.AppItem> apps, Action<string>? open, Func<Task>? freeCaches = null)
     {
         var usedPct = st.SizeKb == 0 ? 0 : 100.0 * st.UsedKb / st.SizeKb;
         var facts = new List<DetailRow> { new("Used", $"{Formatting.Kb(st.UsedKb)} of {Formatting.Kb(st.SizeKb)}", "", usedPct), new("Free", Formatting.Kb(st.AvailableKb)) };
@@ -253,6 +255,8 @@ public sealed class HealthPageViewModel : PageViewModel
             Title = "Storage",
             Summary = $"{Formatting.Kb(st.AvailableKb)} free of {Formatting.Kb(st.SizeKb)}. The biggest apps are listed below; app data and cache are where space usually goes.",
             Facts = facts.Where(f => f.Label is "Used" or "Free" || f.Percent > 0.05).ToList(),
+            ActionText = $"Free up app cache ({Formatting.Bytes(b.AppCacheBytes)})",
+            ActionCommand = freeCaches is null ? null : new RelayCommand(async () => await freeCaches()),
             ListHeading = "BIGGEST APPS (APP + DATA + CACHE)",
             List = b.Apps.Where(a => apps.ContainsKey(a.PackageId)).OrderByDescending(a => a.Total).Take(10).Select(Row).ToList(),
             Footnote = footnote,

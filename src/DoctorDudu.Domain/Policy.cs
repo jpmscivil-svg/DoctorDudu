@@ -51,6 +51,26 @@ public enum DeviceAction
     Disable,
     Restore,
     Remove,
+    /// <summary>Block the app from running in the background (app op RUN_ANY_IN_BACKGROUND = ignore) and stop it now.</summary>
+    KeepOutOfBackground,
+    /// <summary>Undo KeepOutOfBackground, restoring the app's previous background mode.</summary>
+    AllowBackground,
+}
+
+/// <summary>Android's app-op modes for RUN_ANY_IN_BACKGROUND (AppOpsManager.MODE_*), as Doctor Dudu reads and sets them.</summary>
+public enum BackgroundMode { Default = 0, Allow = 1, Ignore = 2 }
+
+public static class BackgroundModeText
+{
+    public static string Word(BackgroundMode m) => m switch { BackgroundMode.Allow => "allow", BackgroundMode.Ignore => "ignore", _ => "default" };
+
+    public static BackgroundMode? Parse(string? word) => word switch
+    {
+        "default" => BackgroundMode.Default,
+        "allow" => BackgroundMode.Allow,
+        "ignore" => BackgroundMode.Ignore,
+        _ => null,
+    };
 }
 
 public sealed record ActionAvailability(DeviceAction Action, bool Available, string Reason);
@@ -69,7 +89,8 @@ public enum ChangeTarget
 /// <summary>Decides, with a plain-English reason, whether a device-changing action may be offered.</summary>
 public static class ActionGate
 {
-    public static ActionAvailability For(DeviceAction action, CatalogueEntry? entry, PackageObservation? state, ChangeTarget target = ChangeTarget.Demo)
+    public static ActionAvailability For(DeviceAction action, CatalogueEntry? entry, PackageObservation? state, ChangeTarget target = ChangeTarget.Demo,
+        bool? backgroundBlocked = null)
     {
         if (target == ChangeTarget.Demo)
             return new(action, false, "Demo box: nothing here is real, so it cannot be changed.");
@@ -79,6 +100,22 @@ public static class ActionGate
             return new(action, false, "The app's current state could not be read. Rescan first.");
 
         var isProtected = entry is not null && (entry.Protected || entry.Risk == RiskTier.Critical);
+
+        if (action == DeviceAction.AllowBackground)
+            return backgroundBlocked == true
+                ? new(action, true, "Lets the app run in the background again, as it did before.")
+                : new(action, false, backgroundBlocked is null ? "Its background setting could not be read." : "Not kept out of the background.");
+        if (action == DeviceAction.KeepOutOfBackground)
+        {
+            if (!state.Installed) return new(action, false, "Removed.");
+            if (state.EnabledState == EnabledState.DisabledUser) return new(action, false, "Switched off, so it cannot run at all.");
+            if (backgroundBlocked is null) return new(action, false, "Its background setting could not be read on this box.");
+            if (backgroundBlocked == true) return new(action, false, "Already kept out of the background.");
+            if (isProtected) return new(action, false, "Protected: the box needs this app working in the background.");
+            if (state.IsSystem && (entry is null || entry.Risk == RiskTier.Unknown))
+                return new(action, false, "Built-in app with unknown risk: keeping it out of the background could break something. Use Investigate.");
+            return new(action, true, "Stops it now and stops it running in the background; it runs only while you use it. It may miss notifications or updates until you open it. Can be undone.");
+        }
 
         if (action == DeviceAction.Restore)
         {

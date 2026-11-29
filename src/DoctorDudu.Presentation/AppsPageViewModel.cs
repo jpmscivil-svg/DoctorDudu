@@ -4,7 +4,7 @@ using DoctorDudu.Domain;
 
 namespace DoctorDudu.Presentation;
 
-public enum AppFilter { NeedsDecision, All, Candidates, Investigate, Kept, MarkedInvestigate, SwitchedOff, Removed, System, InstalledByYou, Unreadable }
+public enum AppFilter { NeedsDecision, All, Candidates, Investigate, Kept, MarkedInvestigate, SwitchedOff, Removed, KeptOutOfBackground, System, InstalledByYou, Unreadable }
 
 public sealed class FilterOption(AppFilter filter, string label) : ObservableObject
 {
@@ -18,9 +18,11 @@ public sealed class AppDetailViewModel : ObservableObject
 {
     private readonly Action<DeviceAction> _change;
 
-    public AppDetailViewModel(AppRowViewModel row, Action<OwnerDecision> decide, Action investigate, Action<DeviceAction>? change = null)
+    public AppDetailViewModel(AppRowViewModel row, Action<OwnerDecision> decide, Action investigate, Action<DeviceAction>? change = null, Action? openOnTv = null)
     {
         Row = row;
+        OpenOnTvCommand = new RelayCommand(() => openOnTv?.Invoke());
+        CanOpenOnTv = openOnTv is not null && row.Item.State is { Installed: true };
         _change = change ?? (_ => { });
         KeepCommand = new RelayCommand(() => decide(OwnerDecision.Keep));
         MarkInvestigateCommand = new RelayCommand(() => decide(OwnerDecision.Investigate));
@@ -68,10 +70,16 @@ public sealed class AppDetailViewModel : ObservableObject
             {
                 DeviceAction.Disable => "Switch off",
                 DeviceAction.Restore => Item.State is { Installed: false } ? "Put back" : "Switch on",
+                DeviceAction.KeepOutOfBackground => "Keep out of background",
+                DeviceAction.AllowBackground => "Allow in background",
                 _ => Item.State is { IsSystem: false } ? "Uninstall" : "Remove",
             },
             a.Reason, a.Available, new RelayCommand(() => { if (a.Available) _change(a.Action); })))
         .ToList();
+
+    /// <summary>Opens the app's own page on the TV (clear cache with the remote). Changes nothing by itself.</summary>
+    public RelayCommand OpenOnTvCommand { get; }
+    public bool CanOpenOnTv { get; }
 
     public RelayCommand KeepCommand { get; }
     public RelayCommand MarkInvestigateCommand { get; }
@@ -110,12 +118,16 @@ public sealed class AppsPageViewModel : PageViewModel
             new(AppFilter.MarkedInvestigate, "You chose Investigate"),
             new(AppFilter.SwitchedOff, "Switched off"),
             new(AppFilter.Removed, "Removed"),
+            new(AppFilter.KeptOutOfBackground, "Kept out of background"),
             new(AppFilter.System, "System"),
             new(AppFilter.InstalledByYou, "Installed by you"),
             new(AppFilter.Unreadable, "Could not be read"),
         ];
         _selectedFilter = Filters[0];
     }
+
+    /// <summary>Opens an app's page on the TV (set by the main view model).</summary>
+    public Action<AppRowViewModel>? OpenOnTv { get; set; }
 
     public override string Title => "Apps & Services";
     public override string Subtitle => "Keep and Investigate are your notes. Switch off, Remove and Put back change the box, only after you confirm.";
@@ -141,7 +153,8 @@ public sealed class AppsPageViewModel : PageViewModel
         set
         {
             if (!Set(ref _selected, value)) return;
-            Detail = value is null ? null : new AppDetailViewModel(value, d => _decide(value, d), () => _investigate(value), a => _change(value, a));
+            Detail = value is null ? null : new AppDetailViewModel(value, d => _decide(value, d), () => _investigate(value), a => _change(value, a),
+                OpenOnTv is null ? null : () => OpenOnTv(value));
         }
     }
 
@@ -191,6 +204,7 @@ public sealed class AppsPageViewModel : PageViewModel
         AppFilter.Kept => r.Item.Decision == OwnerDecision.Keep,
         AppFilter.SwitchedOff => r.Item.State is { Installed: true, EnabledState: EnabledState.DisabledUser },
         AppFilter.Removed => r.Item.State is { Installed: false },
+        AppFilter.KeptOutOfBackground => r.Item.BackgroundBlocked == true,
         AppFilter.MarkedInvestigate => r.Item.Decision == OwnerDecision.Investigate,
         AppFilter.System => r.Item.State?.IsSystem == true,
         AppFilter.InstalledByYou => r.Item.State?.IsSystem == false,

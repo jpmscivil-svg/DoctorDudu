@@ -48,18 +48,42 @@ public sealed class ChangeSender(ReadLog? log = null) : IChangeSender
         if (r.ExitCode == 3 && stdout == GuardedCommand.RefusedMarker)
             return new(SendVerdict.RefusedByBox, "identity or firmware did not match");
         var expected = GuardedCommand.ExpectedReply(verb, packageId);
-        if (r.ExitCode == 0 && stdout == expected)
+        if (r.ExitCode == 0 && stdout == expected && (expected.Length > 0 || Encoding.UTF8.GetString(r.Stderr).Trim().Length == 0))
             return new(SendVerdict.Applied, "reported: " + expected);
         if (verb == ChangeVerb.Remove && stdout.StartsWith("Failure", StringComparison.Ordinal))
             return new(SendVerdict.Uncertain, "the box said " + (stdout.Length > 120 ? stdout[..120] : stdout));
         return new(SendVerdict.Uncertain, $"unexpected reply (exit {r.ExitCode?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "-"})");
     }
 
-    public async Task<SendResult> OpenScreenAsync(IDeviceSource source, DeviceScreen screen, CancellationToken ct)
+    public async Task<SendResult> FreeAppCachesAsync(IDeviceSource source, CancellationToken ct)
     {
         if (source is not LiveDeviceSource live || live.Client is null || live.SaltHex is null || live.DeviceDigestHex is null)
             return new(SendVerdict.NotSent, "this box has no confirmed identity");
-        var command = ScreenCommand.Build(live.SaltHex, live.DeviceDigestHex, screen);
+        ShellResult r;
+        try
+        {
+            r = await live.Client.ShellAsync(live.TransportId, ScreenCommand.FreeAppCaches(live.SaltHex, live.DeviceDigestHex), new ShellLimits(64 * 1024, TimeSpan.FromSeconds(120)), ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is IOException or System.Net.Sockets.SocketException or AdbProtocolException)
+        {
+            return new(SendVerdict.Uncertain, "connection problem: " + ex.Message);
+        }
+        log?.RecordChange(live.TransportId, "-", "free-caches", r);
+        var stdout = Encoding.UTF8.GetString(r.Stdout).Trim();
+        var stderr = Encoding.UTF8.GetString(r.Stderr).Trim();
+        if (r.Outcome == ShellOutcome.Exited && r.ExitCode == 3 && stdout == GuardedCommand.RefusedMarker)
+            return new(SendVerdict.RefusedByBox, "identity did not match");
+        if (r.Outcome == ShellOutcome.Exited && r.ExitCode == 0 && stdout.Length == 0 && stderr.Length == 0)
+            return new(SendVerdict.Applied, "Android reported success");
+        var said = (stderr.Length > 0 ? stderr : stdout);
+        return new(SendVerdict.Uncertain, said.Length == 0 ? $"exit {r.ExitCode}" : "the box said " + (said.Length > 160 ? said[..160] : said));
+    }
+
+    public async Task<SendResult> OpenScreenAsync(IDeviceSource source, DeviceScreen screen, CancellationToken ct, string? packageId = null)
+    {
+        if (source is not LiveDeviceSource live || live.Client is null || live.SaltHex is null || live.DeviceDigestHex is null)
+            return new(SendVerdict.NotSent, "this box has no confirmed identity");
+        var command = ScreenCommand.Build(live.SaltHex, live.DeviceDigestHex, screen, 0, packageId);
         ShellResult r;
         try
         {

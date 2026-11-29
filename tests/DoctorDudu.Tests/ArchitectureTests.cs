@@ -35,8 +35,11 @@ public static class ArchitectureTests
 
     private static readonly Assembly Write = typeof(Device.Write.GuardedCommand).Assembly;
 
-    /// <summary>Change verbs that exist only in the write module.</summary>
-    private static readonly string[] WriteOnlyLiterals = ["disable-user", "default-state"];
+    /// <summary>
+    /// Change verbs that exist only in the write module. "am force-stop" is there only as part of the one
+    /// keep-out-of-the-background template (owner request: keep an app out of memory until it is opened).
+    /// </summary>
+    private static readonly string[] WriteOnlyLiterals = ["disable-user", "default-state", "am force-stop"];
 
     private static readonly Assembly Live = typeof(Transport.Live.AdbHostClient).Assembly;
 

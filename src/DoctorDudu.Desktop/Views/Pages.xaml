@@ -100,6 +100,11 @@
               <TextBlock Text="IF SWITCHED OFF, YOU LOSE" Style="{StaticResource SectionLabel}" />
               <TextBlock Text="{Binding WhatYouLose}" Style="{StaticResource Body}" />
 
+              <Button Content="Open on the TV (clear cache)" Command="{Binding OpenOnTvCommand}" Style="{StaticResource SecondaryButton}" HorizontalAlignment="Left"
+                      Margin="0,10,0,0" Visibility="{Binding CanOpenOnTv, Converter={StaticResource Visible}}"
+                      ToolTip="Opens this app's page on the TV, where you can clear its cache with the remote. Doctor Dudu changes nothing itself."
+                      AutomationProperties.Name="Open this app's page on the TV" />
+
               <TextBlock Text="RECOMMENDATION" Style="{StaticResource SectionLabel}" />
               <TextBlock Text="{Binding Headline}" Style="{StaticResource H3}" />
               <ItemsControl ItemsSource="{Binding Reasons}" Margin="0,4,0,0">

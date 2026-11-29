@@ -360,4 +360,81 @@ public static class WriteTests
         Check.Contains("1 app you switched off or removed is back", health.Detail!.Summary);
         Check.Equal("com.demo.oem.analytics", health.Detail.List.Single().Note);
     }
+
+    [Test("G3")]
+    public static void Background_and_cache_commands_are_exact_templates()
+    {
+        var fp = "doctordudu/ddbox/ddbox:9/PI.DEMO.A/0001:user/release-keys";
+        var block = GuardedCommand.Build(Hex("s"), Hex("d"), fp, ChangeVerb.BlockBackground, "com.demo.player");
+        Check.Contains("then cmd appops set --user 0 com.demo.player RUN_ANY_IN_BACKGROUND ignore && am force-stop --user 0 com.demo.player; else", block.Text);
+        Check.True(GuardedCommand.Matches(GuardedCommand.Build(Hex("s"), Hex("d"), fp, ChangeVerb.BackgroundDefault, "com.demo.player").Text));
+        foreach (var bad in new[]
+        {
+            block.Text.Replace("am force-stop --user 0 com.demo.player", "am force-stop --user 0 com.other.app", StringComparison.Ordinal),
+            block.Text.Replace("RUN_ANY_IN_BACKGROUND", "WAKE_LOCK", StringComparison.Ordinal),
+            block.Text.Replace(" ignore && ", " deny && ", StringComparison.Ordinal),
+            block.Text.Replace("&& am force-stop --user 0 com.demo.player", "&& reboot", StringComparison.Ordinal),
+            block.Text.Replace("--user 0 com.demo.player RUN", "--user all com.demo.player RUN", StringComparison.Ordinal),
+        })
+            Check.False(GuardedCommand.Matches(bad), bad);
+
+        var caches = ScreenCommand.FreeAppCaches(Hex("s"), Hex("d"));
+        Check.Contains("then pm trim-caches 1000G; else", caches.Text);
+        Check.False(ScreenCommand.MatchesFreeCaches(caches.Text.Replace("trim-caches 1000G", "clear com.demo.player", StringComparison.Ordinal)));
+        Check.False(GuardedCommand.Matches(caches.Text) || ScreenCommand.Matches(caches.Text) || ShellCommand.IsAcceptable(caches.Text), "its own template only");
+
+        var info = ScreenCommand.Build(Hex("s"), Hex("d"), DeviceScreen.AppInfo, 0, "com.demo.player");
+        Check.Contains("am start --user 0 -a android.settings.APPLICATION_DETAILS_SETTINGS -d package:com.demo.player;", info.Text);
+        Check.Throws<ArgumentException>(() => ScreenCommand.Build(Hex("s"), Hex("d"), DeviceScreen.AppInfo, 0, "com.demo;reboot"));
+        Check.Throws<ArgumentException>(() => ScreenCommand.Build(Hex("s"), Hex("d"), DeviceScreen.SystemUpdate, 0, "com.demo.player"));
+    }
+
+    [Test("G3")]
+    public static async Task Keep_out_of_background_is_confirmed_by_read_back_and_undone_to_the_exact_previous_mode()
+    {
+        using var rig = await Rig.StartAsync();
+        const string pkg = "com.example.demo.streamplayer";
+        var app = rig.View.Apps.Single(a => a.PackageId == pkg);
+        Check.True(app.BackgroundBlocked == false, "read at scan");
+        Check.True(app.Actions.Single(a => a.Action == DeviceAction.KeepOutOfBackground).Available, app.Actions.Single(a => a.Action == DeviceAction.KeepOutOfBackground).Reason);
+
+        var r = await rig.Do(pkg, DeviceAction.KeepOutOfBackground);
+        Check.Equal(ChangeResultKind.Done, r.Kind, r.Message);
+        Check.True(rig.Server.Transport(rig.TransportId).Device.BackgroundBlocked.Contains(pkg), "on the box");
+        Check.True(rig.View.Apps.Single(a => a.PackageId == pkg).BackgroundBlocked == true, "shown at once");
+        Check.Contains("am force-stop --user 0 " + pkg, rig.Server.ChangeCommands[^1]);
+
+        var again = await rig.Ws.ScanAsync(rig.View.Device.DeviceId, CancellationToken.None);
+        Check.True(again.Apps.Single(a => a.PackageId == pkg).BackgroundBlocked == true, "a fresh scan agrees");
+        Check.Equal(ChangeResultKind.Blocked, (await rig.Do(pkg, DeviceAction.KeepOutOfBackground)).Kind, "not twice");
+
+        r = await rig.Do(pkg, DeviceAction.AllowBackground);
+        Check.Equal(ChangeResultKind.Done, r.Kind, r.Message);
+        Check.Contains("RUN_ANY_IN_BACKGROUND default", rig.Server.ChangeCommands[^1], "back to the mode it had before");
+        Check.False(rig.Server.Transport(rig.TransportId).Device.BackgroundBlocked.Contains(pkg));
+        var kinds = rig.Ws.Timeline(rig.View.Device.DeviceId).Select(e => e.Summary).ToList();
+        Check.True(kinds.Count(k => k.StartsWith("Requested: keep out of the background", StringComparison.Ordinal)) == 1, "intent on the record");
+    }
+
+    [Test("G3")]
+    public static async Task Protected_and_unknown_built_in_apps_cannot_be_kept_out_of_the_background()
+    {
+        using var rig = await Rig.StartAsync();
+        foreach (var a in rig.View.Apps.Where(a => a.State is { Installed: true, IsSystem: true } && (a.Entry is null || a.Entry.Protected)))
+            Check.False(a.Actions.Single(x => x.Action == DeviceAction.KeepOutOfBackground).Available, a.PackageId);
+    }
+
+    [Test("G3")]
+    public static async Task Free_up_app_cache_measures_free_space_and_is_recorded()
+    {
+        using var rig = await Rig.StartAsync();
+        var msg = await rig.Ws.FreeAppCachesAsync(rig.View, CancellationToken.None);
+        Check.Contains("App caches cleared. Free space went up by 100 MB", msg);
+        Check.Equal(1, rig.Server.ChangeCommands.Count);
+        Check.True(rig.Ws.Timeline(rig.View.Device.DeviceId).Any(e => e.Kind == RecordEventKind.Maintenance), "on the record");
+
+        var open = await rig.Ws.OpenAppInfoAsync(rig.View, "com.example.demo.streamplayer", CancellationToken.None);
+        Check.Contains("Clear cache with the remote", open);
+        Check.Contains("-d package:com.example.demo.streamplayer", rig.Server.ScreenCommands[^1]);
+    }
 }

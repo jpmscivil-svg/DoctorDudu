@@ -189,7 +189,7 @@ public sealed class FakeAdbServer
             {
                 lock (_gate) ScreenCommands.Add(text);
                 await server.WriteAsync(Encoding.ASCII.GetBytes("OKAY"));
-                var m = System.Text.RegularExpressions.Regex.Match(text, @"salt=(?<salt>[0-9a-f]{64})\|.*""(?<digest>[0-9a-f]{64})"" \]; then am start --user 0 -a (?<act>[A-Za-z._]+);");
+                var m = System.Text.RegularExpressions.Regex.Match(text, @"salt=(?<salt>[0-9a-f]{64})\|.*""(?<digest>[0-9a-f]{64})"" \]; then am start --user 0 -a (?<act>[A-Za-z._]+)(?: -d package:[A-Za-z0-9_.]+)?;");
                 var d = transport.Device;
                 var digest = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(
                     ShellCommand.IdentityPreimage(m.Groups["salt"].Value, 0, SyntheticOutput.SyntheticAndroidId(d)))));
@@ -198,6 +198,19 @@ public sealed class FakeAdbServer
                     : ScreenHandled(act) ? new ReadOutput(ShellOutcome.Exited, $"Starting: Intent {{ act={act} }}\n", "", 0, null)
                     : new ReadOutput(ShellOutcome.Exited, $"Starting: Intent {{ act={act} }}\n", $"Error: Activity not started, unable to resolve Intent {{ act={act} flg=0x10000000 }}\n", 1, null);
                 await WriteShellAsync(server, reply);
+                return;
+            }
+            if (DoctorDudu.Device.Write.ScreenCommand.MatchesFreeCaches(text))
+            {
+                lock (_gate) ChangeCommands.Add(text);
+                await server.WriteAsync(Encoding.ASCII.GetBytes("OKAY"));
+                lock (_gate)
+                {
+                    // Caches cleared: about 100 MB comes free on the fake box.
+                    var d = transport.Device;
+                    transport.Device = d with { DataUsedKb = Math.Max(0, d.DataUsedKb - 100 * 1024) };
+                }
+                await WriteShellAsync(server, new ReadOutput(ShellOutcome.Exited, "", "", 0, null));
                 return;
             }
             if (DoctorDudu.Device.Write.GuardedCommand.Matches(text))
@@ -239,7 +252,7 @@ public sealed class FakeAdbServer
     private ReadOutput ApplyGuardedChange(FakeTransport transport, string text)
     {
         var m = System.Text.RegularExpressions.Regex.Match(text,
-            @"salt=(?<salt>[0-9a-f]{64})\|.*\$\{d%% \*\}"" = ""(?<digest>[0-9a-f]{64})"" \] && \[ ""\$\(getprop ro\.build\.fingerprint\)"" = ""(?<fp>[^""]+)"" \]; then (?:pm |cmd package )(?<verb>[a-z-]+) --user (?<u>\d+) (?<pkg>[A-Za-z0-9_.]+);");
+            @"salt=(?<salt>[0-9a-f]{64})\|.*\$\{d%% \*\}"" = ""(?<digest>[0-9a-f]{64})"" \] && \[ ""\$\(getprop ro\.build\.fingerprint\)"" = ""(?<fp>[^""]+)"" \]; then (?:(?:pm |cmd package )(?<verb>[a-z-]+) --user (?<u>\d+) (?<pkg>[A-Za-z0-9_.]+)|(?<appops>cmd appops set) --user (?<u>\d+) (?<pkg>[A-Za-z0-9_.]+) RUN_ANY_IN_BACKGROUND (?<mode>allow|default|ignore)(?: && am force-stop --user \d+ [A-Za-z0-9_.]+)?);");
         if (!m.Success) return new ReadOutput(ShellOutcome.Exited, "", "sh: syntax error\n", 2, null);
         lock (_gate)
         {
@@ -250,6 +263,14 @@ public sealed class FakeAdbServer
                 return new ReadOutput(ShellOutcome.Exited, "DD_GUARD_MISMATCH\n", "", 3, null);
             var pkg = m.Groups["pkg"].Value;
             var target = d.Packages.FirstOrDefault(p => p.PackageId == pkg);
+            if (m.Groups["appops"].Success)
+            {
+                if (target is null) return new ReadOutput(ShellOutcome.Exited, "", $"Error: Unknown package: {pkg}\n", 255, null);
+                var blocked = new HashSet<string>(d.BackgroundBlocked, StringComparer.Ordinal);
+                if (m.Groups["mode"].Value == "ignore") blocked.Add(pkg); else blocked.Remove(pkg);
+                transport.Device = d with { BackgroundBlocked = blocked };
+                return new ReadOutput(ShellOutcome.Exited, "", "", 0, null);
+            }
             switch (m.Groups["verb"].Value)
             {
                 case "uninstall":

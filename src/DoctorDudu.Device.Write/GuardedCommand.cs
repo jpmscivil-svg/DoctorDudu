@@ -23,6 +23,9 @@ public static partial class GuardedCommand
         ChangeVerb.SwitchOnDefault => "default-state",
         ChangeVerb.Remove => "uninstall",
         ChangeVerb.PutBack => "install-existing",
+        ChangeVerb.BlockBackground => "background-ignore",
+        ChangeVerb.BackgroundDefault => "background-default",
+        ChangeVerb.BackgroundAllow => "background-allow",
         _ => throw new ArgumentOutOfRangeException(nameof(verb)),
     };
 
@@ -30,6 +33,10 @@ public static partial class GuardedCommand
     private static string Action(ChangeVerb verb, string u, string packageId) => verb switch
     {
         ChangeVerb.PutBack => $"cmd package install-existing --user {u} {packageId}",
+        // Keep out of the background, and stop it now so it leaves memory until it is next opened.
+        ChangeVerb.BlockBackground => $"cmd appops set --user {u} {packageId} RUN_ANY_IN_BACKGROUND ignore && am force-stop --user {u} {packageId}",
+        ChangeVerb.BackgroundDefault => $"cmd appops set --user {u} {packageId} RUN_ANY_IN_BACKGROUND default",
+        ChangeVerb.BackgroundAllow => $"cmd appops set --user {u} {packageId} RUN_ANY_IN_BACKGROUND allow",
         _ => $"pm {VerbText(verb)} --user {u} {packageId}",
     };
 
@@ -41,6 +48,8 @@ public static partial class GuardedCommand
         ChangeVerb.SwitchOnDefault => $"Package {packageId} new state: default",
         ChangeVerb.Remove => "Success",
         ChangeVerb.PutBack => $"Package {packageId} installed for user: {userId.ToString(CultureInfo.InvariantCulture)}",
+        // "cmd appops set" and "am force-stop" print nothing on success; the read-back decides.
+        ChangeVerb.BlockBackground or ChangeVerb.BackgroundDefault or ChangeVerb.BackgroundAllow => "",
         _ => throw new ArgumentOutOfRangeException(nameof(verb)),
     };
 
@@ -67,7 +76,9 @@ public static partial class GuardedCommand
 
     [GeneratedRegex(@"\Ad=\$\(printf %s ""DoctorDudu/identity/v2\|user=(?<u>0|[1-9][0-9]{0,3})\|salt=[0-9a-f]{64}\|id=\$\(settings get --user \k<u> secure android_id\)"" \| sha256sum\); " +
                     @"if \[ ""\$\{d%% \*\}"" = ""[0-9a-f]{64}"" \] && \[ ""\$\(getprop ro\.build\.fingerprint\)"" = ""[A-Za-z0-9._/:-]{1,160}"" \]; " +
-                    @"then (?:pm (?:disable-user|enable|default-state|uninstall)|cmd package install-existing) --user \k<u> [A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z0-9_]+)+; else echo DD_GUARD_MISMATCH; exit 3; fi\z",
+                    @"then (?:(?:pm (?:disable-user|enable|default-state|uninstall)|cmd package install-existing) --user \k<u> [A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z0-9_]+)+" +
+                    @"|cmd appops set --user \k<u> (?<p>[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z0-9_]+)+) RUN_ANY_IN_BACKGROUND (?:allow|default|ignore && am force-stop --user \k<u> \k<p>))" +
+                    @"; else echo DD_GUARD_MISMATCH; exit 3; fi\z",
         RegexOptions.CultureInvariant)]
     private static partial Regex Pattern();
 }

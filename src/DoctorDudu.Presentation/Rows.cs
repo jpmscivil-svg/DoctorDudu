@@ -65,7 +65,7 @@ public sealed class AppRowViewModel : ObservableObject
     public string Origin => (Item.State is null ? "Unknown origin" : Item.State.IsSystem ? "System" : "Installed by you") + (Item.Research is null ? "" : " · researched");
 
     public string StateText => Item.Status == ObservationStatus.Observed && Item.State is not null
-        ? (Item.State.Installed ? EnabledStateText.Describe(Item.State.EnabledState) : "Removed (can be put back)")
+        ? (Item.State.Installed ? EnabledStateText.Describe(Item.State.EnabledState) + (Item.BackgroundBlocked == true ? " · kept out of background" : "") : "Removed (can be put back)")
         : ObservationStatusText.Describe(Item.Status);
 
     public Tone StateTone => Item.Status != ObservationStatus.Observed ? Tone.Warning
@@ -133,7 +133,7 @@ public static class Formatting
     public static string Role(DoctorDudu.Android.Read.ProcessRole role) => role switch
     {
         DoctorDudu.Android.Read.ProcessRole.AndroidCore => "part of Android",
-        DoctorDudu.Android.Read.ProcessRole.OnScreen => "on screen now",
+        DoctorDudu.Android.Read.ProcessRole.OnScreen => "in use by what is on screen",
         DoctorDudu.Android.Read.ProcessRole.Noticeable => "doing something you can notice, like playing sound",
         DoctorDudu.Android.Read.ProcessRole.Background => "running in the background",
         DoctorDudu.Android.Read.ProcessRole.Home => "home screen",
@@ -174,6 +174,7 @@ public static class Formatting
             RecordEventKind.FirmwareObserved => "Firmware",
             RecordEventKind.DecisionRecorded => "Decision",
             RecordEventKind.DecisionCleared => "Decision cleared",
+            RecordEventKind.Maintenance => "Maintenance",
             _ => "Note",
         },
         e.Summary,

@@ -49,6 +49,8 @@ public sealed class MainViewModel : ObservableObject
         AppsPage = new AppsPageViewModel(Decide, row => _ = InvestigateAsync(row), (row, action) => _ = ChangeAsync(row, action));
         AppsPage.InvestigateAllCommand = new RelayCommand(async () => await InvestigateAllAsync());
         HealthPage.CheckForUpdate = CheckForUpdateAsync;
+        HealthPage.FreeCaches = FreeCachesAsync;
+        AppsPage.OpenOnTv = row => _ = OpenOnTvAsync(row);
         NetworkPage.OpenApp = id =>
         {
             SelectedSection = Sections.First(x => x.Key == "apps");
@@ -263,6 +265,33 @@ public sealed class MainViewModel : ObservableObject
         finally { IsBusy = false; }
     }
 
+    private async Task OpenOnTvAsync(AppRowViewModel row)
+    {
+        if (_device is null || IsBusy || !_views.TryGetValue(_device.DeviceId, out var view)) return;
+        IsBusy = true;
+        StatusText = $"Opening {row.DisplayName} on the TV...";
+        try { StatusText = await _workspace.OpenAppInfoAsync(view, row.PackageId, CancellationToken.None); }
+        finally { IsBusy = false; }
+    }
+
+    private async Task FreeCachesAsync()
+    {
+        if (_device is null || IsBusy || !_views.TryGetValue(_device.DeviceId, out var view)) return;
+        var cache = view.Snapshot.StorageBreakdown?.Value?.AppCacheBytes;
+        var ask = new ChangeConfirmation("Free up app cache?",
+            $"On {_device.Alias}, Android will delete every app's cache{(cache is { } c ? $" (about {Formatting.Bytes(c)} at its last count)" : "")}.\n\n" +
+            "Caches are temporary files apps rebuild as you use them: apps may open a little slower the first time. No app data, settings or sign-ins are deleted.", false);
+        if (ConfirmChange is null || !ConfirmChange(ask)) { StatusText = "Nothing was changed."; return; }
+        IsBusy = true;
+        StatusText = "Freeing app cache...";
+        try
+        {
+            StatusText = await _workspace.FreeAppCachesAsync(view, CancellationToken.None);
+            RecordPage.Load(_workspace.Timeline(view.Device.DeviceId));
+        }
+        finally { IsBusy = false; }
+    }
+
     private async Task CheckForUpdateAsync()
     {
         if (_device is null || !_views.TryGetValue(_device.DeviceId, out var view)) return;
@@ -312,6 +341,12 @@ public sealed class MainViewModel : ObservableObject
                 $"What you lose: {entry?.WhatYouLose ?? "not known"}\n\nDoctor Dudu's view: {row.Item.Recommendation.Headline}.\n\n" +
                 "The app itself stays in the box's system software, so Doctor Dudu can put it back later from the Removed filter, but fresh, without its old data. " +
                 "Switch off does the same job without deleting anything.", true),
+            DeviceAction.KeepOutOfBackground => new ChangeConfirmation($"Keep {label} out of the background?",
+                $"On {_device.Alias}, {label} will be stopped now and kept from running in the background. It runs only while you use it.\n\n" +
+                "It may miss notifications, updates or recordings until you open it. Nothing is deleted, and you can allow it again from Doctor Dudu at any time.",
+                row.Item.State?.IsSystem ?? true),
+            DeviceAction.AllowBackground => new ChangeConfirmation($"Allow {label} in the background?",
+                $"On {_device.Alias}, {label} will be allowed to run in the background again, as before.", false),
             DeviceAction.Remove => new ChangeConfirmation($"Uninstall {label}?",
                 $"On {_device.Alias}, {label} (an app you installed) will be uninstalled, WITH ITS DATA.\n\n" +
                 "Doctor Dudu cannot put it back: to get it again, reinstall it from the Play Store.", true),
@@ -331,6 +366,8 @@ public sealed class MainViewModel : ObservableObject
         {
             DeviceAction.Disable => $"Switching off {label} on {_device.Alias}...",
             DeviceAction.Remove => $"Removing {label} from {_device.Alias}...",
+            DeviceAction.KeepOutOfBackground => $"Keeping {label} out of the background...",
+            DeviceAction.AllowBackground => $"Allowing {label} in the background...",
             _ => $"Putting {label} back...",
         };
         try

@@ -33,7 +33,11 @@ public sealed record AppItem(
     IReadOnlyList<ActionAvailability> Actions,
     string DeviceModel,
     string DeviceBuild,
-    ResearchSummary? Research = null);
+    ResearchSummary? Research = null)
+{
+    /// <summary>True when the app is kept out of the background (RUN_ANY_IN_BACKGROUND = ignore); null if unreadable.</summary>
+    public bool? BackgroundBlocked { get; init; }
+}
 
 public sealed record DeviceView(
     DeviceRecord Device,
@@ -161,9 +165,10 @@ public sealed partial class Workspace : IDisposable
                 }
             }
             var decision = decisions.TryGetValue(row.PackageId, out var d) ? d.Decision : OwnerDecision.None;
-            var actions = Enum.GetValues<DeviceAction>().Select(a => ActionGate.For(a, entry, row.State, TargetFor(record))).ToList();
+            bool? bg = snap.BackgroundBlocked?.Value is { } blockedSet ? blockedSet.Contains(row.PackageId) : null;
+            var actions = Enum.GetValues<DeviceAction>().Select(a => ActionGate.For(a, entry, row.State, TargetFor(record), bg)).ToList();
             return new AppItem(row.PackageId, entry?.Label ?? row.PackageId, row.Status, row.Problem, row.State, entry, rec, decision, actions,
-                record.Model, record.Firmware.BuildFingerprint, summary);
+                record.Model, record.Firmware.BuildFingerprint, summary) { BackgroundBlocked = bg };
         }).ToList();
 
         var identity = record.Tier switch
@@ -231,6 +236,17 @@ public sealed partial class Workspace : IDisposable
         foreach (var p in _store.PendingChanges(deviceId))
         {
             var row = snap.Packages.FirstOrDefault(r => r.PackageId == p.PackageId);
+            if (p.Kind == ChangeKind.Background)
+            {
+                if (snap.BackgroundBlocked?.Value is not { } set) continue;
+                var blockedNow = set.Contains(p.PackageId);
+                var wanted = (BackgroundMode)(int)p.To == BackgroundMode.Ignore;
+                _store.RecordChangeOutcome(p.Nonce, blockedNow == wanted ? ChangeOutcomeKind.Done : ChangeOutcomeKind.NotMade,
+                    (EnabledState)(int)(blockedNow ? BackgroundMode.Ignore : (BackgroundMode)(int)p.To),
+                    blockedNow == wanted ? $"Confirmed on a later read: {p.PackageId} is {(blockedNow ? "kept out of" : "allowed in")} the background."
+                        : $"Confirmed on a later read: {p.PackageId} did not change.");
+                continue;
+            }
             if (p.Kind != ChangeKind.State)
             {
                 var installed = row?.State?.Installed;

@@ -18,6 +18,12 @@ public enum ChangeVerb
     Remove,
     /// <summary>Put a removed built-in app back for this user.</summary>
     PutBack,
+    /// <summary>RUN_ANY_IN_BACKGROUND -> ignore, then stop the app now.</summary>
+    BlockBackground,
+    /// <summary>RUN_ANY_IN_BACKGROUND -> default.</summary>
+    BackgroundDefault,
+    /// <summary>RUN_ANY_IN_BACKGROUND -> allow.</summary>
+    BackgroundAllow,
 }
 
 /// <summary>What the guarded command reported. Interpreted by the sender, which knows the wire format.</summary>
@@ -41,12 +47,16 @@ public interface IChangeSender
     Task<SendResult> SendAsync(IDeviceSource source, string packageId, ChangeVerb verb, string expectedBuildFingerprint, CancellationToken ct);
 
     /// <summary>Opens one fixed settings screen on the TV (it changes nothing). Implemented by the write module.</summary>
-    Task<SendResult> OpenScreenAsync(IDeviceSource source, DeviceScreen screen, CancellationToken ct) =>
+    Task<SendResult> OpenScreenAsync(IDeviceSource source, DeviceScreen screen, CancellationToken ct, string? packageId = null) =>
+        Task.FromResult(new SendResult(SendVerdict.NotSent, "not supported"));
+
+    /// <summary>Asks Android to delete every app's cache (temporary files apps rebuild). Implemented by the write module.</summary>
+    Task<SendResult> FreeAppCachesAsync(IDeviceSource source, CancellationToken ct) =>
         Task.FromResult(new SendResult(SendVerdict.NotSent, "not supported"));
 }
 
 /// <summary>Settings screens Doctor Dudu can open on the TV for the owner to use with the remote.</summary>
-public enum DeviceScreen { SystemUpdate, About }
+public enum DeviceScreen { SystemUpdate, About, AppInfo }
 
 public enum ChangeResultKind { Done, NotMade, Blocked, Unknown }
 
@@ -96,6 +106,9 @@ public sealed partial class Workspace
         var fingerprint = await inspector.ReadFingerprintAsync(ct).ConfigureAwait(false);
         if (fingerprint != view.Device.Firmware.BuildFingerprint)
             return new(ChangeResultKind.Blocked, "The box's firmware is not the one Doctor Dudu last read. Rescan before changing anything.", fresh);
+
+        if (action is DeviceAction.KeepOutOfBackground or DeviceAction.AllowBackground)
+            return await ApplyBackgroundAsync(view, fresh, source, inspector, row, packageId, action, fingerprint!, ct).ConfigureAwait(false);
 
         // Policy, using the fresh state.
         var entry = _catalogue.Find(packageId);
@@ -184,6 +197,106 @@ public sealed partial class Workspace
         _store.RecordChangeOutcome(nonce, ChangeOutcomeKind.Unknown, observed?.EnabledState, unknown);
         return new(ChangeResultKind.Unknown, unknown, final);
     }
+
+    /// <summary>
+    /// Keep out of / allow in the background, with the same safeguards as other changes: fresh read of the mode,
+    /// policy, durable intent (modes stored as integers), one guarded command, read-back, UNKNOWN if unconfirmed.
+    /// </summary>
+    private async Task<ChangeResult> ApplyBackgroundAsync(DeviceView view, DeviceView fresh, IDeviceSource source, DeviceInspector inspector,
+        PackageRow row, string packageId, DeviceAction action, string fingerprint, CancellationToken ct)
+    {
+        var mode = BackgroundModeText.Parse(await inspector.ReadBackgroundModeAsync(packageId, UserId, ct).ConfigureAwait(false));
+        if (mode is null) return new(ChangeResultKind.Blocked, "Its background setting could not be read cleanly, so nothing was changed.", fresh);
+        var entry = _catalogue.Find(packageId);
+        var gate = ActionGate.For(action, entry, row.State, TargetFor(view.Device), mode == BackgroundMode.Ignore);
+        if (!gate.Available) return new(ChangeResultKind.Blocked, gate.Reason, fresh);
+
+        var label = entry?.Label ?? view.Apps.FirstOrDefault(a => a.PackageId == packageId)?.DisplayName ?? packageId;
+        var block = action == DeviceAction.KeepOutOfBackground;
+        var to = block ? BackgroundMode.Ignore : _store.ModeBeforeBlock(view.Device.DeviceId, UserId, packageId) ?? BackgroundMode.Default;
+        var verb = to switch { BackgroundMode.Ignore => ChangeVerb.BlockBackground, BackgroundMode.Allow => ChangeVerb.BackgroundAllow, _ => ChangeVerb.BackgroundDefault };
+        var nonce = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(12));
+        _store.RecordChangeIntent(nonce, view.Device.DeviceId, UserId, packageId, (EnabledState)(int)mode.Value, (EnabledState)(int)to,
+            $"Requested: {(block ? "keep out of the background" : "allow in the background")}: {label} ({packageId})", ChangeKind.Background);
+
+        var sent = await _changes!.SendAsync(source, packageId, verb, fingerprint, ct).ConfigureAwait(false);
+        if (sent.Verdict is SendVerdict.RefusedByBox or SendVerdict.NotSent)
+        {
+            _store.RecordChangeOutcome(nonce, ChangeOutcomeKind.NotMade, (EnabledState)(int)mode.Value, $"Not changed: {sent.Detail}.");
+            return new(ChangeResultKind.NotMade, sent.Verdict == SendVerdict.RefusedByBox
+                ? "Nothing changed: the box did not match the one Doctor Dudu read. Rescan and try again." : $"Nothing changed: {sent.Detail}", fresh);
+        }
+
+        var after = BackgroundModeText.Parse(await inspector.ReadBackgroundModeAsync(packageId, UserId, ct).ConfigureAwait(false));
+        // Android reports "No operations." (default) and "allow" alike as not blocked; only the blocked state is exact.
+        bool? reached = after is null ? null : block ? after == BackgroundMode.Ignore : after != BackgroundMode.Ignore;
+        var blockedNow = after is null ? (bool?)null : after == BackgroundMode.Ignore;
+        var set = view.Snapshot.BackgroundBlocked?.Value is { } old ? new HashSet<string>(old, StringComparer.Ordinal) : null;
+        if (set is not null && blockedNow is { } b) { if (b) set.Add(packageId); else set.Remove(packageId); }
+        var final = Build(fresh.Device, fresh.Snapshot with
+        {
+            BackgroundBlocked = set is null ? fresh.Snapshot.BackgroundBlocked : Observation<IReadOnlySet<string>>.Of("background-blocked", set, "cmd appops", _clock.GetUtcNow()),
+        });
+        if (reached == true)
+        {
+            var msg = block
+                ? $"Kept out of the background: {label}. It was stopped and runs only while you use it. Confirmed by reading it back."
+                : $"Allowed in the background again: {label}. Confirmed by reading it back.";
+            _store.RecordChangeOutcome(nonce, ChangeOutcomeKind.Done, (EnabledState)(int)after!.Value, msg);
+            return new(ChangeResultKind.Done, msg, final);
+        }
+        if (reached == false && sent.Verdict == SendVerdict.Uncertain)
+        {
+            _store.RecordChangeOutcome(nonce, ChangeOutcomeKind.NotMade, (EnabledState)(int)after!.Value, $"Not changed ({sent.Detail}). Confirmed by reading it back.");
+            return new(ChangeResultKind.NotMade, $"Nothing changed ({sent.Detail}).", final);
+        }
+        var unknown = $"UNKNOWN: Doctor Dudu could not confirm whether {label} changed ({sent.Detail}). It will not retry. Rescan to see its state.";
+        _store.RecordChangeOutcome(nonce, ChangeOutcomeKind.Unknown, after is null ? null : (EnabledState)(int)after.Value, unknown);
+        return new(ChangeResultKind.Unknown, unknown, final);
+    }
+
+    /// <summary>Opens one app's info screen on the TV, where the remote can clear its cache. Changes nothing by itself.</summary>
+    public async Task<string> OpenAppInfoAsync(DeviceView view, string packageId, CancellationToken ct)
+    {
+        var source = _sources.SingleOrDefault(s => s.DeviceId == view.Device.DeviceId);
+        if (source is null) return "This box is not connected.";
+        if (source.IsSimulated) return "Demo: on a real box this opens the app's page on the TV, where you can clear its cache.";
+        if (_changes is null || TargetFor(view.Device) != ChangeTarget.Live) return "Doctor Dudu cannot confirm which box this is, so it will not send anything to it.";
+        if (!PackageId.IsValid(packageId)) return "Invalid app id.";
+        var r = await _changes.OpenScreenAsync(source, DeviceScreen.AppInfo, ct, packageId).ConfigureAwait(false);
+        return r.Verdict switch
+        {
+            SendVerdict.Applied => "The app's page is open on the TV. Choose Clear cache with the remote (not Clear data, which signs you out).",
+            SendVerdict.RefusedByBox => "Nothing was opened: the box did not match the one Doctor Dudu scanned. Rescan and try again.",
+            _ => $"The TV did not open the app's page ({r.Detail}). On the box: Settings > Apps > the app > Clear cache.",
+        };
+    }
+
+    /// <summary>
+    /// Frees every app's cache (temporary files apps rebuild; never app data or sign-ins). Measures free space
+    /// before and after, and logs the result on the medical record.
+    /// </summary>
+    public async Task<string> FreeAppCachesAsync(DeviceView view, CancellationToken ct)
+    {
+        var source = _sources.SingleOrDefault(s => s.DeviceId == view.Device.DeviceId);
+        if (source is null) return "This box is not connected.";
+        if (source.IsSimulated || _changes is null) return "Demo boxes cannot be changed.";
+        if (TargetFor(view.Device) != ChangeTarget.Live) return "Doctor Dudu cannot confirm which box this is, so it will not send anything to it.";
+        var inspector = new DeviceInspector(source.Reader, _clock);
+        var before = await inspector.ReadFreeKbAsync(ct).ConfigureAwait(false);
+        var r = await _changes.FreeAppCachesAsync(source, ct).ConfigureAwait(false);
+        if (r.Verdict is SendVerdict.RefusedByBox or SendVerdict.NotSent)
+            return r.Verdict == SendVerdict.RefusedByBox ? "Nothing was done: the box did not match the one Doctor Dudu scanned. Rescan and try again." : $"Nothing was done: {r.Detail}.";
+        var after = await inspector.ReadFreeKbAsync(ct).ConfigureAwait(false);
+        var freed = before is { } b0 && after is { } a0 ? a0 - b0 : (long?)null;
+        var msg = r.Verdict == SendVerdict.Applied
+            ? $"App caches cleared. Free space {(freed is { } f ? (f > 0 ? $"went up by {FormatKb(f)}" : "did not change measurably") : "could not be measured")}. Apps rebuild their caches as you use them."
+            : $"UNKNOWN: Doctor Dudu could not confirm the caches were cleared ({r.Detail}).";
+        _store.RecordMaintenance(view.Device.DeviceId, msg);
+        return msg;
+    }
+
+    private static string FormatKb(long kb) => kb >= 1024 * 1024 ? $"{kb / 1024.0 / 1024:0.0} GB" : kb >= 1024 ? $"{kb / 1024} MB" : $"{kb} KB";
 
     private DeviceView RemoveRow(DeviceView view, string packageId) =>
         Build(view.Device, view.Snapshot with { Packages = view.Snapshot.Packages.Where(r => r.PackageId != packageId).ToList() });
