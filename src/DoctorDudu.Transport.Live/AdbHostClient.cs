@@ -5,37 +5,58 @@ using DoctorDudu.Transport.Adb;
 
 namespace DoctorDudu.Transport.Live;
 
+/// <summary>The program on Doctor Dudu's adb port is not the owner's adb, so nothing is sent to it.</summary>
+public sealed class AdbServerNotTrustedException(string message) : IOException(message);
+
 /// <summary>One line of "host:devices-l". The serial stays in memory only; it is never stored or shown.</summary>
 public sealed record AdbDeviceEntry(string Serial, string State, long TransportId, string? Model)
 {
     public bool Online => State == "device";
 }
 
+/// <summary>Confirms that the program listening on Doctor Dudu's adb port is the owner's own adb (DD-062).</summary>
+public interface IAdbServerCheck
+{
+    /// <summary>Null when the listener on this loopback port is the expected adb; otherwise why not.</summary>
+    string? Problem(int port);
+}
+
 /// <summary>
-/// The only network code in Doctor Dudu G2. It talks to the adb server on this PC's loopback address,
-/// port 5037, and nowhere else (ADB_SERVER_SOCKET and remote servers are deliberately not supported).
-/// Every operation uses a fresh connection, never retries and never starts or kills the server.
+/// The only adb network code in Doctor Dudu. It talks to Doctor Dudu's own adb server on this PC's loopback
+/// address, on a private port (5038, never the shared default 5037 that Android Studio and other tools use),
+/// and nowhere else. Before every connection the listener on that port is checked to be the owner's adb
+/// (<see cref="IAdbServerCheck"/>); there is no fallback to any other server. Every operation uses a fresh
+/// connection, never retries and never starts or kills the server.
 /// Host services used: devices-l, connect (LAN boxes only), transport-id + shell,v2,raw (registered reads only).
 /// </summary>
 public sealed class AdbHostClient
 {
-    public const int ServerPort = 5037;
+    /// <summary>Doctor Dudu's own server port. The launcher starts adb here with USB and mDNS switched off.</summary>
+    public const int OwnServerPort = 5038;
     private const int MaxReplyBytes = 64 * 1024;
+    private static readonly TimeSpan SelectDeadline = TimeSpan.FromSeconds(10);
 
     private readonly Func<CancellationToken, ValueTask<Stream>> _open;
 
     internal AdbHostClient(Func<CancellationToken, ValueTask<Stream>> open) => _open = open;
 
-    public static AdbHostClient Loopback() => new(OpenLoopbackAsync);
-
-    private static async ValueTask<Stream> OpenLoopbackAsync(CancellationToken ct)
+    /// <summary>A client for the own server, checking the listener before each connection.</summary>
+    public static AdbHostClient Loopback(IAdbServerCheck check, int port = OwnServerPort)
     {
+        ArgumentNullException.ThrowIfNull(check);
+        if (port == 5037) throw new ArgumentException("Doctor Dudu does not use the shared default adb server.", nameof(port));
+        return new(ct => OpenLoopbackAsync(port, check, ct));
+    }
+
+    private static async ValueTask<Stream> OpenLoopbackAsync(int port, IAdbServerCheck check, CancellationToken ct)
+    {
+        if (check.Problem(port) is { } problem) throw new AdbServerNotTrustedException(problem);
         var client = new TcpClient(AddressFamily.InterNetwork) { NoDelay = true };
         try
         {
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
             timeout.CancelAfter(TimeSpan.FromSeconds(3));
-            await client.ConnectAsync(IPAddress.Loopback, ServerPort, timeout.Token).ConfigureAwait(false);
+            await client.ConnectAsync(IPAddress.Loopback, port, timeout.Token).ConfigureAwait(false);
             return new OwnedStream(client);
         }
         catch
@@ -63,7 +84,18 @@ public sealed class AdbHostClient
     {
         var stream = await _open(ct).ConfigureAwait(false);
         await using var session = new AdbSession(stream);
-        var status = await session.SelectTransportAsync(transportId, ct).ConfigureAwait(false);
+        // An absolute deadline for transport selection: a listener that accepts but never answers cannot hang a scan (DD-078).
+        using var select = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        select.CancelAfter(SelectDeadline);
+        SmartSocketStatus status;
+        try
+        {
+            status = await session.SelectTransportAsync(transportId, select.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            return new ShellResult(ShellOutcome.ProtocolError, [], [], null, "Device not available: adb did not answer in time");
+        }
         if (status is SmartSocketStatus.Fail f)
             return new ShellResult(ShellOutcome.ProtocolError, [], [], null, "Device not available: " + f.Reason);
         return await session.RunShellAsync(command, limits, ct).ConfigureAwait(false);

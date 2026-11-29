@@ -26,10 +26,17 @@ public static class SyntheticOutput
         ReadRequest.Sockets k => Ok(Sockets(d, k.Table)),
         ReadRequest.BackgroundBlocked => Ok(d.BackgroundBlocked.Count == 0 ? "No operations.\n" : string.Concat(d.BackgroundBlocked.Order(StringComparer.Ordinal).Select(x => x + "\n"))),
         ReadRequest.BackgroundMode m => Ok(d.BackgroundBlocked.Contains(m.PackageId) ? $"{AppOpsParser.Op}: ignore; time=+2m10s ago\n" : "No operations.\n"),
-        ReadRequest.IdentityDigest i => Ok(Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(
-            System.Text.Encoding.UTF8.GetBytes(Transport.Adb.ShellCommand.IdentityPreimage(i.SaltHex, i.UserId, SyntheticAndroidId(d))))) + "  -\n"),
+        ReadRequest.IdentityDigest i => Ok(Digest(d, i.SaltHex, i.UserId)),
+        // An identity-bound read: the proof, the marker, then the inner read's output (its exit code and stderr).
+        ReadRequest.Bound b => Render(d, b.Inner) is var inner
+            ? inner with { Stdout = Digest(d, b.SaltHex, b.UserId) + Transport.Adb.ShellCommand.BoundMarker + "\n" + inner.Stdout }
+            : throw new InvalidOperationException(),
         _ => throw new ReadDeniedException("Not a registered read."),
     };
+
+    private static string Digest(SimulatedDevice d, string salt, int user) =>
+        Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(
+            System.Text.Encoding.UTF8.GetBytes(Transport.Adb.ShellCommand.IdentityPreimage(salt, user, SyntheticAndroidId(d))))) + "  -\n";
 
     /// <summary>A synthetic Android ID derived at run time from the demo seed (no identifier literal in source).</summary>
     public static string SyntheticAndroidId(SimulatedDevice d) =>

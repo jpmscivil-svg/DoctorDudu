@@ -197,7 +197,8 @@ public static class ArchitectureTests
     [Test("T15")]
     public static void Live_transport_talks_only_to_the_local_adb_server_with_allowed_host_services()
     {
-        Check.Equal(5037, Transport.Live.AdbHostClient.ServerPort);
+        Check.Equal(5038, Transport.Live.AdbHostClient.OwnServerPort, "Doctor Dudu's own adb server, never the shared default");
+        Check.Throws<ArgumentException>(() => Transport.Live.AdbHostClient.Loopback(new Transport.Live.WindowsAdbServerCheck("adb.exe"), 5037));
         var md = Reader(Live, out var pe);
         using (pe)
         {

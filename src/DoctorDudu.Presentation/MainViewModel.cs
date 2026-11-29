@@ -57,6 +57,12 @@ public sealed class MainViewModel : ObservableObject
         RescanCommand = new RelayCommand(async () => await RescanAsync());
         FindDevicesCommand = new RelayCommand(async () => await FindDevicesAsync());
         ConnectCommand = new RelayCommand(async () => await ConnectAsync());
+        EnrolCommand = new RelayCommand<WaitingDevice>(async w =>
+        {
+            if (w?.EnrolKey is not { } key) return;
+            _discovery.Enrol(key);
+            await FindDevicesAsync();
+        });
         DevicesPage = new DevicesPageViewModel(this);
         HealthPage = new HealthPageViewModel();
         LgAppsPage = new LgAppsPageViewModel { SendToPhoneCommand = new RelayCommand(SendChecklistToPhone) };
@@ -116,6 +122,12 @@ public sealed class MainViewModel : ObservableObject
     public RelayCommand RescanCommand { get; }
     public RelayCommand FindDevicesCommand { get; }
     public RelayCommand ConnectCommand { get; }
+    /// <summary>Adds a listed box the owner wants read (it was not read before this).</summary>
+    public RelayCommand<WaitingDevice> EnrolCommand { get; }
+    /// <summary>Box addresses the owner typed before; reconnected at start (Doctor Dudu's own adb server starts empty).</summary>
+    public IReadOnlyList<string> ReconnectAddresses { get; set; } = [];
+    /// <summary>Called when the owner connects a box by address (the desktop app remembers it).</summary>
+    public Action<string>? AddressAdded { get; set; }
 
     private string _connectAddress = "";
     private string _connectResult = "";
@@ -200,6 +212,11 @@ public sealed class MainViewModel : ObservableObject
             StatusText = "Ready. Read-only simulation.";
             return;
         }
+        foreach (var a in ReconnectAddresses)
+        {
+            try { await _discovery.ConnectAsync(a, CancellationToken.None); }
+            catch (Exception ex) when (ex is IOException or InvalidOperationException) { /* shown by discovery */ }
+        }
         await FindDevicesAsync();
     }
 
@@ -258,6 +275,8 @@ public sealed class MainViewModel : ObservableObject
         {
             ConnectResult = "Connecting...";
             ConnectResult = await _discovery.ConnectAsync(ConnectAddress, CancellationToken.None);
+            if (ConnectResult.StartsWith("connected", StringComparison.OrdinalIgnoreCase) || ConnectResult.StartsWith("already connected", StringComparison.OrdinalIgnoreCase))
+                AddressAdded?.Invoke(ConnectAddress.Trim());
         }
         finally
         {

@@ -7,7 +7,8 @@ namespace DoctorDudu.Desktop;
 internal static class Settings
 {
     private sealed record File1(bool OnlineResearch, bool NameLookup = false, string? LgTvAddress = null,
-        List<string>? LgTvAddresses = null, Dictionary<string, List<string>>? LgPrivacyDone = null);
+        List<string>? LgTvAddresses = null, Dictionary<string, List<string>>? LgPrivacyDone = null,
+        Dictionary<string, string?>? AdbEnrolled = null, List<string>? AdbAddresses = null, List<string>? WriteAllowed = null);
 
     private static File1 Load(string path)
     {
@@ -45,6 +46,44 @@ internal static class Settings
         map[address] = done.ToList();
         Save(path, f with { LgPrivacyDone = map });
     }
+
+    /// <summary>Android boxes the owner added: keyed hashes of adb serials (never the serial) and the identity first seen.</summary>
+    public sealed class Enrolment(string path) : DoctorDudu.Transport.Live.IEnrolment
+    {
+        public bool TryGet(string serialKey, out Guid? identity)
+        {
+            identity = null;
+            if (Load(path).AdbEnrolled is not { } map || !map.TryGetValue(serialKey, out var id)) return false;
+            identity = Guid.TryParse(id, out var g) ? g : null;
+            return true;
+        }
+
+        public void Set(string serialKey, Guid? identity)
+        {
+            var f = Load(path);
+            var map = f.AdbEnrolled ?? new Dictionary<string, string?>(StringComparer.Ordinal);
+            map[serialKey] = identity?.ToString("D");
+            Save(path, f with { AdbEnrolled = map });
+        }
+    }
+
+    /// <summary>Box addresses the owner typed, reconnected when Doctor Dudu starts (its own adb server starts empty).</summary>
+    public static IReadOnlyList<string> LoadAdbAddresses(string path) => Load(path).AdbAddresses ?? [];
+
+    public static void AddAdbAddress(string path, string address)
+    {
+        var f = Load(path);
+        var list = f.AdbAddresses ?? [];
+        if (!list.Contains(address, StringComparer.Ordinal)) list.Add(address);
+        Save(path, f with { AdbAddresses = list });
+    }
+
+    /// <summary>Devices the owner has allowed changes on (DD-065). Everything else is read-only.</summary>
+    public static IReadOnlyList<Guid> LoadWriteAllowed(string path) =>
+        (Load(path).WriteAllowed ?? []).Select(x => Guid.TryParse(x, out var g) ? g : Guid.Empty).Where(g => g != Guid.Empty).ToList();
+
+    public static void SaveWriteAllowed(string path, IEnumerable<Guid> ids) =>
+        Save(path, Load(path) with { WriteAllowed = ids.Select(g => g.ToString("D")).ToList() });
 
     private static void Save(string path, File1 value)
     {

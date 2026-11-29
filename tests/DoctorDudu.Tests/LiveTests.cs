@@ -53,7 +53,7 @@ public static class LiveTests
     public static async Task Invalid_addresses_never_reach_adb_and_valid_ones_use_host_connect()
     {
         var server = new FakeAdbServer();
-        var discovery = new LiveDiscovery(Client(server), Secret("a"));
+        var discovery = new LiveDiscovery(Client(server), Secret("a"), new MemoryEnrolment(addEverything: true));
         var reply = await discovery.ConnectAsync((V4(8, 8, 8, 8)), CancellationToken.None);
         Check.Contains("home network", reply);
         Check.Equal(0, server.ConnectRequests.Count, "nothing sent");
@@ -113,7 +113,7 @@ public static class LiveTests
         server.Attach(a, "127.0.0.1:5555");
         server.Attach(b, "127.0.0.1:5556");
         var secret = Secret("install-1");
-        var discovery = new LiveDiscovery(Client(server), secret);
+        var discovery = new LiveDiscovery(Client(server), secret, new MemoryEnrolment(addEverything: true));
 
         var first = await discovery.DiscoverAsync(CancellationToken.None);
         var second = await discovery.DiscoverAsync(CancellationToken.None);
@@ -128,8 +128,91 @@ public static class LiveTests
         Check.DoesNotContain(SyntheticOutput.SyntheticAndroidId(b), log, "raw id B on wire");
         Check.Equal(0, server.RefusedDeviceCommands.Count, "refused");
 
-        var other = await new LiveDiscovery(Client(server), Secret("install-2")).DiscoverAsync(CancellationToken.None);
+        var other = await new LiveDiscovery(Client(server), Secret("install-2"), new MemoryEnrolment(addEverything: true)).DiscoverAsync(CancellationToken.None);
         Check.False(other.Sources.Select(s => s.DeviceId).Intersect(first.Sources.Select(s => s.DeviceId)).Any(), "another installation cannot link the same boxes");
+    }
+
+    [Test("DD-062")]
+    public static async Task A_box_the_owner_has_not_added_is_listed_but_never_sent_a_command()
+    {
+        var server = new FakeAdbServer();
+        server.Attach(DemoFleet.CreateBoxA(), "127.0.0.1:5555");
+        var enrolment = new MemoryEnrolment();
+        var discovery = new LiveDiscovery(Client(server), Secret("e"), enrolment);
+        var first = await discovery.DiscoverAsync(CancellationToken.None);
+        Check.Equal(0, first.Sources.Count, "not read");
+        var waiting = first.Waiting.Single();
+        Check.True(waiting.CanAdd && waiting.EnrolKey is { Length: 32 }, "offered to add");
+        Check.DoesNotContain("127.0.0.1", waiting.EnrolKey!, "the key is a hash, not the serial");
+        Check.True(server.ServiceLog.All(s => s == "host:devices-l"), "only the listing: " + string.Join(",", server.ServiceLog));
+
+        discovery.Enrol(waiting.EnrolKey!);
+        var second = await discovery.DiscoverAsync(CancellationToken.None);
+        Check.Equal(1, second.Sources.Count, "read after the owner added it");
+        Check.True(enrolment.All.Single().Value is not null, "first identity remembered");
+    }
+
+    [Test("DD-062")]
+    public static async Task A_different_box_answering_at_an_added_address_is_held_back()
+    {
+        var server = new FakeAdbServer();
+        var id = server.Attach(DemoFleet.CreateBoxA(), "127.0.0.1:5555");
+        var enrolment = new MemoryEnrolment(addEverything: true);
+        var discovery = new LiveDiscovery(Client(server), Secret("swap"), enrolment);
+        Check.Equal(1, (await discovery.DiscoverAsync(CancellationToken.None)).Sources.Count);
+        server.ReplaceDeviceBehindTransport(id, DemoFleet.CreateBoxB());
+        var after = await discovery.DiscoverAsync(CancellationToken.None);
+        Check.Equal(0, after.Sources.Count, "not read as the old box");
+        Check.True(after.Waiting.Single().IsReplacement, "flagged as a different box");
+        Check.Contains("different box", after.Waiting.Single().Reason);
+    }
+
+    [Test("DD-066")]
+    public static async Task Two_boxes_with_the_same_identity_never_share_a_record_or_allow_changes()
+    {
+        var server = new FakeAdbServer();
+        server.Attach(DemoFleet.CreateBoxA(), "127.0.0.1:5555");
+        server.Attach(DemoFleet.CreateBoxA(), "127.0.0.1:5556");
+        var found = await new LiveDiscovery(Client(server), Secret("dup"), new MemoryEnrolment(addEverything: true)).DiscoverAsync(CancellationToken.None);
+        Check.Equal(2, found.Sources.Count);
+        Check.True(found.Sources[0].DeviceId != found.Sources[1].DeviceId, "separate records");
+        Check.True(found.Sources.All(s => s.Alias.Contains("same identity", StringComparison.Ordinal)), "owner is told");
+        Check.True(found.Sources.All(s => s.IdentityFingerprint.IsEmpty), "no stable identity");
+        using var dir = new TempDir();
+        using var ws = new Workspace(found.Sources, dir.File("dup.db"), TimeProvider.System);
+        var view = await ws.ScanAsync(found.Sources[1].DeviceId, CancellationToken.None); // used to throw: Single() on a shared id
+        Check.Equal(IdentityTier.C, view.Device.Tier, "never write-capable");
+    }
+
+    [Test("DD-066")]
+    public static void Invalid_or_placeholder_android_ids_never_become_an_identity()
+    {
+        var salt = Salt("p");
+        Check.Equal(IdentityDigestStatus.NoIdOnDevice, IdentityDigestParser.Parse("DD_ID_INVALID\n", salt, 0).Status);
+        foreach (var placeholder in new[] { string.Concat("9774d56d", "682e549c"), new string('0', 16) })
+        {
+            var digest = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(ShellCommand.IdentityPreimage(salt, 0, placeholder))));
+            Check.Equal(IdentityDigestStatus.NoIdOnDevice, IdentityDigestParser.Parse(digest + "  -\n", salt, 0).Status, placeholder[..4]);
+        }
+        var text = ReadRegistry.Build(new ReadRequest.IdentityDigest(salt, 0)).Text;
+        Check.Contains("DD_ID_INVALID", text);
+        Check.True(ShellCommand.IsAcceptable(text), "exact template accepted");
+        Check.False(ShellCommand.IsAcceptable(text.Replace("[!0-9a-f]", "[!0-9]", StringComparison.Ordinal)), "near miss refused");
+    }
+
+    [Test("DD-062")]
+    public static async Task Doctor_Dudu_never_uses_the_shared_adb_port_or_a_server_it_did_not_start()
+    {
+        Check.Throws<ArgumentException>(() => AdbHostClient.Loopback(new RefuseAll(), 5037));
+        var client = AdbHostClient.Loopback(new RefuseAll());
+        var result = await new LiveDiscovery(client, Secret("chk"), new MemoryEnrolment(addEverything: true)).DiscoverAsync(CancellationToken.None);
+        Check.Equal(0, result.Sources.Count);
+        Check.Contains("not Doctor Dudu", result.Problem ?? "");
+    }
+
+    private sealed class RefuseAll : IAdbServerCheck
+    {
+        public string? Problem(int port) => "The adb answering is not Doctor Dudu's own.";
     }
 
     [Test("G2")]
@@ -138,7 +221,7 @@ public static class LiveTests
         var server = new FakeAdbServer();
         var id = server.Attach(DemoFleet.CreateBoxA(), "127.0.0.1:5555");
         server.Transport(id).ListedState = "unauthorized";
-        var result = await new LiveDiscovery(Client(server), Secret("w")).DiscoverAsync(CancellationToken.None);
+        var result = await new LiveDiscovery(Client(server), Secret("w"), new MemoryEnrolment(addEverything: true)).DiscoverAsync(CancellationToken.None);
         Check.Equal(0, result.Sources.Count);
         Check.Contains("Allow", result.Waiting.Single().Reason);
         Check.True(server.ServiceLog.All(s => s == "host:devices-l"), "only the listing was requested");
@@ -148,10 +231,10 @@ public static class LiveTests
     public static async Task Unreachable_adb_is_a_plain_problem_not_a_crash()
     {
         var client = new AdbHostClient(_ => throw new IOException("refused"));
-        var result = await new LiveDiscovery(client, Secret("u")).DiscoverAsync(CancellationToken.None);
+        var result = await new LiveDiscovery(client, Secret("u"), new MemoryEnrolment(addEverything: true)).DiscoverAsync(CancellationToken.None);
         Check.Equal(0, result.Sources.Count);
         Check.Contains("Run Doctor Dudu.cmd", result.Problem ?? "");
-        Check.Contains("Run Doctor Dudu.cmd", await new LiveDiscovery(client, Secret("u")).ConnectAsync((V4(192, 168, 1, 5)), CancellationToken.None));
+        Check.Contains("Run Doctor Dudu.cmd", await new LiveDiscovery(client, Secret("u"), new MemoryEnrolment(addEverything: true)).ConnectAsync((V4(192, 168, 1, 5)), CancellationToken.None));
     }
 
     [Test("G2")]
@@ -160,7 +243,7 @@ public static class LiveTests
         using var dir = new TempDir();
         var server = new FakeAdbServer();
         server.Attach(DemoFleet.CreateBoxA(), "127.0.0.1:5555");
-        var discovery = new LiveDiscovery(Client(server), Secret("scan"));
+        var discovery = new LiveDiscovery(Client(server), Secret("scan"), new MemoryEnrolment(addEverything: true));
         var found = await discovery.DiscoverAsync(CancellationToken.None);
         using var ws = new Workspace(found.Sources, dir.File("live.db"), TimeProvider.System);
         var view = await ws.ScanAsync(found.Sources[0].DeviceId, CancellationToken.None);
@@ -209,7 +292,7 @@ public static class LiveTests
         server.Attach(DemoFleet.CreateBoxA(), "127.0.0.1:5555");
         var secret = Secret("log");
         var log = new ReadLog(dir.File("diag/read-log.txt"));
-        var found = await new LiveDiscovery(Client(server), secret, log).DiscoverAsync(CancellationToken.None);
+        var found = await new LiveDiscovery(Client(server), secret, new MemoryEnrolment(addEverything: true), log).DiscoverAsync(CancellationToken.None);
         Check.Equal(1, found.Sources.Count);
         var text = File.ReadAllText(dir.File("diag/read-log.txt"));
         Check.Contains("identity-digest", text);

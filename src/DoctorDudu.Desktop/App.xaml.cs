@@ -17,10 +17,18 @@ public partial class App : System.Windows.Application
     private Workspace? _workspace;
     private Mutex? _single;
 
-    private static string? DiagnosticsFolder(string[] args)
+    private static string? DiagnosticsFolder(string[] args) => PathArg(args, "--diagnostics");
+
+    private static string? PathArg(string[] args, string name)
     {
-        var i = Array.FindIndex(args, a => string.Equals(a, "--diagnostics", StringComparison.OrdinalIgnoreCase));
+        var i = Array.FindIndex(args, a => string.Equals(a, name, StringComparison.OrdinalIgnoreCase));
         return i >= 0 && i + 1 < args.Length && Path.IsPathFullyQualified(args[i + 1]) ? args[i + 1] : null;
+    }
+
+    /// <summary>Started without "--adb": there is no own adb server to talk to, so nothing is sent anywhere.</summary>
+    private sealed class NoAdb : IAdbServerCheck
+    {
+        public string? Problem(int port) => "Doctor Dudu was started without its own adb server. Start it with Run Doctor Dudu.cmd.";
     }
 
     protected override async void OnStartup(StartupEventArgs e)
@@ -72,7 +80,10 @@ public partial class App : System.Windows.Application
             _workspace.NameLookup.Enabled = Settings.LoadNameLookup(settingsFile);
             var lg = new WebOsConnector(new WebSocketChannelFactory(), new FilePairingStore(Path.Combine(folder, "lg-tv-pairings.json")),
                 (name, json) => SaveDiagnostic(diagnostics, name, json));
-            vm = new MainViewModel(_workspace, new LiveDiscovery(AdbHostClient.Loopback(), secret, log), lg,
+            // Doctor Dudu's own adb server (private port, USB and mDNS off), checked to be the adb the launcher named (DD-062).
+            var adb = PathArg(e.Args, "--adb");
+            IAdbServerCheck check = adb is not null && File.Exists(adb) ? new WindowsAdbServerCheck(adb) : new NoAdb();
+            vm = new MainViewModel(_workspace, new LiveDiscovery(AdbHostClient.Loopback(check), secret, new Settings.Enrolment(settingsFile), log), lg,
                 Settings.LoadLgTvAddresses(settingsFile), Settings.LoadLgPrivacyDone(settingsFile))
             {
                 // A local copy of the latest scan per box, for diagnostics and building app knowledge. Never in the repository.
@@ -87,6 +98,8 @@ public partial class App : System.Windows.Application
         {
             vm.InvestigatePage.OnlineChanged = on => Settings.SaveOnlineResearch(Path.Combine(root, "live", "settings.json"), on);
             vm.SaveForPhone = PhoneFolders.Save;
+            vm.ReconnectAddresses = Settings.LoadAdbAddresses(Path.Combine(root, "live", "settings.json"));
+            vm.AddressAdded = a => Settings.AddAdbAddress(Path.Combine(root, "live", "settings.json"), a);
             vm.LgTvsChanged = list => Settings.SaveLgTvAddresses(Path.Combine(root, "live", "settings.json"), list);
             vm.LgPrivacyChanged = (address, done) => Settings.SaveLgPrivacyDone(Path.Combine(root, "live", "settings.json"), address, done);
             vm.NetworkPage.NamesChanged = on => Settings.SaveNameLookup(Path.Combine(root, "live", "settings.json"), on);

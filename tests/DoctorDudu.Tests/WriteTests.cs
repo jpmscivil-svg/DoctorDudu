@@ -28,7 +28,7 @@ public static class WriteTests
             rig.TransportId = rig.Server.Attach(device ?? DemoFleet.CreateBoxA(), "127.0.0.1:5555");
             var client = new AdbHostClient(_ => ValueTask.FromResult(rig.Server.Connect()));
             var secret = InstallationSecret.ForTests(SHA512.HashData(Encoding.UTF8.GetBytes("g3-tests")));
-            var found = await new LiveDiscovery(client, secret).DiscoverAsync(CancellationToken.None);
+            var found = await new LiveDiscovery(client, secret, new MemoryEnrolment(addEverything: true)).DiscoverAsync(CancellationToken.None);
             rig.Ws = new Workspace(found.Sources, rig.Dir.File("live.db"), TimeProvider.System, null, sender ?? new ChangeSender());
             rig.View = await rig.Ws.ScanAsync(found.Sources[0].DeviceId, CancellationToken.None);
             return rig;
@@ -237,7 +237,7 @@ public static class WriteTests
         var tid = server.Attach(DemoFleet.CreateBoxA(), "127.0.0.1:5555");
         using var dir = new TempDir();
         var client = new AdbHostClient(_ => ValueTask.FromResult(server.Connect()));
-        var discovery = new LiveDiscovery(client, InstallationSecret.ForTests(SHA512.HashData(Encoding.UTF8.GetBytes("ui"))));
+        var discovery = new LiveDiscovery(client, InstallationSecret.ForTests(SHA512.HashData(Encoding.UTF8.GetBytes("ui"))), new MemoryEnrolment(addEverything: true));
         using var ws = new Workspace([], dir.File("ui.db"), TimeProvider.System, null, new ChangeSender());
         var answers = new Queue<bool>([false, true]);
         Presentation.ChangeConfirmation? asked = null;

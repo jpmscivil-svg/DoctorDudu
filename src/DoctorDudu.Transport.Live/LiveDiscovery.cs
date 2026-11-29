@@ -57,16 +57,61 @@ public sealed class InstallationSecret
     public byte[] Fingerprint(byte[] deviceDigest) => HMACSHA256.HashData(Key, deviceDigest);
 }
 
-/// <summary>Live mode: asks the local adb server which boxes are attached and builds a read-only source for each online one.</summary>
-public sealed class LiveDiscovery(AdbHostClient client, InstallationSecret secret, ReadLog? log = null) : IDeviceDiscovery
+/// <summary>
+/// Which adb devices the owner has added (DD-062). Keys are keyed hashes of adb serials (never the serial), each with
+/// the identity first seen there, so a different box answering at an enrolled address is not read.
+/// </summary>
+public interface IEnrolment
+{
+    bool TryGet(string serialKey, out Guid? identity);
+    void Set(string serialKey, Guid? identity);
+}
+
+/// <summary>In-memory enrolment (tests; the desktop app persists the same data in its settings).</summary>
+public sealed class MemoryEnrolment : IEnrolment
+{
+    private readonly Dictionary<string, Guid?> _map = new(StringComparer.Ordinal);
+    private readonly bool _addEverything;
+
+    /// <param name="addEverything">Tests only: behave as if the owner added every listed device.</param>
+    public MemoryEnrolment(bool addEverything = false) => _addEverything = addEverything;
+
+    public IReadOnlyDictionary<string, Guid?> All => _map;
+
+    public bool TryGet(string serialKey, out Guid? identity)
+    {
+        if (_map.TryGetValue(serialKey, out identity)) return true;
+        identity = null;
+        return _addEverything;
+    }
+
+    public void Set(string serialKey, Guid? identity) => _map[serialKey] = identity;
+}
+
+/// <summary>
+/// Live mode: asks Doctor Dudu's own adb server which devices are listed. Only devices the owner added are read;
+/// anything else is listed as "not added" without sending it a single command.
+/// </summary>
+public sealed class LiveDiscovery(AdbHostClient client, InstallationSecret secret, IEnrolment enrolment, ReadLog? log = null) : IDeviceDiscovery
 {
     public bool IsLive => true;
 
+    private string SerialKey(string serial) => Convert.ToHexStringLower(secret.Fingerprint(Encoding.UTF8.GetBytes("DoctorDudu/adb-serial|" + serial)).AsSpan(0, 16));
+
+    public void Enrol(string enrolKey) => enrolment.Set(enrolKey, null);
+
     public async Task<string> ConnectAsync(string address, CancellationToken ct)
     {
+        // Typing the address is the owner adding this box.
+        if (LanAddress.TryNormalise(address, out var hostPort, out _) && !enrolment.TryGet(SerialKey(hostPort), out _))
+            enrolment.Set(SerialKey(hostPort), null);
         try
         {
             return await client.ConnectAsync(address, ct).ConfigureAwait(false);
+        }
+        catch (AdbServerNotTrustedException ex)
+        {
+            return ex.Message;
         }
         catch (Exception ex) when (ex is IOException or System.Net.Sockets.SocketException or AdbProtocolException or OperationCanceledException)
         {
@@ -80,6 +125,10 @@ public sealed class LiveDiscovery(AdbHostClient client, InstallationSecret secre
         try
         {
             entries = await client.ListDevicesAsync(ct).ConfigureAwait(false);
+        }
+        catch (AdbServerNotTrustedException ex)
+        {
+            return new DiscoveryResult([], [], ex.Message);
         }
         catch (Exception ex) when (ex is IOException or System.Net.Sockets.SocketException or AdbProtocolException or OperationCanceledException)
         {
@@ -103,6 +152,13 @@ public sealed class LiveDiscovery(AdbHostClient client, InstallationSecret secre
                 continue;
             }
 
+            var serialKey = SerialKey(e.Serial);
+            if (!enrolment.TryGet(serialKey, out var enrolledIdentity))
+            {
+                waiting.Add(new WaitingDevice(label, "Not added. Doctor Dudu reads only the boxes you add.") { EnrolKey = serialKey });
+                continue;
+            }
+
             var executor = new LiveReadExecutor(client, e.TransportId, log);
             var digestOut = await executor.ExecuteAsync(ReadRegistry.Build(new ReadRequest.IdentityDigest(secret.SaltHex, Workspace.UserId)), ct).ConfigureAwait(false);
             var (status, digest) = digestOut.Usable ? IdentityDigestParser.Parse(digestOut.Stdout, secret.SaltHex, Workspace.UserId) : (IdentityDigestStatus.Unreadable, null);
@@ -113,6 +169,14 @@ public sealed class LiveDiscovery(AdbHostClient client, InstallationSecret secre
             {
                 fingerprint = secret.Fingerprint(digest!);
                 id = new Guid(fingerprint.AsSpan(0, 16));
+                if (enrolledIdentity is { } known && known != id)
+                {
+                    // Not the box the owner added at this address: nothing more is read from it.
+                    waiting.Add(new WaitingDevice(label, "A different box is answering where the one you added was. Nothing was read from it.")
+                    { EnrolKey = serialKey, IsReplacement = true });
+                    continue;
+                }
+                if (enrolledIdentity is null) enrolment.Set(serialKey, id);
             }
             else
             {
@@ -133,6 +197,14 @@ public sealed class LiveDiscovery(AdbHostClient client, InstallationSecret secre
                 DeviceDigestHex = digest is null ? null : Convert.ToHexStringLower(digest),
             });
         }
+
+        // Two boxes reporting the same identity (cloned or broken Android IDs): neither gets a stable identity.
+        // Each gets a fresh id for this session only, no history, and tier C (no changes) (DD-066).
+        foreach (var dup in sources.Where(s => s.IdentityFingerprint.Length > 0).GroupBy(s => s.DeviceId).Where(g => g.Count() > 1).ToList())
+            foreach (var s in dup.ToList())
+            {
+                sources[sources.IndexOf(s)] = s with { DeviceId = Guid.NewGuid(), IdentityFingerprint = ReadOnlyMemory<byte>.Empty, DeviceDigestHex = null, Alias = s.Alias + " (same identity as another box)" };
+            }
 
         // Same model twice: number them so the owner can tell them apart (identity still comes from the fingerprint).
         var named = sources.GroupBy(s => s.Alias, StringComparer.Ordinal)

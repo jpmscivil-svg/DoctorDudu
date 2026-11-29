@@ -47,9 +47,34 @@ public sealed partial record ShellCommand
     {
         ArgumentNullException.ThrowIfNull(saltHex);
         if (userId is < 0 or > 1000) throw new ArgumentOutOfRangeException(nameof(userId));
+        return new ShellCommand("identity-digest", IdentityText(saltHex, userId));
+    }
+
+    /// <summary>
+    /// The identity read. The box first checks its own Android ID has a sane shape (only lowercase hex, at least 8
+    /// characters; Android drops leading zeros, so 16 is not required) and prints DD_ID_INVALID otherwise, so broken
+    /// or placeholder IDs never become an identity (DD-066). The preimage is unchanged, so existing identities stay valid.
+    /// </summary>
+    public static string IdentityText(string saltHex, int userId)
+    {
         var u = userId.ToString(CultureInfo.InvariantCulture);
-        var text = $"printf %s \"{IdentityPrefix}|user={u}|salt={saltHex}|id=$(settings get --user {u} secure android_id)\" | sha256sum";
-        return new ShellCommand("identity-digest", text);
+        return $"i=$(settings get --user {u} secure android_id); case \"$i\" in \"\"|*[!0-9a-f]*|?|??|???|????|?????|??????|???????) echo DD_ID_INVALID;; " +
+               $"*) printf %s \"{IdentityPrefix}|user={u}|salt={saltHex}|id=$i\" | sha256sum;; esac";
+    }
+
+    /// <summary>Marker printed between the identity proof and the data in an identity-bound read.</summary>
+    public const string BoundMarker = "DD_ID_END";
+
+    /// <summary>
+    /// An identity-bound read (DD-063): one stream that proves which box answered and then runs one registered
+    /// read, so the data cannot come from a different box than the proof. <paramref name="inner"/> must itself
+    /// be a safe registered read.
+    /// </summary>
+    public static ShellCommand Bound(string saltHex, int userId, ShellCommand inner)
+    {
+        ArgumentNullException.ThrowIfNull(inner);
+        if (!IsSafe(inner.Text)) throw new ArgumentException("Only a safe registered read can be bound.", nameof(inner));
+        return new ShellCommand("bound-" + inner.TemplateId, IdentityText(saltHex, userId) + "; echo " + BoundMarker + "; " + inner.Text);
     }
 
     /// <summary>The preimage the device hashes; exposed so the host can recognise digests of empty or null IDs.</summary>
@@ -76,10 +101,18 @@ public sealed partial record ShellCommand
         Text = text;
     }
 
-    public static bool IsAcceptable(string? text) => IsSafe(text) || (text is not null && IdentityDigestPattern().IsMatch(text));
+    public static bool IsAcceptable(string? text) =>
+        IsSafe(text) || (text is not null && (IdentityDigestPattern().IsMatch(text) || (BoundPattern().Match(text) is { Success: true } b && IsSafe(b.Groups["inner"].Value))));
 
-    [GeneratedRegex(@"\Aprintf %s ""DoctorDudu/identity/v2\|user=(?<u>0|[1-9][0-9]{0,3})\|salt=(?<salt>[0-9a-f]{64})\|id=\$\(settings get --user \k<u> secure android_id\)"" \| sha256sum\z", RegexOptions.CultureInvariant)]
+    private const string IdentityRegex =
+        @"i=\$\(settings get --user (?<u>0|[1-9][0-9]{0,3}) secure android_id\); case ""\$i"" in """"\|\*\[!0-9a-f\]\*\|\?\|\?\?\|\?\?\?\|\?\?\?\?\|\?\?\?\?\?\|\?\?\?\?\?\?\|\?\?\?\?\?\?\?\) echo DD_ID_INVALID;; " +
+        @"\*\) printf %s ""DoctorDudu/identity/v2\|user=\k<u>\|salt=(?<salt>[0-9a-f]{64})\|id=\$i"" \| sha256sum;; esac";
+
+    [GeneratedRegex(@"\A" + IdentityRegex + @"\z", RegexOptions.CultureInvariant)]
     public static partial Regex IdentityDigestPattern();
+
+    [GeneratedRegex(@"\A" + IdentityRegex + @"; echo DD_ID_END; (?<inner>[^;|&$`\n]+)\z", RegexOptions.CultureInvariant)]
+    public static partial Regex BoundPattern();
 
     /// <summary>Raw (non-PTY) shell with the v2 protocol: separate stdout/stderr and an exit code.</summary>
     public string ToServiceString() => "shell,v2,raw:" + Text;
