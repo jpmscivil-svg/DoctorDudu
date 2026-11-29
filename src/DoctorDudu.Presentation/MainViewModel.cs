@@ -668,25 +668,19 @@ public sealed class MainViewModel : ObservableObject
     public async Task InvestigateAllAsync()
     {
         if (_device is null || IsBusy || !_views.TryGetValue(_device.DeviceId, out var view)) return;
-        var count = AppsPage.InvestigateCount;
+        // The exact list that will be sent, minted now; the run uses this list and nothing else (DD-096).
+        var plan = _workspace.PlanResearch(view);
+        var count = plan.Targets.Count;
         if (count == 0) { StatusText = "Nothing left to investigate."; return; }
-        // Every bulk look-up is asked for, with the count and where it goes, whether research is on or not (DD-075).
-        if (InvestigatePage.OnlineEnabled)
-        {
-            var each = new ChangeConfirmation($"Look up {count} apps online?",
-                $"Doctor Dudu will send these {count} app ids, one request each, to Google Play (play.google.com), and fetch TV Slim and CleanYourTV's public lists for your box model from GitHub. " +
-                "Those sites can see which apps you asked about. Nothing else about your box, network or PC is sent, and nothing on the box is changed.", false);
-            if (ConfirmChange is null || !ConfirmChange(each)) { StatusText = "Nothing was looked up."; return; }
-        }
-        if (!InvestigatePage.OnlineEnabled)
-        {
-            var ask = new ChangeConfirmation("Switch on online research?",
-                $"Doctor Dudu will look up {count} apps in the reviewed public sources (TV Slim, CleanYourTV for your box model, and Google Play listings).\n\n" +
-                "Only the app ids are sent, to Google Play. Nothing about your box, your network or your app list leaves this PC. Nothing on the box is changed.",
-                false);
-            if (ConfirmChange is null || !ConfirmChange(ask)) { StatusText = "Online research is still off. Nothing was looked up."; return; }
-            InvestigatePage.OnlineEnabled = true;
-        }
+        var sample = string.Join(", ", plan.Targets.Take(4)) + (count > 4 ? $" and {count - 4} more" : "");
+        var question = new ChangeConfirmation($"Look up {count} apps online?",
+            $"Doctor Dudu will send {count} app ids ({sample}), one request each, to Google Play, and read the public TV Slim and CleanYourTV lists " +
+            $"for your box model from GitHub ({string.Join(", ", plan.Hosts)}).\n\n" +
+            "Those sites see your home's public internet address, which apps you asked about (part of what is on your box), and from the file names, " +
+            "which model of box you have. Nothing else is sent: no serial number, identity, home-network address or logs. Nothing on the box is changed." +
+            (InvestigatePage.OnlineEnabled ? "" : "\n\nThis also switches online research on."), false);
+        if (ConfirmChange is null || !ConfirmChange(question)) { StatusText = "Nothing was looked up."; return; }
+        if (!InvestigatePage.OnlineEnabled) InvestigatePage.OnlineEnabled = true;
 
         IsBusy = true;
         var before = view.Apps.Where(a => a.Recommendation.Suggestion == SuggestedDecision.Investigate).Select(a => a.PackageId).ToHashSet();
@@ -694,7 +688,7 @@ public sealed class MainViewModel : ObservableObject
         {
             var progress = new Progress<(int Done, int Total, string PackageId)>(p =>
                 StatusText = p.Done < p.Total ? $"Looking up {p.Done + 1} of {p.Total}: {p.PackageId}..." : "Finishing...");
-            var updated = await _workspace.ResearchAllAsync(view, progress, CancellationToken.None);
+            var updated = await _workspace.ResearchAllAsync(view, plan, progress, CancellationToken.None);
             _views[updated.Device.DeviceId] = updated;
             if (IsShowing(updated.Device.DeviceId)) Show(updated, AppsPage.SelectedRow?.PackageId);
             var moved = updated.Apps.Where(a => before.Contains(a.PackageId)).ToList();

@@ -71,16 +71,25 @@ public static class BulkResearchTests
         var screensaverBefore = Sug(view, "com.demo.oem.screensaver");
         Check.Equal(SuggestedDecision.Investigate, Sug(view, "com.demo.oem.remoteconfig"), "unclear before");
 
-        var unchanged = await ws.ResearchAllAsync(view, null, CancellationToken.None);
+        var unchanged = await ws.ResearchAllAsync(view, ws.PlanResearch(view), null, CancellationToken.None);
         Check.Equal(0, fetcher.Asked.Count, "nothing fetched while online research is off");
 
         ws.FetchSettings.Enabled = true;
-        view = await ws.ResearchAllAsync(view, null, CancellationToken.None);
+        var plan = ws.PlanResearch(view);
+        Check.Equal(view, await ws.ResearchAllAsync(view, plan with { Targets = [.. plan.Targets, "com.not.confirmed"] }, null, CancellationToken.None), "an altered plan does nothing");
+        Check.Equal(0, fetcher.Asked.Count, "nothing fetched for an altered plan");
+        plan = ws.PlanResearch(view);
+        view = await ws.ResearchAllAsync(view, plan, null, CancellationToken.None);
+        Check.Equal(view.Device, (await ws.ResearchAllAsync(view, plan, null, CancellationToken.None)).Device, "used once only");
         Check.Equal(1, fetcher.Asked.Count(u => u == TvSlim), "shared catalogue fetched once for the whole run");
-        Check.Equal(investigateBefore, fetcher.Asked.Count(u => u.StartsWith("https://play.google.com/", StringComparison.Ordinal)), "one listing per app");
+        Check.Equal(investigateBefore, fetcher.Asked.Count(u => u.StartsWith("https://play.google.com/", StringComparison.Ordinal)), "one listing per app, and only the confirmed ones");
+        Check.True(fetcher.Asked.Where(u => u.StartsWith("https://play.google.com/", StringComparison.Ordinal)).All(u => plan.Targets.Any(t => u.Contains(t, StringComparison.Ordinal))), "exactly the plan's apps");
 
         Check.Equal(SuggestedDecision.DisableCandidate, Sug(view, "com.demo.oem.remoteconfig"), "low risk -> candidate");
         Check.Contains("from research", view.Apps.Single(a => a.PackageId == "com.demo.oem.remoteconfig").Recommendation.Headline);
+        // After a firmware update the same research is stale: kept on record, never used (DD-097).
+        var updated = ws.Refresh(view with { Device = view.Device with { Firmware = view.Device.Firmware with { BuildFingerprint = "doctordudu/ddbox/ddbox:9/PI.DEMO.A/0099:user/release-keys" } } });
+        Check.Equal(SuggestedDecision.Investigate, Sug(updated, "com.demo.oem.remoteconfig"), "stale research moves nothing");
         Check.Equal(SuggestedDecision.Keep, Sug(view, "com.example.demo.streamplayer"), "your own app -> keep if you use it");
         Check.Equal("Stream Player", view.Apps.Single(a => a.PackageId == "com.example.demo.streamplayer").DisplayName, "named from its listing");
         Check.Equal(screensaverBefore, Sug(view, "com.demo.oem.screensaver"), "research never changes a settled suggestion");

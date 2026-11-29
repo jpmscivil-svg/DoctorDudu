@@ -25,9 +25,18 @@ public enum ResearchSignal
 public sealed record ResearchFinding(string Source, string Licence, string Url, string Quote, string Context, ResearchSignal Signal = ResearchSignal.None, bool SameModel = false);
 
 /// <summary>What happened with one source: found something, nothing about this app, not listed, or not reached.</summary>
-public sealed record ResearchSourceResult(string Source, string Url, string Outcome);
+public sealed record ResearchSourceResult(string Source, string Url, string Outcome)
+{
+    /// <summary>SHA-256 of the exact document the quotes were checked against, and when it was retrieved (DD-097).</summary>
+    public string? Sha256 { get; init; }
+    public DateTimeOffset? RetrievedAt { get; init; }
+}
 
-public sealed record ResearchReport(string PackageId, DateTimeOffset At, IReadOnlyList<ResearchFinding> Findings, IReadOnlyList<ResearchSourceResult> Sources);
+public sealed record ResearchReport(string PackageId, DateTimeOffset At, IReadOnlyList<ResearchFinding> Findings, IReadOnlyList<ResearchSourceResult> Sources)
+{
+    /// <summary>The firmware the research was done for. On another firmware it is stale: shown, never used (DD-097).</summary>
+    public string? Build { get; init; }
+}
 
 /// <summary>
 /// "Look it up": reads the reviewed sources for one app and returns short, exact quotes. Only the app id leaves
@@ -98,7 +107,11 @@ public static partial class WebResearch
                         .Select(f => new ResearchFinding(name, licence, url, Trim(f.Quote), f.Context, f.Signal, f.SameModel))
                         .ToList();
                     findings.AddRange(found);
-                    sources.Add(new(name, url, found.Count == 0 ? "Nothing about this app" : $"{found.Count} mention{(found.Count == 1 ? "" : "s")}"));
+                    sources.Add(new(name, url, found.Count == 0 ? "Nothing about this app" : $"{found.Count} mention{(found.Count == 1 ? "" : "s")}")
+                    {
+                        Sha256 = r.Document.Sha256,
+                        RetrievedAt = r.Document.RetrievedAt,
+                    });
                     break;
                 case FetchResult.NotFound nf:
                     sources.Add(new(name, url, nf.Status == 404 ? "Not listed" : $"Not available (HTTP {nf.Status.ToString(CultureInfo.InvariantCulture)})"));

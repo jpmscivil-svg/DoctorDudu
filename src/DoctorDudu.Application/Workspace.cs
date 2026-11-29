@@ -10,6 +10,9 @@ using DoctorDudu.Transport.Adb;
 namespace DoctorDudu.Application;
 
 /// <summary>A device the app can read from: simulated (demo) or live (G2 reads, G3 guarded changes).</summary>
+/// <summary>A confirmed bulk look-up: exactly these app ids, to these hosts, once, before it expires (DD-096).</summary>
+public sealed record ResearchPlan(string Token, Guid DeviceId, IReadOnlyList<string> Targets, IReadOnlyList<string> Hosts, DateTimeOffset ExpiresAt);
+
 public sealed record ScanStats(string Alias, TimeSpan Elapsed, int Reads, long StdoutChars);
 
 /// <summary>One hardware qualification: a kind of change that passed its gate on this box and firmware (optionally only for one app).</summary>
@@ -236,7 +239,9 @@ public sealed partial class Workspace : IDisposable
             var entry = _catalogue.Find(row.PackageId);
             var rec = _recommender.Recommend(row.PackageId, row.State, record.Model, record.Firmware.BuildFingerprint, installed);
             ResearchSummary? summary = null;
-            if (research.TryGetValue(row.PackageId, out var payload) && ResearchAdvisor.Deserialize(payload) is { } report)
+            // Research done for another firmware is stale: it never moves a suggestion (DD-097).
+            if (research.TryGetValue(row.PackageId, out var payload) && ResearchAdvisor.Deserialize(payload) is { } report
+                && (report.Build is null || report.Build == record.Firmware.BuildFingerprint))
             {
                 summary = ResearchAdvisor.Conclude(report, entry, row.State);
                 // Research settles an "Investigate" only; it never weakens Keep or the protected list.
@@ -320,19 +325,40 @@ public sealed partial class Workspace : IDisposable
     /// "Investigate all": looks up every app whose suggestion is still Investigate, keeps each result, and returns the
     /// rebuilt view. Shared source files are fetched once per run. Nothing is changed on the box.
     /// </summary>
-    public async Task<DeviceView> ResearchAllAsync(DeviceView view, IProgress<(int Done, int Total, string PackageId)>? progress, CancellationToken ct)
+    /// <summary>
+    /// The exact list a bulk look-up will send, minted for the owner's confirmation (DD-096). The executor uses this list
+    /// and nothing else; the plan can be used once, within two minutes.
+    /// </summary>
+    public ResearchPlan PlanResearch(DeviceView view)
     {
         ArgumentNullException.ThrowIfNull(view);
-        if (!FetchSettings.Enabled) return view;
         var targets = view.Apps.Where(a => a.Recommendation.Suggestion == SuggestedDecision.Investigate && a.Status == ObservationStatus.Observed
                 && a.Decision == OwnerDecision.None && a.State?.EnabledState != EnabledState.DisabledUser)
             .Select(a => a.PackageId).ToList();
+        var hosts = targets.Count == 0 ? [] : WebResearch.PlannedUrls(targets[0], view.Device.Model).Select(u => new Uri(u).Host).Distinct().ToList();
+        var plan = new ResearchPlan(Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(16)), view.Device.DeviceId, targets, hosts, _clock.GetUtcNow() + ApprovalLifetime);
+        _researchPlans[plan.Token] = plan;
+        return plan;
+    }
+
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, ResearchPlan> _researchPlans = new(StringComparer.Ordinal);
+
+    public async Task<DeviceView> ResearchAllAsync(DeviceView view, ResearchPlan plan, IProgress<(int Done, int Total, string PackageId)>? progress, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(view);
+        ArgumentNullException.ThrowIfNull(plan);
+        // The confirmed plan, once, unaltered, in time, for this box, with research switched on.
+        if (!_researchPlans.TryRemove(plan.Token, out var issued) || issued != plan || _clock.GetUtcNow() > plan.ExpiresAt
+            || plan.DeviceId != view.Device.DeviceId || !FetchSettings.Enabled)
+            return view;
+        var targets = plan.Targets;
         var cache = new Dictionary<string, FetchResult>(StringComparer.Ordinal);
         for (var i = 0; i < targets.Count; i++)
         {
             ct.ThrowIfCancellationRequested();
             progress?.Report((i, targets.Count, targets[i]));
             var report = await WebResearch.RunAsync(_fetcher, targets[i], view.Device.Model, _clock, ct, cache).ConfigureAwait(false);
+            report = report with { Build = view.Device.Firmware.BuildFingerprint };
             _store.SaveResearch(view.Device.DeviceId, UserId, targets[i], report.At, ResearchAdvisor.Serialize(report));
         }
         progress?.Report((targets.Count, targets.Count, ""));
@@ -342,7 +368,7 @@ public sealed partial class Workspace : IDisposable
     /// <summary>Looks one app up and keeps the result, so its recommendation can update.</summary>
     public async Task<DeviceView> ResearchOneAsync(DeviceView view, string packageId, CancellationToken ct)
     {
-        var report = await WebResearch.RunAsync(_fetcher, packageId, view.Device.Model, _clock, ct).ConfigureAwait(false);
+        var report = await WebResearch.RunAsync(_fetcher, packageId, view.Device.Model, _clock, ct).ConfigureAwait(false) with { Build = view.Device.Firmware.BuildFingerprint };
         if (FetchSettings.Enabled) _store.SaveResearch(view.Device.DeviceId, UserId, packageId, report.At, ResearchAdvisor.Serialize(report));
         return Build(view.Device, view.Snapshot);
     }
