@@ -68,6 +68,9 @@ public static class Runner
     {
         // Helper mode for the L1 crash test: hold an owned adb until killed.
         if (args.Length == 3 && args[0] == "--hold-adb") return WindowsAdbTests.HoldAdb(args[1], int.Parse(args[2], System.Globalization.CultureInfo.InvariantCulture));
+        // Helper modes for the L4 crash and disk-full tests (a separate, killable Doctor Dudu process).
+        if (args.Length == 4 && args[0] == "--l4-crash") return await CrashTests.CrashChild(args[1], args[2], args[3]);
+        if (args.Length == 3 && args[0] == "--l4-diskfull") return await CrashTests.DiskFullChild(args[1], args[2]);
         var filter = args.FirstOrDefault(a => !a.StartsWith("--", StringComparison.Ordinal));
         var tests = typeof(Runner).Assembly.GetTypes()
             .SelectMany(t => t.GetMethods(BindingFlags.Public | BindingFlags.Static | BindingFlags.Instance))

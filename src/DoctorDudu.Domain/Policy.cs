@@ -132,6 +132,8 @@ public sealed record ChangeContext
     public bool? RolesKnown { get; init; }
     /// <summary>Kinds of change qualified for exactly this app and version on this box and firmware (never global or borrowed, DD-083/106).</summary>
     public QualifiedFeatures Qualified { get; init; } = QualifiedFeatures.None;
+    /// <summary>The one action an unspent owner authorisation allows for this app as it is now (DD-119); never a qualification.</summary>
+    public DeviceAction? OneTestAuthorised { get; init; }
 }
 
 /// <summary>Decides, with a plain-English reason, whether a device-changing action may be offered.</summary>
@@ -166,7 +168,7 @@ public static class ActionGate
         var held = "Not qualified on this box and firmware yet, so it stays off.";
         switch (action)
         {
-            case DeviceAction.Disable or DeviceAction.Restore when state.Installed && !context.Qualified.HasFlag(QualifiedFeatures.SwitchOffOn):
+            case DeviceAction.Disable or DeviceAction.Restore when state.Installed && !context.Qualified.HasFlag(QualifiedFeatures.SwitchOffOn) && context.OneTestAuthorised != action:
                 return new(action, false, held);
             case DeviceAction.Disable or DeviceAction.Restore when state.VersionCode is null:
                 return new(action, false, "The app's version was not read, so nothing is changed. Rescan first.");

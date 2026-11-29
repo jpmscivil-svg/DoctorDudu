@@ -306,6 +306,7 @@ public sealed class FakeAdbServer
                 line.Append(Encoding.ASCII.GetString(chunk));
                 if (line.ToString().Contains("\nDD_READY_", StringComparison.Ordinal)) { hooked = true; WhileWaitingForCommit?.Invoke(transport); }
             }
+            if (Encoding.ASCII.GetString(chunk).Contains("DD_POST_", StringComparison.Ordinal)) AfterGuardedChange?.Invoke(transport);
             if (Fault == FakeFault.DropAfterChange && Encoding.ASCII.GetString(chunk).Contains("DD_POST_", StringComparison.Ordinal)) { dropped = true; server.Dispose(); }
             if (!dropped) await WritePacketsAsync(server, ShellPacketId.Stdout, chunk);
         }

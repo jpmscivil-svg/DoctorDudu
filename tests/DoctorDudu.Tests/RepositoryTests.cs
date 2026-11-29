@@ -56,4 +56,15 @@ public static class RepositoryTests
         foreach (var expected in new[] { "LICENSE", "records.db", "model.gguf", "adbkey", "platform/adb.exe" })
             Check.True(rules.Contains(expected), "blocked: " + expected);
     }
+
+    [Test("DD-119")]
+    public static void Nothing_shipped_can_authorise_a_test_step()
+    {
+        var root = RepoRoot() ?? throw new CheckFailedException("Repository root not found.");
+        var callers = Directory.EnumerateFiles(Path.Combine(root, "src"), "*.cs", SearchOption.AllDirectories)
+            .Where(f => !f.Contains(Path.DirectorySeparatorChar + "obj" + Path.DirectorySeparatorChar, StringComparison.Ordinal))
+            .Where(f => File.ReadAllText(f).Contains("AuthoriseOneTest(", StringComparison.Ordinal))
+            .Select(f => Path.GetRelativePath(root, f).Replace('\\', '/')).ToList();
+        Check.True(callers.SequenceEqual(["src/DoctorDudu.Application/Workspace.cs"]), "only its definition: " + string.Join(", ", callers));
+    }
 }

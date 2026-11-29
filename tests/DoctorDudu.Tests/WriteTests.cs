@@ -915,4 +915,82 @@ public static class WriteTests
         Check.Contains("refused", r.Message);
         Check.False(r.View.SessionEnded, "a certain outcome keeps the session");
     }
+
+    private static OneTestAuthorisation AuthFor(Rig rig, string pkg, DeviceAction action, EnabledState target, TimeSpan? life = null, long? version = null)
+    {
+        var st = rig.View.Apps.Single(a => a.PackageId == pkg).State!;
+        return new OneTestAuthorisation(rig.View.Device.DeviceId, rig.View.Device.Firmware.BuildFingerprint, pkg, version ?? st.VersionCode!.Value, st.Install!.Fingerprint(),
+            st.EnabledState, action, target, rig.Clock.GetUtcNow() + (life ?? TimeSpan.FromMinutes(30)), "first-test-lab");
+    }
+
+    private static async Task<ChangeResult> DoWithoutQualifying(Rig rig, string pkg, DeviceAction action)
+    {
+        rig.View = rig.Ws.Refresh(rig.View);
+        var (approval, why) = rig.Ws.RequestApproval(rig.View, pkg, action);
+        if (approval is null) return new ChangeResult(ChangeResultKind.Blocked, why, rig.View);
+        if (!rig.Ws.Confirm(approval)) return new ChangeResult(ChangeResultKind.Blocked, "not confirmed", rig.View);
+        var r = await rig.Ws.ApplyChangeAsync(rig.View, approval, CancellationToken.None);
+        rig.View = r.View;
+        return r;
+    }
+
+    [Test("DD-119")]
+    public static async Task A_one_test_authorisation_allows_exactly_one_step_and_is_never_a_qualification()
+    {
+        const string Pkg = "com.demo.oem.analytics";
+        using var rig = await Rig.StartAsync();
+        Check.Equal(ChangeResultKind.Blocked, (await DoWithoutQualifying(rig, Pkg, DeviceAction.Disable)).Kind, "nothing without a qualification or an authorisation");
+
+        rig.Ws.Permissions.AuthoriseOneTest(AuthFor(rig, Pkg, DeviceAction.Disable, EnabledState.DisabledUser));
+        rig.View = rig.Ws.Refresh(rig.View);
+        var app = rig.View.Apps.Single(a => a.PackageId == Pkg);
+        Check.True(app.Actions.Single(a => a.Action == DeviceAction.Disable).Available, "the authorised step is offered");
+        var off = await DoWithoutQualifying(rig, Pkg, DeviceAction.Disable);
+        Check.Equal(ChangeResultKind.Done, off.Kind, off.Message);
+        Check.Equal(EnabledState.DisabledUser, rig.DeviceState(Pkg));
+        Check.Equal(QualifiedFeatures.None, rig.Ws.Permissions.For(rig.View.Device.DeviceId, rig.View.Device.Firmware.BuildFingerprint, Pkg, app.State!.VersionCode), "a passed step is not a qualification");
+        Check.False(rig.View.Apps.Single(a => a.PackageId == Pkg).Actions.Single(a => a.Action == DeviceAction.Restore).Available, "the inverse needs its own authorisation");
+
+        // The inverse, separately authorised, to exactly the recorded state.
+        rig.Ws.Permissions.AuthoriseOneTest(AuthFor(rig, Pkg, DeviceAction.Restore, EnabledState.Default));
+        var on = await DoWithoutQualifying(rig, Pkg, DeviceAction.Restore);
+        Check.Equal(ChangeResultKind.Done, on.Kind, on.Message);
+        Check.Equal(EnabledState.Default, rig.DeviceState(Pkg));
+        Check.Equal(ChangeResultKind.Blocked, (await DoWithoutQualifying(rig, Pkg, DeviceAction.Disable)).Kind, "both authorisations are spent");
+        Check.Equal(2, rig.Server.ChangeCommands.Count, "one guarded session per authorised step");
+    }
+
+    [Test("DD-119")]
+    public static async Task An_authorisation_that_does_not_match_exactly_or_was_spent_allows_nothing()
+    {
+        const string Pkg = "com.demo.oem.analytics";
+        using var rig = await Rig.StartAsync();
+        foreach (var (what, auth) in new (string, OneTestAuthorisation)[]
+        {
+            ("another version", AuthFor(rig, Pkg, DeviceAction.Disable, EnabledState.DisabledUser, version: 999)),
+            ("another install", AuthFor(rig, Pkg, DeviceAction.Disable, EnabledState.DisabledUser) with { InstallFingerprint = new string('a', 32) }),
+            ("another firmware", AuthFor(rig, Pkg, DeviceAction.Disable, EnabledState.DisabledUser) with { Build = "other/fp" }),
+            ("another box", AuthFor(rig, Pkg, DeviceAction.Disable, EnabledState.DisabledUser) with { DeviceId = Guid.NewGuid() }),
+            ("another app", AuthFor(rig, Pkg, DeviceAction.Disable, EnabledState.DisabledUser) with { PackageId = "com.demo.oem.screensaver" }),
+            ("expired", AuthFor(rig, Pkg, DeviceAction.Disable, EnabledState.DisabledUser, life: TimeSpan.FromSeconds(-1))),
+            ("the other direction", AuthFor(rig, Pkg, DeviceAction.Disable, EnabledState.DisabledUser) with { Before = EnabledState.DisabledUser, Action = DeviceAction.Restore, Target = EnabledState.Default }),
+        })
+        {
+            rig.Ws.Permissions.AuthoriseOneTest(auth);
+            Check.Equal(ChangeResultKind.Blocked, (await DoWithoutQualifying(rig, Pkg, DeviceAction.Disable)).Kind, what);
+        }
+        Check.Throws<ArgumentException>(() => rig.Ws.Permissions.AuthoriseOneTest(AuthFor(rig, Pkg, DeviceAction.Disable, EnabledState.Default)), "a switch-off leads to switched off");
+        Check.Throws<ArgumentException>(() => rig.Ws.Permissions.AuthoriseOneTest(AuthFor(rig, Pkg, DeviceAction.Remove, EnabledState.Default)), "only switch off and on");
+        Check.Equal(0, rig.Server.ChangeCommands.Count, "nothing was sent");
+
+        // Spent by an attempt that changed nothing (the box saw a change and refused): it cannot be retried.
+        rig.Ws.Permissions.AuthoriseOneTest(AuthFor(rig, Pkg, DeviceAction.Disable, EnabledState.DisabledUser));
+        rig.Server.WhileWaitingForCommit = t => t.InputMethod = Pkg + "/.Ime";
+        Check.Equal(ChangeResultKind.NotMade, (await DoWithoutQualifying(rig, Pkg, DeviceAction.Disable)).Kind, "STALE");
+        rig.Server.WhileWaitingForCommit = null;
+        rig.Server.Transport(rig.TransportId).InputMethod = "null";
+        rig.View = await rig.Ws.ScanAsync(rig.View.Device.DeviceId, CancellationToken.None);
+        Check.Equal(ChangeResultKind.Blocked, (await DoWithoutQualifying(rig, Pkg, DeviceAction.Disable)).Kind, "spent");
+        Check.Equal(1, rig.Server.ChangeCommands.Count);
+    }
 }

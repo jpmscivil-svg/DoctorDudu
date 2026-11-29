@@ -19,7 +19,12 @@ public sealed class RealShell : IDisposable
     /// <summary>This machine's real boot id, which the template reads from /proc.</summary>
     public static string HostBootId => File.ReadAllText("/proc/sys/kernel/random/boot_id").Trim();
 
-    public string Root { get; } = Path.Combine(Path.GetTempPath(), "dd-realshell-" + Guid.NewGuid().ToString("N"));
+    public string Root { get; private init; } = Path.Combine(Path.GetTempPath(), "dd-realshell-" + Guid.NewGuid().ToString("N"));
+
+    private RealShell() { }
+
+    /// <summary>The same stub box again, as another process left it (L4: the box outlives a crashed Doctor Dudu).</summary>
+    public static RealShell Reopen(string root) => new() { Root = root };
     public string State => Path.Combine(Root, "state");
     private string Bin => Path.Combine(Root, "bin");
 

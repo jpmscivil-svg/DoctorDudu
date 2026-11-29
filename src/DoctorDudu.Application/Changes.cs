@@ -172,6 +172,17 @@ public sealed partial class Workspace
         return (verb, to, recorded is not null, null);
     }
 
+    /// <summary>When the change rests on a one-test authorisation: null if the plan is exactly the authorised step.</summary>
+    private string? OneTestMismatch(Guid deviceId, string? build, PackageObservation state, DeviceAction action, EnabledState target)
+    {
+        if (Permissions.For(deviceId, build, state.PackageId, state.VersionCode).HasFlag(QualifiedFeatures.SwitchOffOn)) return null;
+        var auth = Permissions.OneTestFor(deviceId, build, state, _clock.GetUtcNow());
+        if (auth is null) return "Not qualified on this box and firmware yet, so it stays off.";
+        if (auth.Action != action || auth.Target != target)
+            return $"The authorised test step is {auth.Action} to {auth.Target}; this would be {action} to {target}. Nothing is planned.";
+        return null;
+    }
+
     /// <summary>
     /// Issues the plan the owner is asked about (DD-105): an offer, not yet executable. Returns null with a reason if the
     /// change is not offered. Call <see cref="Confirm"/> when the owner says Yes, <see cref="Revoke"/> otherwise.
@@ -192,6 +203,7 @@ public sealed partial class Workspace
         if (string.IsNullOrEmpty(source.BootId)) return (null, "This box does not show its boot id, so a restart could not be noticed. It stays read-only.");
         var plan = PlanFor(view.Device.DeviceId, action, app.State, view.Device.Firmware.BuildFingerprint);
         if (plan.Refusal is not null) return (null, plan.Refusal);
+        if (OneTestMismatch(view.Device.DeviceId, view.Device.Firmware.BuildFingerprint, app.State, action, plan.Target) is { } wrong) return (null, wrong);
         var now = _clock.GetUtcNow();
         foreach (var old in _offers.Values.Where(o => o.Approval.ExpiresAt < now && !o.Confirmed).ToList()) _offers.TryRemove(old.Approval.Nonce, out _);
         var approval = new ChangeApproval(Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(16)), view.Device.DeviceId,
@@ -328,6 +340,13 @@ public sealed partial class Workspace
         // The same plan the owner confirmed, or nothing (e.g. the record a switch-back-on relies on changed meanwhile).
         var plan = PlanFor(view.Device.DeviceId, action, row.State, fingerprint);
         if (plan.Refusal is not null) return new(ChangeResultKind.Blocked, plan.Refusal, fresh);
+        // Not qualified: only an owner's one-test authorisation for exactly this step, spent now, before anything is sent (DD-119).
+        if (!context.Qualified.HasFlag(QualifiedFeatures.SwitchOffOn))
+        {
+            if (OneTestMismatch(view.Device.DeviceId, fingerprint, row.State, action, plan.Target) is { } wrong) return new(ChangeResultKind.Blocked, wrong, fresh);
+            if (Permissions.OneTestFor(view.Device.DeviceId, fingerprint, row.State, _clock.GetUtcNow()) is not { } auth || !Permissions.TrySpendOneTest(auth))
+                return new(ChangeResultKind.Blocked, "The authorisation for this test step was already used or has expired. Nothing was sent.", fresh);
+        }
         if (plan.Verb != approval.Verb || plan.Target != approval.Target || plan.Exact != approval.ExactRestore)
             return new(ChangeResultKind.Blocked, "What switching this app back on would restore changed since you confirmed, so nothing was sent. Decide again.", fresh);
 

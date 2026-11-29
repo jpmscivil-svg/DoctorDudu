@@ -128,17 +128,41 @@ public static class Program
             return ($"{r.Kind}; box state right after {state}, 2 s later {settled}", r.Kind == ChangeResultKind.Unknown);
         });
 
-        await Scenario("L3", "an UNKNOWN blocks further changes to the app until a later complete scan settles it", "second change not offered", async () =>
+        await Scenario("L3", "an UNKNOWN ends the session; on a new session it still blocks the app until a later complete scan settles it", "session ended; second change not offered", async () =>
         {
             Cli("shell", "pm", "default-state", "--user", "0", Fixture);
             using var cts = new CancellationTokenSource();
             var first = await lab.DoAsync(DeviceAction.Disable, new ChangeSender { Answered = cts.Cancel }, ct: cts.Token);
-            await lab.RescanAsync();
+            var ended = lab.Ws.Refresh(lab.View).SessionEnded;
+            await lab.RediscoverAsync();
             var app = lab.View.Apps.Single(a => a.PackageId == Fixture);
             var offered = app.Actions.Any(a => a.Available);
+            var why = app.Actions.First(a => a.Action == (app.State?.EnabledState == EnabledState.DisabledUser ? DeviceAction.Restore : DeviceAction.Disable)).Reason;
             Cli("shell", "pm", "default-state", "--user", "0", Fixture);
-            return ($"first {first.Kind}; anything offered afterwards={offered}", first.Kind == ChangeResultKind.Unknown && !offered);
+            return ($"first {first.Kind}; session ended={ended}; new session valid={!lab.View.SessionEnded}; offered={offered} ({why[..Math.Min(45, why.Length)]})",
+                first.Kind == ChangeResultKind.Unknown && ended && !lab.View.SessionEnded && !offered && why.Contains("UNKNOWN", StringComparison.Ordinal));
         });
+
+        // ---- Transport reuse (DD-100/report 25 L3): a reconnect gets a new transport id; the old one reaches nothing ----
+        await Scenario("L3", "reconnect: the old session's transport id is never reused and an old plan sends nothing", "new id > old; Blocked, nothing sent, final 0", async () =>
+        {
+            Cli("shell", "pm", "default-state", "--user", "0", Fixture);
+            await lab.RescanAsync();
+            lab.QualifyCurrent();
+            var (a, _) = lab.Ws.RequestApproval(lab.View, Fixture, DeviceAction.Disable);
+            var confirmed = a is not null && lab.Ws.Confirm(a);
+            var oldId = lab.TransportOf(lab.Source);
+            Cli("disconnect", _serial);
+            Cli("connect", _serial);
+            for (var i = 0; i < 15 && !Cli("devices").Contains(_serial + "\tdevice", StringComparison.Ordinal); i++) await Task.Delay(1000);
+            var r = a is null ? null : await lab.Ws.ApplyChangeAsync(lab.View, a, CancellationToken.None);
+            var state = Oracle();
+            await lab.RediscoverAsync();
+            var newId = lab.TransportOf(lab.Current);
+            return ($"confirmed={confirmed}; old id {oldId}, new id {newId}; {r?.Kind}: {r?.Message}; state {state}",
+                confirmed && newId > oldId && r?.Kind == ChangeResultKind.Blocked && state == 0);
+        });
+        Note("Not run: a real endpoint swap (a second emulator answering on the same address). One emulator per job; the identity re-check is covered by the fake server and the boot/identity guard tests.");
 
         // ---- L5: policy on the real box ----
         await Scenario("L5", "unconfirmed plan applied directly", "Blocked, nothing sent", async () =>
@@ -232,7 +256,7 @@ public static class Program
         var psi = new ProcessStartInfo(_adb) { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
         psi.ArgumentList.Add("-P");
         psi.ArgumentList.Add(_port.ToString(CultureInfo.InvariantCulture));
-        if (args[0] is not ("connect" or "devices"))
+        if (args[0] is not ("connect" or "disconnect" or "devices"))
         {
             psi.ArgumentList.Add("-s");
             psi.ArgumentList.Add(_serial);
@@ -263,7 +287,21 @@ public static class Program
         public required Workspace Ws { get; init; }
         public required IDeviceSource Source { get; init; }
         public required SwitchableSender Sender { get; init; }
+        public required LiveDiscovery Discovery { get; init; }
+        public IDeviceSource Current { get; set; } = null!;
         public DeviceView View { get; set; } = null!;
+
+        /// <summary>The owner's Find boxes: a new session for the same box in the same workspace and record.</summary>
+        public async Task RediscoverAsync()
+        {
+            Cli("connect", _serial);
+            var found = await Discovery.DiscoverAsync(CancellationToken.None);
+            Ws.SetSources(found.Sources);
+            Current = found.Sources.Single(s => s.DeviceId == Source.DeviceId);
+            await RescanAsync();
+        }
+
+        public long TransportOf(IDeviceSource s) => ((LiveReadExecutor)s.Reader).TransportId;
 
         public PackageObservation? App() => View.Apps.FirstOrDefault(a => a.PackageId == Fixture)?.State;
 
@@ -271,8 +309,8 @@ public static class Program
         {
             Cli("connect", serial);
             var client = AdbHostClient.Loopback(new LabServerCheck(), port);
-            var found = await new LiveDiscovery(client, InstallationSecret.ForTests(RandomNumberGenerator.GetBytes(64)), new MemoryEnrolment(addEverything: true))
-                .DiscoverAsync(CancellationToken.None);
+            var discovery = new LiveDiscovery(client, InstallationSecret.ForTests(RandomNumberGenerator.GetBytes(64)), new MemoryEnrolment(addEverything: true));
+            var found = await discovery.DiscoverAsync(CancellationToken.None);
             var source = found.Sources.Single(s => !s.IdentityFingerprint.IsEmpty);
             var catalogue = Catalogue.Load(new MemoryStream(Encoding.UTF8.GetBytes(
                 """{"catalogueVersion":"lab-1","notice":"G4c lab fixture only.","entries":[{"packageId":"dev.doctordudu.fixture","label":"Lab fixture","purpose":"A synthetic app that exists only on the lab emulator.","whatYouLose":"Nothing: it does nothing.","risk":"Optional","protected":false,"dependsOn":[],"neededBy":[],"evidence":[{"id":"lab:fixture","claim":"Synthetic lab fixture.","appliesToModel":"any"}]}]}""")));
@@ -281,7 +319,7 @@ public static class Program
             var sender = new SwitchableSender();
             var ws = new Workspace(found.Sources, Path.Combine(dir, "lab.db"), TimeProvider.System, catalogue, sender);
             ws.Permissions.Set(source.DeviceId, true);
-            var lab = new Lab { Ws = ws, Source = source, Sender = sender };
+            var lab = new Lab { Ws = ws, Source = source, Sender = sender, Discovery = discovery, Current = source };
             lab.View = await ws.ScanAsync(source.DeviceId, CancellationToken.None);
             return lab;
         }

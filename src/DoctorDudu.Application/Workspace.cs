@@ -26,6 +26,15 @@ public sealed record ScanStats(string Alias, TimeSpan Elapsed, int Reads, long S
 /// </summary>
 public sealed record Qualification(Guid DeviceId, string Build, QualifiedFeatures Feature, string PackageId, long VersionCode, string EvidenceId);
 
+/// <summary>
+/// The owner's explicit authorisation of ONE physical test step (DD-119): one box, firmware, app, version and install,
+/// the state it must be in now, the one action and the state it leads to, until an expiry, under one evidence id.
+/// It is not a qualification: it allows exactly one attempt, is spent when that attempt starts, and the inverse needs
+/// its own authorisation. Nothing in the shipped app creates one (only the separate first-test harness does).
+/// </summary>
+public sealed record OneTestAuthorisation(Guid DeviceId, string Build, string PackageId, long VersionCode, string InstallFingerprint,
+    EnabledState Before, DeviceAction Action, EnabledState Target, DateTimeOffset Expires, string EvidenceId);
+
 /// <summary>Which boxes may be changed, and which exact changes passed qualification where (DD-065/083/106).</summary>
 public sealed class ChangePermissions
 {
@@ -81,6 +90,45 @@ public sealed class ChangePermissions
         lock (_gate)
             return _qualified.Where(q => q.DeviceId == deviceId && q.Build == build && q.PackageId == packageId && q.VersionCode == versionCode)
                 .Aggregate(QualifiedFeatures.None, (f, q) => f | q.Feature);
+    }
+
+    private readonly List<OneTestAuthorisation> _oneTests = [];
+    private readonly HashSet<OneTestAuthorisation> _spent = [];
+
+    /// <summary>Records the owner's authorisation of one test step (DD-119). Only switch off / switch back on, one step each.</summary>
+    public void AuthoriseOneTest(OneTestAuthorisation a)
+    {
+        ArgumentNullException.ThrowIfNull(a);
+        PackageId.Require(a.PackageId);
+        var targetOk = a.Action switch
+        {
+            DeviceAction.Disable => a.Target == EnabledState.DisabledUser && a.Before is EnabledState.Default or EnabledState.Enabled,
+            DeviceAction.Restore => a.Target is EnabledState.Default or EnabledState.Enabled && a.Before == EnabledState.DisabledUser,
+            _ => false,
+        };
+        if (!targetOk) throw new ArgumentException("A test step is one switch-off (from on) or one switch-back-on (from switched off).", nameof(a));
+        if (a.DeviceId == Guid.Empty || string.IsNullOrWhiteSpace(a.Build) || string.IsNullOrWhiteSpace(a.EvidenceId) || a.VersionCode < 0
+            || a.InstallFingerprint is not { Length: 32 } || !a.InstallFingerprint.All(char.IsAsciiHexDigitLower))
+            throw new ArgumentException("A test step names the box, firmware, app version, install and the evidence id.", nameof(a));
+        lock (_gate) _oneTests.Add(a);
+        Interlocked.Increment(ref _revision);
+    }
+
+    /// <summary>The unspent, unexpired authorisation that matches this app exactly as it is now, if any.</summary>
+    public OneTestAuthorisation? OneTestFor(Guid deviceId, string? build, PackageObservation? state, DateTimeOffset now)
+    {
+        if (build is null || state is not { Installed: true, VersionCode: { } v, Install: { } install }) return null;
+        var fp = install.Fingerprint();
+        lock (_gate)
+            return _oneTests.FirstOrDefault(a => !_spent.Contains(a) && now < a.Expires && a.DeviceId == deviceId && a.Build == build
+                && a.PackageId == state.PackageId && a.VersionCode == v && a.InstallFingerprint == fp && a.Before == state.EnabledState);
+    }
+
+    /// <summary>Spends the authorisation: true for the one attempt that takes it. (The policy revision is unchanged, so the
+    /// confirmed plan that spent it stays valid until its COMMIT.)</summary>
+    public bool TrySpendOneTest(OneTestAuthorisation a)
+    {
+        lock (_gate) return _oneTests.Contains(a) && _spent.Add(a);
     }
 
     /// <summary>Box-wide maintenance (cache trimming) cannot be qualified in this version.</summary>
@@ -340,6 +388,7 @@ public sealed partial class Workspace : IDisposable
             Evidence = entry is null || entry.Evidence.Count == 0 ? EvidenceScope.Unknown : entry.Evidence.Select(e => e.ScopeFor(record.Model, build)).Min(),
             ExactRestoreKnown = state is not null && _store.StateBeforeSwitchOff(record.DeviceId, UserId, packageId, build, state.Install?.Fingerprint()) is not null,
             Qualified = features,
+            OneTestAuthorised = features.HasFlag(QualifiedFeatures.SwitchOffOn) ? null : Permissions.OneTestFor(record.DeviceId, build, state, _clock.GetUtcNow())?.Action,
         };
     }
 
