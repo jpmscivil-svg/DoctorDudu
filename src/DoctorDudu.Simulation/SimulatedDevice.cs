@@ -44,4 +44,8 @@ public sealed record SimulatedDevice(
     long DataUsedKb,
     string? ThermalStatus,
     IReadOnlyList<SimulatedPackage> Packages,
-    IReadOnlyList<SimulatedSetting> Settings);
+    IReadOnlyList<SimulatedSetting> Settings)
+{
+    /// <summary>Apps blocked from running in the background (app op RUN_ANY_IN_BACKGROUND = ignore).</summary>
+    public IReadOnlySet<string> BackgroundBlocked { get; init; } = new HashSet<string>(StringComparer.Ordinal);
+}

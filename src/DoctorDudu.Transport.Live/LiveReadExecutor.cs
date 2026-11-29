@@ -16,7 +16,7 @@ public sealed class LiveReadExecutor(AdbHostClient client, long transportId, Rea
     /// Package dumps can be large on real boxes (Google Play services runs to megabytes), so that one
     /// template gets a bigger output cap and longer time; everything else keeps the default.
     /// </summary>
-    public static ShellLimits LimitsFor(ShellCommand command) => command.TemplateId == "dumpsys-package"
+    public static ShellLimits LimitsFor(ShellCommand command) => command.TemplateId is "dumpsys-package" or "netstats"
         ? new ShellLimits(16 * 1024 * 1024, TimeSpan.FromSeconds(60))
         : ShellLimits.ReadDefault;
 
@@ -28,6 +28,7 @@ public sealed class LiveReadExecutor(AdbHostClient client, long transportId, Rea
             var started = ReadLog.Start();
             var r = await client.ShellAsync(TransportId, command, LimitsFor(command), ct).ConfigureAwait(false);
             log?.Record(TransportId, command, r, started);
+            if (command.TemplateId is "netstats" or "proc-net" or "meminfo-processes" or "appops-query") log?.SaveRaw(command.Text, r.Stdout, r.Stderr);
             return new ReadOutput(r.Outcome, Encoding.UTF8.GetString(r.Stdout), Encoding.UTF8.GetString(r.Stderr), r.ExitCode, r.Error);
         }
         catch (Exception ex) when (ex is IOException or AdbProtocolException or System.Net.Sockets.SocketException)

@@ -47,7 +47,11 @@ public static class PackageListParser
     }
 }
 
-public sealed record PackageDumpResult(ObservationStatus Status, PackageObservation? Package, string? Problem);
+public sealed record PackageDumpResult(ObservationStatus Status, PackageObservation? Package, string? Problem)
+{
+    /// <summary>The app's Linux user id ("userId=" in the dump), used to match network and memory figures to apps.</summary>
+    public int? Uid { get; init; }
+}
 
 /// <summary>
 /// Strict parser for "dumpsys package &lt;id&gt;" (architecture 15 §4, finding DD-049):
@@ -98,6 +102,7 @@ public static partial class PackageDumpParser
         string? versionName = null;
         long? versionCode = null;
         bool? isSystem = null;
+        int? appUid = null;
         Dictionary<string, string>? user = null;
         var userLines = 0;
 
@@ -110,6 +115,10 @@ public static partial class PackageDumpParser
             {
                 var token = line["    versionCode=".Length..].Split(' ')[0];
                 if (long.TryParse(token, NumberStyles.None, CultureInfo.InvariantCulture, out var vc)) versionCode = vc;
+            }
+            else if (line.StartsWith("    userId=", StringComparison.Ordinal))
+            {
+                if (int.TryParse(line["    userId=".Length..].Split(' ')[0], NumberStyles.None, CultureInfo.InvariantCulture, out var au)) appUid = au;
             }
             else if (line.StartsWith("    pkgFlags=[", StringComparison.Ordinal))
                 isSystem = line.Contains(" SYSTEM ", StringComparison.Ordinal);
@@ -135,7 +144,7 @@ public static partial class PackageDumpParser
 
         var obs = new PackageObservation(packageId, userId, (EnabledState)enabled, installedText == "true",
             isSystem.Value, versionName, versionCode, source, at);
-        return new(ObservationStatus.Observed, obs, null);
+        return new(ObservationStatus.Observed, obs, null) { Uid = appUid };
     }
 
     private static Dictionary<string, string>? ParseKeyValues(string rest)
@@ -259,12 +268,22 @@ public static class DiskStatsParser
     }
 }
 
-public sealed record ProcessMemory(string Name, long Kb);
+/// <summary>How Android ranks a process (dumpsys meminfo "Total PSS by OOM adjustment"), in plain words.</summary>
+public enum ProcessRole { Unknown, AndroidCore, OnScreen, Noticeable, Background, Home, LastUsed, Cached }
 
-/// <summary>Parses the "Total PSS by process:" section of "dumpsys meminfo": lines like "    123,456K: com.app (pid 123 / activities)".</summary>
+public sealed record ProcessMemory(string Name, long Kb)
+{
+    public ProcessRole Role { get; init; } = ProcessRole.Unknown;
+}
+
+/// <summary>
+/// Parses "dumpsys meminfo": the "Total PSS by process:" list (lines like "    123,456K: com.app (pid 123 / activities)"),
+/// and the "Total PSS by OOM adjustment:" groups (Native, System, Persistent, Foreground, Visible, Perceptible,
+/// Heavy Weight, Backup, A Services, Home, Previous, B Services, Cached), each followed by its processes.
+/// </summary>
 public static partial class MemoryByProcessParser
 {
-    public static IReadOnlyList<ProcessMemory>? Parse(string stdout, int top = 12)
+    public static IReadOnlyList<ProcessMemory>? Parse(string stdout, int top = int.MaxValue)
     {
         var lines = stdout.Replace("\r", "", StringComparison.Ordinal).Split('\n');
         var start = Array.FindIndex(lines, l => l.Trim() == "Total PSS by process:");
@@ -274,12 +293,46 @@ public static partial class MemoryByProcessParser
         {
             var m = PssLine().Match(lines[i]);
             if (!m.Success) break;
-            if (long.TryParse(m.Groups["kb"].Value.Replace(",", "", StringComparison.Ordinal), NumberStyles.None, CultureInfo.InvariantCulture, out var kb))
-                list.Add(new ProcessMemory(m.Groups["name"].Value, kb));
+            if (Kb(m.Groups["kb"].Value) is { } kb) list.Add(new ProcessMemory(m.Groups["name"].Value, kb));
         }
-        return list.OrderByDescending(p => p.Kb).Take(top).ToList();
+
+        var roles = new Dictionary<string, ProcessRole>(StringComparer.Ordinal);
+        var oom = Array.FindIndex(lines, l => l.Trim() == "Total PSS by OOM adjustment:");
+        if (oom >= 0)
+        {
+            var role = ProcessRole.Unknown;
+            for (var i = oom + 1; i < lines.Length; i++)
+            {
+                var m = OomLine().Match(lines[i]);
+                if (!m.Success) break;
+                var label = m.Groups["label"].Value.Trim();
+                var pid = label.IndexOf(" (pid ", StringComparison.Ordinal);
+                if (pid < 0) role = RoleFor(label);
+                else roles.TryAdd(label[..pid], role);
+            }
+        }
+        return list.Select(p => roles.TryGetValue(p.Name, out var r) ? p with { Role = r } : p)
+            .OrderByDescending(p => p.Kb).Take(top).ToList();
     }
+
+    public static ProcessRole RoleFor(string group) => group switch
+    {
+        "Native" or "System" or "Persistent" or "Persistent Service" => ProcessRole.AndroidCore,
+        "Foreground" or "Visible" => ProcessRole.OnScreen,
+        "Perceptible" => ProcessRole.Noticeable,
+        "Heavy Weight" or "Backup" or "A Services" or "B Services" => ProcessRole.Background,
+        "Home" => ProcessRole.Home,
+        "Previous" => ProcessRole.LastUsed,
+        "Cached" => ProcessRole.Cached,
+        _ => ProcessRole.Unknown,
+    };
+
+    private static long? Kb(string s) =>
+        long.TryParse(s.Replace(",", "", StringComparison.Ordinal), NumberStyles.None, CultureInfo.InvariantCulture, out var kb) ? kb : null;
 
     [System.Text.RegularExpressions.GeneratedRegex(@"^\s+(?<kb>[\d,]+)K: (?<name>[^\s(]+)")]
     private static partial System.Text.RegularExpressions.Regex PssLine();
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"^\s+(?<kb>[\d,]+)K: (?<label>.+)$")]
+    private static partial System.Text.RegularExpressions.Regex OomLine();
 }

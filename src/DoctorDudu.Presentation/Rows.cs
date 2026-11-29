@@ -129,6 +129,19 @@ public sealed record TimelineRow(string When, string Kind, string Summary, Tone 
 
 public static class Formatting
 {
+    /// <summary>What Android's ranking of a process means, in plain words.</summary>
+    public static string Role(DoctorDudu.Android.Read.ProcessRole role) => role switch
+    {
+        DoctorDudu.Android.Read.ProcessRole.AndroidCore => "part of Android",
+        DoctorDudu.Android.Read.ProcessRole.OnScreen => "on screen now",
+        DoctorDudu.Android.Read.ProcessRole.Noticeable => "doing something you can notice, like playing sound",
+        DoctorDudu.Android.Read.ProcessRole.Background => "running in the background",
+        DoctorDudu.Android.Read.ProcessRole.Home => "home screen",
+        DoctorDudu.Android.Read.ProcessRole.LastUsed => "the last app you used",
+        DoctorDudu.Android.Read.ProcessRole.Cached => "cached: idle, freed when memory is needed",
+        _ => "",
+    };
+
     public static string Bytes(long bytes) => bytes >= 1024L * 1024 * 1024
         ? (bytes / 1024d / 1024d / 1024d).ToString("0.0", CultureInfo.InvariantCulture) + " GB"
         : bytes >= 1024 * 1024 ? (bytes / 1024d / 1024d).ToString("0", CultureInfo.InvariantCulture) + " MB"

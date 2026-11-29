@@ -24,6 +24,14 @@ public abstract record ReadRequest
     public sealed record DiskStats : ReadRequest;
     /// <summary>Memory use per process (dumpsys meminfo, "Total PSS by process").</summary>
     public sealed record MemoryByProcess : ReadRequest;
+    /// <summary>Android's traffic records per app (dumpsys netstats, UID stats).</summary>
+    public sealed record NetStats : ReadRequest;
+    /// <summary>The kernel's open-socket table (no contents, only addresses, ports, state and owner uid).</summary>
+    public sealed record Sockets(SocketTable Table) : ReadRequest;
+    /// <summary>Apps currently blocked from running in the background (app op RUN_ANY_IN_BACKGROUND = ignore).</summary>
+    public sealed record BackgroundBlocked(int UserId) : ReadRequest;
+    /// <summary>One app's background mode (app op RUN_ANY_IN_BACKGROUND).</summary>
+    public sealed record BackgroundMode(string PackageId, int UserId) : ReadRequest;
     /// <summary>On-device SHA-256 of the installation salt and Android ID. The raw ID is never returned.</summary>
     public sealed record IdentityDigest(string SaltHex, int UserId) : ReadRequest;
 }
@@ -75,6 +83,12 @@ public static class ReadRegistry
         ReadRequest.Thermal => new("thermal", "dumpsys thermalservice"),
         ReadRequest.DiskStats => new("diskstats", "dumpsys diskstats"),
         ReadRequest.MemoryByProcess => new("meminfo-processes", "dumpsys meminfo"),
+        ReadRequest.NetStats => new("netstats", "dumpsys netstats --full --uid"),
+        ReadRequest.Sockets k when Enum.IsDefined(k.Table) => new("proc-net", "cat /proc/net/" + SocketFile(k.Table)),
+        ReadRequest.BackgroundBlocked b when ValidUser(b.UserId)
+            => new("appops-query", $"cmd appops query-op --user {I(b.UserId)} {AppOpsParser.Op} ignore"),
+        ReadRequest.BackgroundMode m when ValidUser(m.UserId) && PackageId.IsValid(m.PackageId)
+            => new("appops-get", $"cmd appops get --user {I(m.UserId)} {m.PackageId} {AppOpsParser.Op}"),
         ReadRequest.IdentityDigest i when ValidUser(i.UserId) && IsSaltHex(i.SaltHex)
             => ShellCommand.IdentityDigest(i.SaltHex, i.UserId),
         _ => throw new ReadDeniedException($"Read request not in registry: {request}"),
@@ -130,8 +144,24 @@ public static class ReadRegistry
             ["dumpsys", "thermalservice"] => new ReadRequest.Thermal(),
             ["dumpsys", "diskstats"] => new ReadRequest.DiskStats(),
             ["dumpsys", "meminfo"] => new ReadRequest.MemoryByProcess(),
+            ["dumpsys", "netstats", "--full", "--uid"] => new ReadRequest.NetStats(),
+            ["cat", var path] when path.StartsWith("/proc/net/", StringComparison.Ordinal) && TrySocket(path["/proc/net/".Length..], out var tbl) => new ReadRequest.Sockets(tbl),
+            ["cmd", "appops", "query-op", "--user", var u, AppOpsParser.Op, "ignore"] when TryUser(u, out var uid) => new ReadRequest.BackgroundBlocked(uid),
+            ["cmd", "appops", "get", "--user", var u, var pkg, AppOpsParser.Op] when TryUser(u, out var uid) => new ReadRequest.BackgroundMode(pkg, uid),
             _ => null,
         };
+    }
+
+    private static string SocketFile(SocketTable t) => t switch
+    {
+        SocketTable.Tcp => "tcp", SocketTable.Tcp6 => "tcp6", SocketTable.Udp => "udp", SocketTable.Udp6 => "udp6",
+        _ => throw new ReadDeniedException("Unknown socket table."),
+    };
+
+    private static bool TrySocket(string name, out SocketTable t)
+    {
+        t = name switch { "tcp" => SocketTable.Tcp, "tcp6" => SocketTable.Tcp6, "udp" => SocketTable.Udp, "udp6" => SocketTable.Udp6, _ => (SocketTable)(-1) };
+        return Enum.IsDefined(t);
     }
 
     private static bool IsSaltHex(string? s) => s is { Length: 64 } && s.All(c => c is (>= '0' and <= '9') or (>= 'a' and <= 'f'));

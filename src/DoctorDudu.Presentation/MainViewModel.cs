@@ -44,9 +44,15 @@ public sealed class MainViewModel : ObservableObject
         ConnectCommand = new RelayCommand(async () => await ConnectAsync());
         DevicesPage = new DevicesPageViewModel(this);
         HealthPage = new HealthPageViewModel();
+        NetworkPage = new NetworkPageViewModel(workspace) { RefreshCommand = new RelayCommand(async () => await RefreshNetworkAsync()) };
         AppsPage = new AppsPageViewModel(Decide, row => _ = InvestigateAsync(row), (row, action) => _ = ChangeAsync(row, action));
         AppsPage.InvestigateAllCommand = new RelayCommand(async () => await InvestigateAllAsync());
         HealthPage.CheckForUpdate = CheckForUpdateAsync;
+        NetworkPage.OpenApp = id =>
+        {
+            SelectedSection = Sections.First(x => x.Key == "apps");
+            AppsPage.ShowApp(id);
+        };
         HealthPage.OpenApp = id =>
         {
             SelectedSection = Sections.First(x => x.Key == "apps");
@@ -86,6 +92,7 @@ public sealed class MainViewModel : ObservableObject
 
     public DevicesPageViewModel DevicesPage { get; }
     public HealthPageViewModel HealthPage { get; }
+    public NetworkPageViewModel NetworkPage { get; }
     public AppsPageViewModel AppsPage { get; }
     public SettingsPageViewModel SettingsPage { get; }
     public InvestigatePageViewModel InvestigatePage { get; }
@@ -101,6 +108,7 @@ public sealed class MainViewModel : ObservableObject
             {
                 "devices" => DevicesPage,
                 "health" => HealthPage,
+                "network" => NetworkPage,
                 "config" => SettingsPage,
                 "investigate" => InvestigatePage,
                 "record" => RecordPage,
@@ -238,6 +246,22 @@ public sealed class MainViewModel : ObservableObject
         }
     }
 
+    private async Task RefreshNetworkAsync()
+    {
+        if (_device is null || !_views.TryGetValue(_device.DeviceId, out var view)) return;
+        IsBusy = true;
+        StatusText = "Reading network use...";
+        try
+        {
+            var updated = await _workspace.ReadNetworkAsync(view, CancellationToken.None);
+            _views[_device.DeviceId] = updated;
+            NetworkPage.Load(updated);
+            StatusText = $"Network use read at {DateTime.Now:HH:mm}. Nothing was changed.";
+        }
+        catch (InvalidOperationException ex) { StatusText = ex.Message; }
+        finally { IsBusy = false; }
+    }
+
     private async Task CheckForUpdateAsync()
     {
         if (_device is null || !_views.TryGetValue(_device.DeviceId, out var view)) return;
@@ -253,6 +277,7 @@ public sealed class MainViewModel : ObservableObject
         var d = _workspace.StorageDurability;
         HealthPage.Load(view, $"Journal mode {d.JournalMode.ToUpperInvariant()}, synchronous FULL, foreign keys on - checked when opened.", _workspace.Catalogue);
         AppsPage.Load(view, keepSelection);
+        NetworkPage.Load(view);
         SettingsPage.Load(view);
         RecordPage.Load(_workspace.Timeline(view.Device.DeviceId));
     }

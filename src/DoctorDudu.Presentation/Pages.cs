@@ -50,6 +50,10 @@ public sealed class HealthDetail
     public string Footnote { get; init; } = "";
     public bool HasList => List.Count > 0;
     public bool HasNotes => Notes.Count > 0;
+    /// <summary>A second, highlighted list shown above the main one (e.g. apps running in the background).</summary>
+    public string ExtraHeading { get; init; } = "";
+    public IReadOnlyList<DetailRow> Extra { get; init; } = [];
+    public bool HasExtra => Extra.Count > 0;
     /// <summary>An optional button under the summary (e.g. open System update on the TV).</summary>
     public string ActionText { get; init; } = "";
     public System.Windows.Input.ICommand? ActionCommand { get; init; }
@@ -96,20 +100,30 @@ public sealed class HealthPageViewModel : PageViewModel
         void Add(HealthCard card, Func<HealthDetail> detail) { Cards.Add(card); _details[card.Title] = detail; }
 
         // ---- Memory ----
+        var procs = s.MemoryByProcess?.Value;
+        var background = procs?.Where(p => p.Role == ProcessRole.Background).ToList() ?? [];
+        DetailRow ProcRow(ProcessMemory p)
+        {
+            var id = p.Name.Split(':')[0];
+            var note = Formatting.Role(p.Role) is { Length: > 0 } r ? r + " · " + p.Name : p.Name;
+            return new DetailRow(Label(id), Formatting.Kb(p.Kb), note, -1, OpenApp is not null && labels.ContainsKey(id) ? new RelayCommand(() => OpenApp(id)) : null);
+        }
         if (s.Memory.Value is { } m)
-            Add(new("Memory available", Formatting.Kb(m.AvailableKb), $"of {Formatting.Kb(m.TotalKb)}. Available memory is not a speed score: Android keeps apps cached on purpose.", "Observed", Tone.Neutral),
+            Add(new("Memory available", Formatting.Kb(m.AvailableKb),
+                    $"of {Formatting.Kb(m.TotalKb)}. " + (background.Count > 0 ? $"{background.Count} app{(background.Count == 1 ? "" : "s")} running in the background. Low memory is not a speed score." : "Available memory is not a speed score: Android keeps apps cached on purpose."),
+                    "Observed", Tone.Neutral),
                 () => new HealthDetail
                 {
                     Title = "Memory",
-                    Summary = $"{Formatting.Kb(m.AvailableKb)} of {Formatting.Kb(m.TotalKb)} is available. Android fills spare memory with recently used apps on purpose, so a low number is normal and not a problem by itself.",
+                    Summary = $"{Formatting.Kb(m.AvailableKb)} of {Formatting.Kb(m.TotalKb)} is available. Android keeps recently used apps cached on purpose: a cached app uses no processor and is dropped the moment memory is needed, so it is not a problem. "
+                        + (background.Count == 0 ? "Nothing is running in the background right now." : "Apps running in the background without being on screen are different: they use processor and network while you are not using them. They are listed first."),
                     Facts = [new("Total memory", Formatting.Kb(m.TotalKb)), new("Available now", Formatting.Kb(m.AvailableKb), "", m.TotalKb == 0 ? -1 : 100.0 * (m.TotalKb - m.AvailableKb) / m.TotalKb)],
+                    ExtraHeading = "RUNNING IN THE BACKGROUND",
+                    Extra = background.Select(ProcRow).ToList(),
                     ListHeading = "USING THE MOST MEMORY RIGHT NOW",
-                    List = s.MemoryByProcess?.Value?.Select(p =>
-                    {
-                        var id = p.Name.Split(':')[0];
-                        return new DetailRow(Label(id), Formatting.Kb(p.Kb), p.Name, -1, OpenApp is not null && labels.ContainsKey(id) ? new RelayCommand(() => OpenApp(id)) : null);
-                    }).ToList() ?? [],
-                    Footnote = s.MemoryByProcess?.Value is null ? "Per-app memory could not be read on this box." : "From the box's own memory report (dumpsys meminfo). Figures change from minute to minute.",
+                    List = procs?.Take(12).Select(ProcRow).ToList() ?? [],
+                    Footnote = procs is null ? "Per-app memory could not be read on this box."
+                        : "From the box's own memory report (dumpsys meminfo). Figures change from minute to minute. To stop an app running in the background, open it and use Keep out of the background or Switch off.",
                 });
         else
             Add(new("Memory available", "-", "", ObservationStatusText.Describe(s.Memory.Status), Tone.Warning), () => new HealthDetail { Title = "Memory", Summary = "Memory could not be read on this scan." });

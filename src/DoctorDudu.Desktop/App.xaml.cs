@@ -65,9 +65,10 @@ public partial class App : System.Windows.Application
             var diagnostics = DiagnosticsFolder(e.Args) ?? Path.Combine(folder, "diagnostics");
             var log = new ReadLog(Path.Combine(diagnostics, "read-log.txt"));
             _workspace = new Workspace([], Path.Combine(folder, "medical-record.db"), TimeProvider.System, Catalogue.LoadEmbeddedKnowledge(), new ChangeSender(log),
-                (gate, settings) => new HttpEvidenceFetcher(gate, settings, TimeProvider.System));
+                (gate, settings) => new HttpEvidenceFetcher(gate, settings, TimeProvider.System), new ReverseDnsNamer());
             var settingsFile = Path.Combine(folder, "settings.json");
             _workspace.FetchSettings.Enabled = Settings.LoadOnlineResearch(settingsFile);
+            _workspace.NameLookup.Enabled = Settings.LoadNameLookup(settingsFile);
             vm = new MainViewModel(_workspace, new LiveDiscovery(AdbHostClient.Loopback(), secret, log))
             {
                 // A local copy of the latest scan per box, for diagnostics and building app knowledge. Never in the repository.
@@ -78,7 +79,11 @@ public partial class App : System.Windows.Application
             };
         }
 
-        if (!demo) vm.InvestigatePage.OnlineChanged = on => Settings.SaveOnlineResearch(Path.Combine(root, "live", "settings.json"), on);
+        if (!demo)
+        {
+            vm.InvestigatePage.OnlineChanged = on => Settings.SaveOnlineResearch(Path.Combine(root, "live", "settings.json"), on);
+            vm.NetworkPage.NamesChanged = on => Settings.SaveNameLookup(Path.Combine(root, "live", "settings.json"), on);
+        }
         var window = new MainWindow { DataContext = vm };
         MainWindow = window;
         window.Show();

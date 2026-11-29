@@ -73,12 +73,14 @@ public sealed partial class Workspace : IDisposable
     public Catalogue Catalogue => _catalogue;
 
     private readonly IChangeSender? _changes;
+    private readonly IAddressNamer? _namer;
     private readonly Dictionary<Guid, FirmwareChange> _firmwareChanges = [];
 
     public Workspace(IReadOnlyList<IDeviceSource> sources, string databasePath, TimeProvider clock, Catalogue? catalogue = null, IChangeSender? changes = null,
-        Func<UrlGate, FetchSettings, IEvidenceFetcher>? fetcher = null)
+        Func<UrlGate, FetchSettings, IEvidenceFetcher>? fetcher = null, IAddressNamer? namer = null)
     {
         _changes = changes;
+        _namer = namer;
         _sources = sources;
         _clock = clock;
         _store = new MedicalRecordStore(databasePath, clock);

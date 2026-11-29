@@ -3,7 +3,14 @@ using DoctorDudu.Transport.Adb;
 
 namespace DoctorDudu.Android.Read;
 
-public sealed record PackageRow(string PackageId, ObservationStatus Status, PackageObservation? State, string? Problem);
+public sealed record PackageRow(string PackageId, ObservationStatus Status, PackageObservation? State, string? Problem)
+{
+    /// <summary>The app's Linux user id, when the dump showed it.</summary>
+    public int? Uid { get; init; }
+}
+
+/// <summary>What the box is doing on the network: Android's traffic records, and the connections open right now.</summary>
+public sealed record NetworkSnapshot(DateTimeOffset ReadAt, Observation<NetworkTraffic> Traffic, Observation<IReadOnlyList<SocketConnection>> Connections);
 
 public sealed record SettingRow(SettingsNamespace Namespace, string Key, ObservationStatus Status, string? Value);
 
@@ -27,6 +34,9 @@ public sealed record DeviceSnapshot(
     public Observation<string>? DisplayId { get; init; }
     public Observation<StorageBreakdown>? StorageBreakdown { get; init; }
     public Observation<IReadOnlyList<ProcessMemory>>? MemoryByProcess { get; init; }
+    public NetworkSnapshot? Network { get; init; }
+    /// <summary>Apps blocked from running in the background (RUN_ANY_IN_BACKGROUND = ignore).</summary>
+    public Observation<IReadOnlySet<string>>? BackgroundBlocked { get; init; }
 }
 
 /// <summary>Collects a read-only snapshot through the registry. Works with any IReadExecutor.</summary>
@@ -69,7 +79,7 @@ public sealed class DeviceInspector(IReadExecutor executor, TimeProvider clock)
                     continue;
                 }
                 var parsed = PackageDumpParser.Parse(dump.Stdout, id, userId, "dumpsys package", now);
-                rows.Add(new PackageRow(id, parsed.Status, parsed.Package, parsed.Problem));
+                rows.Add(new PackageRow(id, parsed.Status, parsed.Package, parsed.Problem) { Uid = parsed.Uid });
             }
         }
 
@@ -112,9 +122,17 @@ public sealed class DeviceInspector(IReadExecutor executor, TimeProvider clock)
             ? Observation<IReadOnlyList<ProcessMemory>>.Of("memory-by-process", pl, "dumpsys meminfo", now, "kB")
             : Observation<IReadOnlyList<ProcessMemory>>.Missing("memory-by-process", procOut.Usable ? ObservationStatus.ParseError : StatusFor(procOut), "dumpsys meminfo", now);
 
+        var network = await ReadNetworkAsync(ct).ConfigureAwait(false);
+        var bgOut = await Run(new ReadRequest.BackgroundBlocked(userId), ct);
+        var blocked = bgOut.Usable && AppOpsParser.ParsePackages(bgOut.Stdout) is { } bl
+            ? Observation<IReadOnlySet<string>>.Of("background-blocked", bl, "cmd appops query-op", now)
+            : Observation<IReadOnlySet<string>>.Missing("background-blocked", bgOut.Usable ? ObservationStatus.ParseError : StatusFor(bgOut), "cmd appops query-op", now);
+
         return new DeviceSnapshot(now, manufacturer, model, fingerprint, release, sdk, serialPlaceholder,
             rows, settings, mem, storage, thermal, userId)
         {
+            Network = network,
+            BackgroundBlocked = blocked,
             SecurityPatch = patch,
             BuildDateUtc = buildDate,
             DisplayId = displayId,
@@ -123,13 +141,44 @@ public sealed class DeviceInspector(IReadExecutor executor, TimeProvider clock)
         };
     }
 
+    /// <summary>Reads traffic records and the open connections (quick; used by the Network page's Refresh too).</summary>
+    public async Task<NetworkSnapshot> ReadNetworkAsync(CancellationToken ct)
+    {
+        var now = clock.GetUtcNow();
+        var statsOut = await Run(new ReadRequest.NetStats(), ct).ConfigureAwait(false);
+        var traffic = statsOut.Usable && NetStatsParser.Parse(statsOut.Stdout, now) is { } t
+            ? Observation<NetworkTraffic>.Of("traffic", t, "dumpsys netstats", now, "bytes")
+            : Observation<NetworkTraffic>.Missing("traffic", statsOut.Usable ? ObservationStatus.ParseError : StatusFor(statsOut), "dumpsys netstats", now);
+
+        var all = new List<SocketConnection>();
+        var anyRead = false;
+        var worst = ObservationStatus.Observed;
+        foreach (var table in Enum.GetValues<SocketTable>())
+        {
+            var o = await Run(new ReadRequest.Sockets(table), ct).ConfigureAwait(false);
+            if (o.Usable && SocketTableParser.Parse(o.Stdout, table) is { } list) { all.AddRange(list); anyRead = true; }
+            else worst = o.Usable ? ObservationStatus.ParseError : StatusFor(o);
+        }
+        var connections = anyRead
+            ? Observation<IReadOnlyList<SocketConnection>>.Of("connections", all, "/proc/net", now)
+            : Observation<IReadOnlyList<SocketConnection>>.Missing("connections", worst, "/proc/net", now);
+        return new NetworkSnapshot(now, traffic, connections);
+    }
+
+    /// <summary>One app's background mode now ("default", "allow", "ignore", ...), or null if it cannot be read cleanly.</summary>
+    public async Task<string?> ReadBackgroundModeAsync(string packageId, int userId, CancellationToken ct)
+    {
+        var o = await Run(new ReadRequest.BackgroundMode(packageId, userId), ct).ConfigureAwait(false);
+        return o.Usable ? AppOpsParser.ParseMode(o.Stdout) : null;
+    }
+
     /// <summary>Reads one app's current state (used right before and right after a change).</summary>
     public async Task<PackageRow> ReadPackageAsync(string packageId, int userId, CancellationToken ct)
     {
         var dump = await Run(new ReadRequest.DumpPackage(packageId), ct).ConfigureAwait(false);
         if (!dump.Usable) return new PackageRow(packageId, StatusFor(dump), null, dump.Error);
         var parsed = PackageDumpParser.Parse(dump.Stdout, packageId, userId, "dumpsys package", clock.GetUtcNow());
-        return new PackageRow(packageId, parsed.Status, parsed.Package, parsed.Problem);
+        return new PackageRow(packageId, parsed.Status, parsed.Package, parsed.Problem) { Uid = parsed.Uid };
     }
 
     /// <summary>Reads the firmware fingerprint now, or null if it cannot be read cleanly.</summary>

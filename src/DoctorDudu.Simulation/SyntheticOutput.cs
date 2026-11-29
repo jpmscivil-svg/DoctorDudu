@@ -22,6 +22,10 @@ public static class SyntheticOutput
             : Ok($"IsStatusOverride: false\nThermal Status: {d.ThermalStatus}\nCached temperatures:\n"),
         ReadRequest.DiskStats => Ok(DiskStats(d)),
         ReadRequest.MemoryByProcess => Ok(MemoryByProcess(d)),
+        ReadRequest.NetStats => Ok(NetStats(d)),
+        ReadRequest.Sockets k => Ok(Sockets(d, k.Table)),
+        ReadRequest.BackgroundBlocked => Ok(d.BackgroundBlocked.Count == 0 ? "No operations.\n" : string.Concat(d.BackgroundBlocked.Order(StringComparer.Ordinal).Select(x => x + "\n"))),
+        ReadRequest.BackgroundMode m => Ok(d.BackgroundBlocked.Contains(m.PackageId) ? $"{AppOpsParser.Op}: ignore; time=+2m10s ago\n" : "No operations.\n"),
         ReadRequest.IdentityDigest i => Ok(Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(
             System.Text.Encoding.UTF8.GetBytes(Transport.Adb.ShellCommand.IdentityPreimage(i.SaltHex, i.UserId, SyntheticAndroidId(d))))) + "  -\n"),
         _ => throw new ReadDeniedException("Not a registered read."),
@@ -77,11 +81,61 @@ public static class SyntheticOutput
 
     private static string MemoryByProcess(SimulatedDevice d)
     {
+        var apps = d.Packages.Where(p => p.Installed && EnabledStateText.IsEffectivelyEnabled(p.State)
+            && p.PackageId is not ("com.android.systemui" or "com.google.android.tvlauncher")).Take(5).ToList();
+        string Line(string indent, long kb, string name) => string.Create(CultureInfo.InvariantCulture, $"{indent}{kb:N0}K: {name} (pid {Fnv(name) % 5000 + 2000})\n");
         var sb = new StringBuilder("Applications Memory Usage (in Kilobytes):\nUptime: 1000 Realtime: 1000\n\nTotal PSS by process:\n");
         sb.Append("    142,512K: system (pid 512)\n    96,104K: com.android.systemui (pid 900)\n    74,880K: com.google.android.tvlauncher (pid 1400 / activities)\n");
-        foreach (var p in d.Packages.Where(p => p.Installed && EnabledStateText.IsEffectivelyEnabled(p.State)).Take(5))
-            sb.Append(CultureInfo.InvariantCulture, $"    {Fnv(p.PackageId) % 40000 + 8000:N0}K: {p.PackageId} (pid {Fnv(p.PackageId) % 5000 + 2000})\n");
+        foreach (var p in apps) sb.Append(Line("    ", Fnv(p.PackageId) % 40000 + 8000, p.PackageId));
         sb.Append("\nTotal PSS by OOM adjustment:\n");
+        sb.Append("    142,512K: System\n        142,512K: system (pid 512)\n");
+        sb.Append("    96,104K: Persistent\n        96,104K: com.android.systemui (pid 900)\n");
+        sb.Append("    74,880K: Home\n        74,880K: com.google.android.tvlauncher (pid 1400 / activities)\n");
+        if (apps.Count > 0)
+        {
+            // The first app runs a background service; any that are blocked from the background stay cached.
+            var background = apps.Where(p => !d.BackgroundBlocked.Contains(p.PackageId)).Take(1).ToList();
+            sb.Append("    9,000K: B Services\n");
+            foreach (var p in background) sb.Append(Line("        ", Fnv(p.PackageId) % 40000 + 8000, p.PackageId));
+            sb.Append("    9,000K: Cached\n");
+            foreach (var p in apps.Except(background)) sb.Append(Line("        ", Fnv(p.PackageId) % 40000 + 8000, p.PackageId));
+        }
+        sb.Append("\nTotal PSS by category:\n");
+        return sb.ToString();
+    }
+
+    /// <summary>The app's Linux uid as the synthetic package dump shows it ("userId=10xxx").</summary>
+    public static int Uid(SimulatedPackage p) => 10_000 + 100 + (int)(Convert.ToUInt32(Hash(p.PackageId, 0), 16) % 900);
+
+    private static string NetStats(SimulatedDevice d)
+    {
+        var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds() / 7200 * 7200;
+        var sb = new StringBuilder("Active interfaces:\n  iface=eth0 ident=[{type=ETHERNET, subType=COMBINED, metered=false, defaultNetwork=true}]\nDev stats:\n  Pending bytes: 0\n");
+        sb.Append("UID stats:\n  Pending bytes: 0\n  Complete history:\n");
+        foreach (var (p, i) in d.Packages.Where(p => p.Installed && EnabledStateText.IsEffectivelyEnabled(p.State)).Take(4).Select((p, i) => (p, i)))
+        {
+            sb.Append("  ident=[{type=ETHERNET, subType=COMBINED, metered=false, defaultNetwork=true}] uid=").Append(Uid(p)).Append(" set=DEFAULT tag=0x0\n");
+            sb.Append("    NetworkStatsHistory: bucketDuration=7200\n");
+            for (var b = 0; b < 3; b++)
+                sb.Append(CultureInfo.InvariantCulture, $"      st={now - (b * 2 + i) * 36000} rb={(Fnv(p.PackageId + b) % 90 + 10) * 1_000_000 / (i + 1)} rp=1000 tb={(Fnv(p.PackageId + b) % 9 + 1) * 100_000} tp=900 op=0\n");
+        }
+        sb.Append("UID tag stats:\n  Pending bytes: 0\n");
+        return sb.ToString();
+    }
+
+    private static string Sockets(SimulatedDevice d, SocketTable table)
+    {
+        var sb = new StringBuilder(table is SocketTable.Tcp or SocketTable.Udp
+            ? "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n"
+            : "  sl  local_address                         remote_address                        st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n");
+        if (table != SocketTable.Tcp6) return sb.ToString();
+        // Synthetic remote ends in the documentation range, built at run time; written as IPv4-mapped IPv6 like Android does.
+        foreach (var (p, i) in d.Packages.Where(p => p.Installed && EnabledStateText.IsEffectivelyEnabled(p.State)).Take(3).Select((p, i) => (p, i)))
+        {
+            byte[] remote = [203, 0, 113, (byte)(10 + i)];
+            var mapped = "0000000000000000FFFF0000" + string.Concat(remote.Reverse().Select(b => b.ToString("X2", CultureInfo.InvariantCulture)));
+            sb.Append(CultureInfo.InvariantCulture, $"   {i}: 0000000000000000FFFF00000100007F:9C4{i} {mapped}:01BB 01 00000000:00000000 00:00000000 00000000 {Uid(p)}        0 4{i}123 1 0000000000000000 20 4 30 10 -1\n");
+        }
         return sb.ToString();
     }
 

@@ -278,6 +278,24 @@
     </ScrollViewer>
   </DataTemplate>
 
+  <!-- One row of a Health detail list; it opens the app when it can. -->
+                    <DataTemplate x:Key="DetailListItem">
+                      <Button Style="{StaticResource LinkRow}" Command="{Binding Open}" IsEnabled="{Binding CanOpen}" AutomationProperties.Name="{Binding Label}"
+                              ToolTip="Open in Apps &amp; Services" ToolTipService.ShowOnDisabled="False">
+                      <StackPanel Margin="0,0,0,2">
+                        <DockPanel>
+                          <TextBlock DockPanel.Dock="Right" Text="›" Style="{StaticResource Muted}" FontSize="15" Margin="8,-2,0,0" Visibility="{Binding CanOpen, Converter={StaticResource Visible}}" />
+                          <TextBlock DockPanel.Dock="Right" Text="{Binding Value}" Style="{StaticResource Body}" FontSize="13" FontWeight="SemiBold" />
+                          <TextBlock Text="{Binding Label}" Style="{StaticResource Body}" FontSize="13" TextTrimming="CharacterEllipsis" Margin="0,0,10,0" />
+                        </DockPanel>
+                        <ProgressBar Value="{Binding Percent}" Maximum="100" Height="4" Margin="0,4,0,0" Background="{StaticResource Surface2Brush}"
+                                     Foreground="{StaticResource InfoBrush}" BorderThickness="0" Visibility="{Binding HasBar, Converter={StaticResource Visible}}" />
+                        <TextBlock Text="{Binding Note}" Style="{StaticResource Mono}" Margin="0,3,0,0" TextTrimming="CharacterEllipsis"
+                                   Visibility="{Binding HasNote, Converter={StaticResource Visible}}" />
+                      </StackPanel>
+                      </Button>
+                    </DataTemplate>
+
   <!-- ===================== Health ===================== -->
   <DataTemplate DataType="{x:Type p:HealthPageViewModel}">
     <Grid>
@@ -343,28 +361,14 @@
                 </ItemsControl.ItemTemplate>
               </ItemsControl>
 
+              <StackPanel Visibility="{Binding HasExtra, Converter={StaticResource Visible}}">
+                <TextBlock Text="{Binding ExtraHeading}" Style="{StaticResource SectionLabel}" Foreground="{StaticResource CautionBrush}" />
+                <ItemsControl ItemsSource="{Binding Extra}" ItemTemplate="{StaticResource DetailListItem}" />
+              </StackPanel>
+
               <StackPanel Visibility="{Binding HasList, Converter={StaticResource Visible}}">
                 <TextBlock Text="{Binding ListHeading}" Style="{StaticResource SectionLabel}" />
-                <ItemsControl ItemsSource="{Binding List}">
-                  <ItemsControl.ItemTemplate>
-                    <DataTemplate>
-                      <Button Style="{StaticResource LinkRow}" Command="{Binding Open}" IsEnabled="{Binding CanOpen}" AutomationProperties.Name="{Binding Label}"
-                              ToolTip="Open in Apps &amp; Services" ToolTipService.ShowOnDisabled="False">
-                      <StackPanel Margin="0,0,0,2">
-                        <DockPanel>
-                          <TextBlock DockPanel.Dock="Right" Text="›" Style="{StaticResource Muted}" FontSize="15" Margin="8,-2,0,0" Visibility="{Binding CanOpen, Converter={StaticResource Visible}}" />
-                          <TextBlock DockPanel.Dock="Right" Text="{Binding Value}" Style="{StaticResource Body}" FontSize="13" FontWeight="SemiBold" />
-                          <TextBlock Text="{Binding Label}" Style="{StaticResource Body}" FontSize="13" TextTrimming="CharacterEllipsis" Margin="0,0,10,0" />
-                        </DockPanel>
-                        <ProgressBar Value="{Binding Percent}" Maximum="100" Height="4" Margin="0,4,0,0" Background="{StaticResource Surface2Brush}"
-                                     Foreground="{StaticResource InfoBrush}" BorderThickness="0" Visibility="{Binding HasBar, Converter={StaticResource Visible}}" />
-                        <TextBlock Text="{Binding Note}" Style="{StaticResource Mono}" Margin="0,3,0,0" TextTrimming="CharacterEllipsis"
-                                   Visibility="{Binding HasNote, Converter={StaticResource Visible}}" />
-                      </StackPanel>
-                      </Button>
-                    </DataTemplate>
-                  </ItemsControl.ItemTemplate>
-                </ItemsControl>
+                <ItemsControl ItemsSource="{Binding List}" ItemTemplate="{StaticResource DetailListItem}" />
               </StackPanel>
 
               <StackPanel Visibility="{Binding HasNotes, Converter={StaticResource Visible}}">
@@ -387,6 +391,103 @@
             </StackPanel>
           </ScrollViewer>
         </Grid>
+      </Border>
+    </Grid>
+  </DataTemplate>
+
+  <!-- ===================== Network ===================== -->
+  <DataTemplate DataType="{x:Type p:NetworkPageViewModel}">
+    <Grid>
+      <Grid.ColumnDefinitions>
+        <ColumnDefinition Width="*" MinWidth="380" />
+        <ColumnDefinition Width="18" />
+        <ColumnDefinition Width="460" />
+      </Grid.ColumnDefinitions>
+      <DockPanel>
+        <DockPanel DockPanel.Dock="Top" Margin="0,0,0,12">
+          <Button DockPanel.Dock="Right" Command="{Binding RefreshCommand}" Style="{StaticResource PrimaryButton}" AutomationProperties.Name="Read network use again">
+            <StackPanel Orientation="Horizontal">
+              <TextBlock Text="&#xE72C;" Style="{StaticResource Icon}" FontSize="13" Margin="0,0,8,0" Foreground="{StaticResource OnAccentBrush}" />
+              <TextBlock Text="Read again" />
+            </StackPanel>
+          </Button>
+          <TextBlock Text="{Binding Summary}" Style="{StaticResource Caption}" VerticalAlignment="Center" Margin="0,0,14,0" />
+        </DockPanel>
+        <TextBlock DockPanel.Dock="Top" Text="{Binding Problems}" Style="{StaticResource Caption}" Foreground="{StaticResource CautionBrush}" Margin="0,0,0,8"
+                   Visibility="{Binding Problems, Converter={StaticResource Visible}}" />
+        <Border Style="{StaticResource Card}" Padding="6">
+          <ListBox ItemsSource="{Binding Rows}" SelectedItem="{Binding SelectedRow}" Style="{StaticResource PlainList}" ItemContainerStyle="{StaticResource RowItem}"
+                   AutomationProperties.Name="Apps using the network">
+            <ListBox.ItemTemplate>
+              <DataTemplate>
+                <Grid AutomationProperties.Name="{Binding Name}">
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                  </Grid.ColumnDefinitions>
+                  <StackPanel Margin="0,0,12,0">
+                    <TextBlock Text="{Binding Name}" Style="{StaticResource H3}" TextTrimming="CharacterEllipsis" />
+                    <TextBlock Text="{Binding Detail}" Style="{StaticResource Mono}" Margin="0,2,0,0" TextTrimming="CharacterEllipsis" />
+                    <TextBlock Text="{Binding ConnectionsText}" Style="{StaticResource Caption}" Margin="0,5,0,0" Foreground="{StaticResource InfoBrush}"
+                               Visibility="{Binding ConnectionsText, Converter={StaticResource Visible}}" />
+                  </StackPanel>
+                  <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                    <TextBlock Text="{Binding LastDayText}" Style="{StaticResource H3}" HorizontalAlignment="Right" />
+                    <TextBlock Text="last 24 h" Style="{StaticResource Caption}" HorizontalAlignment="Right" />
+                    <TextBlock Text="{Binding TotalText, StringFormat={}{0} in records}" Style="{StaticResource Caption}" HorizontalAlignment="Right" Margin="0,3,0,0" />
+                  </StackPanel>
+                </Grid>
+              </DataTemplate>
+            </ListBox.ItemTemplate>
+          </ListBox>
+        </Border>
+      </DockPanel>
+
+      <Border Grid.Column="2" Style="{StaticResource Card}">
+        <DockPanel>
+          <StackPanel DockPanel.Dock="Bottom" Margin="0,12,0,0">
+            <DockPanel>
+              <Button DockPanel.Dock="Right" Content="{Binding NamesToggleText}" Command="{Binding ToggleNamesCommand}" Style="{StaticResource GhostButton}"
+                      AutomationProperties.Name="Switch address names on or off" />
+              <TextBlock Text="{Binding NamesText}" Style="{StaticResource Caption}" Margin="0,0,10,0" VerticalAlignment="Center" />
+            </DockPanel>
+          </StackPanel>
+          <Grid>
+            <TextBlock Text="Select an app to see who it is talking to right now." Style="{StaticResource Muted}" TextAlignment="Center" VerticalAlignment="Center"
+                       Visibility="{Binding HasSelection, Converter={StaticResource Hidden}}" />
+            <ScrollViewer VerticalScrollBarVisibility="Auto" Visibility="{Binding HasSelection, Converter={StaticResource Visible}}">
+              <StackPanel Margin="0,0,6,0">
+                <TextBlock Text="{Binding SelectedHeading}" Style="{StaticResource H2}" />
+                <TextBlock Text="{Binding SelectedFigures}" Style="{StaticResource Body}" Margin="0,8,0,0" />
+                <Button Content="Open in Apps &amp; Services" Command="{Binding OpenAppCommand}" Style="{StaticResource SecondaryButton}" HorizontalAlignment="Left"
+                        Margin="0,12,0,0" Visibility="{Binding CanOpenApp, Converter={StaticResource Visible}}" />
+                <TextBlock Text="OPEN CONNECTIONS (AT THE LAST READ)" Style="{StaticResource SectionLabel}" />
+                <TextBlock Text="{Binding NoConnectionsText}" Style="{StaticResource Muted}" Visibility="{Binding NoConnectionsText, Converter={StaticResource Visible}}" />
+                <ItemsControl ItemsSource="{Binding Connections}">
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                      <Border Background="{StaticResource Surface2Brush}" CornerRadius="8" Padding="12,9" Margin="0,0,0,6">
+                        <StackPanel>
+                          <DockPanel>
+                            <TextBlock DockPanel.Dock="Right" Text="{Binding Where}" Style="{StaticResource Caption}" />
+                            <TextBlock Text="{Binding Address}" Style="{StaticResource Body}" FontSize="13" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                          </DockPanel>
+                          <TextBlock Text="{Binding Name}" Style="{StaticResource Caption}" Foreground="{StaticResource InfoBrush}" Margin="0,2,0,0"
+                                     Visibility="{Binding HasName, Converter={StaticResource Visible}}" />
+                          <StackPanel Orientation="Horizontal" Margin="0,3,0,0">
+                            <TextBlock Text="{Binding PortText}" Style="{StaticResource Caption}" />
+                            <TextBlock Text="  ·  " Style="{StaticResource Caption}" />
+                            <TextBlock Text="{Binding State}" Style="{StaticResource Caption}" />
+                          </StackPanel>
+                        </StackPanel>
+                      </Border>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+              </StackPanel>
+            </ScrollViewer>
+          </Grid>
+        </DockPanel>
       </Border>
     </Grid>
   </DataTemplate>

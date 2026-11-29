@@ -40,6 +40,23 @@ public sealed class ReadLog
     }
 
     /// <summary>Logs a change's outcome without the command text (it contains the identity check values).</summary>
+    /// <summary>
+    /// Keeps the latest raw output of a few reads next to the log (diagnostics folder only), so a format surprise
+    /// on a real box can be checked. Overwritten on every scan; never stored in the medical record.
+    /// </summary>
+    public void SaveRaw(string commandText, byte[] stdout, byte[] stderr)
+    {
+        var name = "raw-" + new string(commandText.Select(c => char.IsAsciiLetterOrDigit(c) ? c : '-').ToArray()).Trim('-') + ".txt";
+        try
+        {
+            lock (_gate) File.WriteAllBytes(Path.Combine(Path.GetDirectoryName(_path)!, name), [.. stdout, .. Encoding.UTF8.GetBytes("\n--- stderr ---\n"), .. stderr]);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Diagnostics only.
+        }
+    }
+
     public void RecordChange(long transportId, string packageId, string verb, ShellResult r)
     {
         var line = string.Create(CultureInfo.InvariantCulture,

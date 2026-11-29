@@ -23,6 +23,14 @@ public static class HealthDetailTests
         Check.Equal(2, mem!.Count);
         Check.Equal(142512L, mem[0].Kb);
         Check.Equal("com.app.x:service", mem[1].Name);
+
+        // Android 9 OOM groups label each process.
+        var roles = MemoryByProcessParser.Parse("Total PSS by process:\n    50,000K: system (pid 1)\n    20,000K: com.files (pid 2)\n    9,000K: com.player:svc (pid 3)\n\n" +
+            "Total PSS by OOM adjustment:\n    50,000K: System\n        50,000K: system (pid 1)\n    9,000K: B Services\n        9,000K: com.player:svc (pid 3)\n" +
+            "    20,000K: Cached\n        20,000K: com.files (pid 2 / activities)\n\nTotal PSS by category:\n")!;
+        Check.Equal(ProcessRole.AndroidCore, roles.Single(p => p.Name == "system").Role);
+        Check.Equal(ProcessRole.Background, roles.Single(p => p.Name == "com.player:svc").Role);
+        Check.Equal(ProcessRole.Cached, roles.Single(p => p.Name == "com.files").Role);
     }
 
     [Test("Health")]
@@ -48,6 +56,8 @@ public static class HealthDetailTests
         Check.True(vm.CurrentPage == vm.AppsPage && vm.AppsPage.SelectedRow is { } sel && health.Detail.List[0].Label.Contains(sel.DisplayName, StringComparison.Ordinal) | sel.PackageId.Length > 0, "jumped to Apps with the app selected");
         Check.True(vm.AppsPage.Rows.Contains(vm.AppsPage.SelectedRow!), "its filter shows it");
         health.SelectedCard = health.Cards.Single(c => c.Title == "Memory available");
+        Check.True(health.Detail!.Extra.Count == 1 && health.Detail.Extra[0].Note.StartsWith("running in the background", StringComparison.Ordinal), "background app flagged");
+        Check.True(health.Detail.List.Any(r => r.Note.StartsWith("cached", StringComparison.Ordinal)), "cached apps labelled as harmless");
         Check.True(health.Detail!.List.Any(r => r.Label == "System UI" || r.Label == "com.android.systemui" || r.Note == "system"), "processes listed");
         health.SelectedCard = health.Cards.Single(c => c.Title == "Firmware");
         Check.Contains("does not know this model", health.Detail!.Summary);
