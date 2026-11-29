@@ -650,7 +650,10 @@ public sealed class MainViewModel : ObservableObject
         {
             DeviceAction.Disable => new ChangeConfirmation($"Switch off {label}?",
                 $"On {_device.Alias}, {label} will be switched off.\n\nWhat you lose: {entry?.WhatYouLose ?? "not known"}\n\n" +
-                $"Doctor Dudu's view: {row.Item.Recommendation.Headline}.\n\nNothing is deleted. You can switch it back on from Doctor Dudu later; its exact current state is restored only while the box keeps this firmware.",
+                $"Doctor Dudu's view: {row.Item.Recommendation.Headline}.\n\nNothing is deleted. You can switch it back on from Doctor Dudu later; its exact current state is restored only while the box keeps this firmware.\n\n" +
+                (system
+                    ? "Note: for some built-in apps the TV's own Settings has no Enable button, so you may not be able to switch it back on with the remote alone. Doctor Dudu (or a command from the PC) can."
+                    : "Note: for apps you installed, the TV's own Settings shows only Uninstall, so you may not be able to switch it back on with the remote alone. Doctor Dudu (or a command from the PC) can."),
                 entry?.Risk == RiskTier.Caution || row.Item.Recommendation.Suggestion != SuggestedDecision.DisableCandidate),
             DeviceAction.Remove when system => new ChangeConfirmation($"Remove {label}?",
                 $"On {_device.Alias}, {label} will be removed for your user, and ITS DATA ON THE BOX WILL BE DELETED.\n\n" +

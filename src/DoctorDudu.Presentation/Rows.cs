@@ -114,9 +114,13 @@ public sealed class AppRowViewModel : ObservableObject
     public Tone StateTone => Item.Status != ObservationStatus.Observed ? Tone.Warning
         : Item.State is { } s && (!s.Installed || !EnabledStateText.IsEffectivelyEnabled(s.EnabledState)) ? Tone.Info : Tone.Neutral;
 
+    /// <summary>True when the app is already switched off: "candidate to switch off" would then be misleading.</summary>
+    private bool AlreadyOff => Item.State is { Installed: true } s && s.EnabledState is EnabledState.DisabledUser or EnabledState.Disabled;
+
     public string SuggestionText => Item.Recommendation.Suggestion switch
     {
         SuggestedDecision.Keep => "Keep",
+        SuggestedDecision.DisableCandidate when AlreadyOff => "Already switched off",
         SuggestedDecision.DisableCandidate => "Candidate to switch off",
         _ => "Investigate",
     };
@@ -124,6 +128,7 @@ public sealed class AppRowViewModel : ObservableObject
     public Tone SuggestionTone => Item.Recommendation.Suggestion switch
     {
         SuggestedDecision.Keep => Tone.Good,
+        SuggestedDecision.DisableCandidate when AlreadyOff => Tone.Neutral,
         SuggestedDecision.DisableCandidate => Tone.Caution,
         _ => Tone.Info,
     };

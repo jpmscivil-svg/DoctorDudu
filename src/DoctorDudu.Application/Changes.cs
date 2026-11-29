@@ -172,6 +172,16 @@ public sealed partial class Workspace
         return (verb, to, recorded is not null, null);
     }
 
+    /// <summary>The enabled state a switch-off or switch-back-on would lead to for this app as the view shows it (read-only; for showing a plan).</summary>
+    public EnabledState? PlannedTarget(DeviceView view, string packageId, DeviceAction action)
+    {
+        ArgumentNullException.ThrowIfNull(view);
+        var state = view.Apps.FirstOrDefault(a => a.PackageId == packageId)?.State;
+        if (state is null) return null;
+        var plan = PlanFor(view.Device.DeviceId, action, state, view.Device.Firmware.BuildFingerprint);
+        return plan.Refusal is null ? plan.Target : null;
+    }
+
     /// <summary>When the change rests on a one-test authorisation: null if the plan is exactly the authorised step.</summary>
     private string? OneTestMismatch(Guid deviceId, string? build, PackageObservation state, DeviceAction action, EnabledState target)
     {

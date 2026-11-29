@@ -22,6 +22,8 @@ jobs:
         run: dotnet build DoctorDudu.sln -c Release
       - name: Tests
         run: dotnet run --project tests/DoctorDudu.Tests -c Release --no-build
+      - name: First-test runner builds (not shipped; run only by Run First Test.cmd)
+        run: dotnet build tools/DoctorDudu.FirstTest -c Release
       - name: Read-only build has no device-changing code
         shell: pwsh
         run: |

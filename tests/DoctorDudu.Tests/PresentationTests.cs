@@ -175,4 +175,18 @@ public static class PresentationTests
             Check.True(off.All(r => r.IsSettled && !r.NeedsDecision), "switched-off apps count as settled");
         }
     }
+
+    [Test("G1")]
+    public static async Task An_app_already_switched_off_is_never_called_a_candidate_to_switch_off()
+    {
+        var (vm, ws, dir, _) = await Start();
+        using (dir) using (ws)
+        {
+            var apps = vm.AppsPage;
+            apps.SelectedFilter = apps.Filters.First(f => f.Filter == AppFilter.All);
+            foreach (var row in apps.Rows.Where(r => r.Item.State is { Installed: true, EnabledState: EnabledState.DisabledUser or EnabledState.Disabled }))
+                Check.False(row.SuggestionText == "Candidate to switch off", row.PackageId);
+            Check.True(apps.Rows.Any(r => r.SuggestionText == "Candidate to switch off"), "candidates that are on are still shown as candidates");
+        }
+    }
 }

@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- DD-119 first physical test runner. NOT shipped with Doctor Dudu: run only by "Run First Test.cmd", once per step,
+       after the owner's explicit approval. It uses the production workspace, guard, journal and policy unchanged; the
+       only thing it adds is one owner-typed, one-step authorisation (never a qualification). -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <!-- For Windows' DPAPI (the installation key is protected for this user, as in the app). No window is shown. -->
+    <UseWPF>true</UseWPF>
+    <RootNamespace>DoctorDudu.FirstTest</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="..\..\src\DoctorDudu.Desktop\Settings.cs" Link="Settings.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\DoctorDudu.Application\DoctorDudu.Application.csproj" />
+    <ProjectReference Include="..\..\src\DoctorDudu.Device.Write\DoctorDudu.Device.Write.csproj" />
+    <ProjectReference Include="..\..\src\DoctorDudu.Transport.Live\DoctorDudu.Transport.Live.csproj" />
+    <ProjectReference Include="..\..\src\DoctorDudu.AdbHost\DoctorDudu.AdbHost.csproj" />
+  </ItemGroup>
+</Project>
