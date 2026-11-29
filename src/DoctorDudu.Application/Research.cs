@@ -73,7 +73,7 @@ public static class ResearchAdvisor
     public static CatalogueEntry? ProvisionalEntry(string packageId, ResearchSummary s, string? model)
     {
         if (s.Suggestion is null) return null;
-        var title = s.Findings.FirstOrDefault(x => x.Context == "Listing title")?.Quote;
+        var title = WebResearch.CleanPlayTitle(s.Findings.FirstOrDefault(x => x.Context == "Listing title")?.Quote); // older records kept the suffix
         var about = s.Findings.FirstOrDefault(x => x.Context.StartsWith("What it is", StringComparison.Ordinal) || x.Context == "Publisher's description")?.Quote;
         var isProtected = s.Findings.Any(x => x.Signal == ResearchSignal.Protected);
         var risk = isProtected ? RiskTier.Critical : s.Suggestion == SuggestedDecision.DisableCandidate ? RiskTier.Optional : RiskTier.Caution;

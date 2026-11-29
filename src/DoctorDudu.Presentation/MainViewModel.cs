@@ -60,7 +60,7 @@ public sealed class MainViewModel : ObservableObject
     public string DemoBanner => IsLive
         ? "LIVE - Doctor Dudu reads your box over adb. It changes nothing unless you confirm, and every change can be undone."
         : "DEMO - simulated devices only. Nothing here comes from or goes to a real device.";
-    public string ChangePolicyText => IsLive ? "Changes only after you confirm · always reversible · never removes apps" : "Demo · nothing here can be changed";
+    public string ChangePolicyText => IsLive ? "Changes only after you confirm · switch-offs and removals can be put back" : "Demo · nothing here can be changed";
     public string BuildLabel => IsLive ? $"{BuildCapabilities.Stage} · live" : $"{BuildCapabilities.Stage} · demo";
 
     public ObservableCollection<SectionItem> Sections { get; }

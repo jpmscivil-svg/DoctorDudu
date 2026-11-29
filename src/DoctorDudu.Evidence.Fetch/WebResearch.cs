@@ -190,11 +190,15 @@ public static partial class WebResearch
     // ---- Google Play: the publisher's own title and description ----
     private static IEnumerable<(string Quote, string Context, ResearchSignal Signal, bool SameModel)> FromPlay(string html)
     {
-        var title = Meta(html, "og:title", property: true);
+        var title = CleanPlayTitle(Meta(html, "og:title", property: true));
         var description = Meta(html, "description", property: false) ?? Meta(html, "og:description", property: true);
         if (title is { Length: > 0 }) yield return (title, "Listing title", ResearchSignal.None, false);
         if (description is { Length: > 0 }) yield return (description, "Publisher's description", ResearchSignal.None, false);
     }
+
+    /// <summary>Google Play titles end in " – Apps on Google Play"; the app's name is the part before it.</summary>
+    public static string? CleanPlayTitle(string? title) =>
+        title is null ? null : Regex.Replace(title, @"\s+[-\u2013\u2014]\s+Apps on Google Play\s*$", "", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase).Trim();
 
     private static string? Meta(string html, string name, bool property)
     {

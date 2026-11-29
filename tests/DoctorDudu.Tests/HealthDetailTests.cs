@@ -57,6 +57,8 @@ public static class HealthDetailTests
         Check.True(profile.FirmwareNotes.All(n => n.SourceName.Length > 0 && n.Licence.Length > 0), "every note sourced");
         Check.True(profile.ConnectionNotes.Any(n => n.Text.Contains("USB", StringComparison.Ordinal)), "USB power caveat");
         Check.Equal("5 years 4 months", Formatting.Age("2021-07-05", new DateTimeOffset(2026, 11, 29, 0, 0, 0, TimeSpan.Zero)));
+        Check.Equal("Kodi", Evidence.Fetch.WebResearch.CleanPlayTitle("Kodi \u2013 Apps on Google Play"));
+        Check.Equal("Up - Down", Evidence.Fetch.WebResearch.CleanPlayTitle("Up - Down - Apps on Google Play"));
         Check.Equal("28 September 2021", Formatting.UnixDate("1632787200"));
     }
 }
