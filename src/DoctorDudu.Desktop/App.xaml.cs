@@ -11,10 +11,25 @@ namespace DoctorDudu.Desktop;
 public partial class App : System.Windows.Application
 {
     private Workspace? _workspace;
+    private Mutex? _single;
+
+    private static string? DiagnosticsFolder(string[] args)
+    {
+        var i = Array.FindIndex(args, a => string.Equals(a, "--diagnostics", StringComparison.OrdinalIgnoreCase));
+        return i >= 0 && i + 1 < args.Length && Path.IsPathFullyQualified(args[i + 1]) ? args[i + 1] : null;
+    }
 
     protected override async void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+        // One copy at a time: two copies would scan the same box and share one record.
+        _single = new Mutex(true, @"Local\DoctorDudu.SingleInstance", out var first);
+        if (!first)
+        {
+            MessageBox.Show("Doctor Dudu is already open.", "Doctor Dudu", MessageBoxButton.OK, MessageBoxImage.Information);
+            Shutdown();
+            return;
+        }
         DispatcherUnhandledException += OnUnhandled;
 
         if (SystemParameters.HighContrast)
@@ -43,12 +58,14 @@ public partial class App : System.Windows.Application
             var folder = Path.Combine(root, "live");
             Directory.CreateDirectory(folder);
             var secret = InstallationSecret.LoadOrCreate(Path.Combine(folder, "installation-identity.key"));
-            var log = new ReadLog(Path.Combine(folder, "diagnostics", "read-log.txt"));
+            // Diagnostics go to app data by default, or to a folder the owner chooses with --diagnostics <folder>.
+            var diagnostics = DiagnosticsFolder(e.Args) ?? Path.Combine(folder, "diagnostics");
+            var log = new ReadLog(Path.Combine(diagnostics, "read-log.txt"));
             _workspace = new Workspace([], Path.Combine(folder, "medical-record.db"), TimeProvider.System);
             vm = new MainViewModel(_workspace, new LiveDiscovery(AdbHostClient.Loopback(), secret, log))
             {
                 // A local copy of the latest scan per box, for diagnostics and building app knowledge. Never in the repository.
-                Scanned = view => LastScan.Save(Path.Combine(folder, "diagnostics"), view),
+                Scanned = view => LastScan.Save(diagnostics, view),
             };
         }
 
@@ -61,6 +78,7 @@ public partial class App : System.Windows.Application
     protected override void OnExit(ExitEventArgs e)
     {
         _workspace?.Dispose();
+        _single?.Dispose();
         base.OnExit(e);
     }
 

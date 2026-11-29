@@ -167,6 +167,10 @@ public sealed class MainViewModel : ObservableObject
         OnPropertyChanged(nameof(HasDevices));
         OnPropertyChanged(nameof(HasWaiting));
 
+        // Status first: selecting a device starts its scan, which then reports its own progress.
+        StatusText = result.Problem ?? (Devices.Count == 0
+            ? (Waiting.Count > 0 ? "A box is waiting for approval on the TV." : "No box found yet. Type its IP address on the Devices page.")
+            : $"Found {Devices.Count} box{(Devices.Count == 1 ? "" : "es")}.");
         _device = null;
         var pick = Devices.FirstOrDefault(d => d.DeviceId == previous) ?? Devices.FirstOrDefault();
         if (pick is not null) SelectedDevice = pick;
@@ -176,9 +180,6 @@ public sealed class MainViewModel : ObservableObject
             OnPropertyChanged(nameof(DeviceSubheader));
             SelectedSection = Sections[0];
         }
-        StatusText = result.Problem ?? (Devices.Count == 0
-            ? (Waiting.Count > 0 ? "A box is waiting for approval on the TV." : "No box found yet. Type its IP address on the Devices page.")
-            : $"Found {Devices.Count} box{(Devices.Count == 1 ? "" : "es")}.");
     }
 
     public async Task ConnectAsync()

@@ -27,4 +27,9 @@ if not defined ADB (
   "%ADB%" start-server
 )
 :start
-start "" "src\DoctorDudu.Desktop\bin\Release\net10.0-windows\DoctorDudu.exe" %*
+if /i "%~1"=="--demo" (
+  start "" "src\DoctorDudu.Desktop\bin\Release\net10.0-windows\DoctorDudu.exe" --demo
+) else (
+  rem Diagnostics (read log, latest scan) go to a visible folder outside the repository.
+  start "" "src\DoctorDudu.Desktop\bin\Release\net10.0-windows\DoctorDudu.exe" --diagnostics "%USERPROFILE%\Documents\DoctorDudu-diagnostics"
+)
