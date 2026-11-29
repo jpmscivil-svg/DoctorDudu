@@ -139,7 +139,7 @@ public sealed class HealthPageViewModel : PageViewModel
         // ---- Firmware ----
         var patch = s.SecurityPatch?.Value;
         var newer = profile?.NewestKnown is { } nk && patch is not null && string.CompareOrdinal(patch, nk.SecurityPatch) < 0 ? nk : null;
-        var fwStatus = profile?.NewestKnown is null ? "Observed" : newer is not null ? "Update exists" : "Newest known";
+        var fwStatus = profile?.NewestKnown is null ? "Observed" : newer is not null ? "Newer build exists" : "Newest known";
         Add(new("Firmware", v.Device.Firmware.Short, patch is null ? v.Device.Firmware.BuildFingerprint : $"Security patch {patch} ({Formatting.Age(patch, DateTimeOffset.Now)} old)",
                 fwStatus, newer is not null ? Tone.Caution : Tone.Neutral),
             () => FirmwareDetail(v, s, profile, newer));
@@ -253,7 +253,7 @@ public sealed class HealthPageViewModel : PageViewModel
         var summary = profile?.NewestKnown is not { } nk
             ? "Doctor Dudu does not know this model's update history yet, so it cannot say whether newer firmware exists."
             : newer is not null
-                ? $"Not the newest: {nk.Name} (security patch {nk.SecurityPatch}) exists for the {profile.Name}. Updating is your call: see the notes below."
+                ? $"Not the newest: {nk.Name} (security patch {nk.SecurityPatch}) was released for the {profile.Name}. Xiaomi's update service decides whether a box is offered it, so if the box says it is up to date, Xiaomi is not offering it to this box. See the notes below."
                 : $"This is the newest firmware Doctor Dudu knows of for the {profile.Name}.";
         return new HealthDetail
         {

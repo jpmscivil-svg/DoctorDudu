@@ -1982,7 +1982,7 @@
           "licence": "MIT"
         },
         {
-          "text": "Updates are offered in Settings > Device Preferences > About > System update, through Xiaomi's update service. Switching that service off stops updates.",
+          "text": "Updates are offered in Settings > Device Preferences > About > System update, through Xiaomi's update service. Switching that service off stops updates. Some boxes on Android 9 report that they are up to date even though Android TV 12 exists for the model.",
           "source": "Doctor Dudu review",
           "url": null,
           "licence": "Doctor Dudu - all rights reserved"
