@@ -179,7 +179,9 @@ public partial class App : System.Windows.Application
         if (PathArg(args, "--adb") is { } named) return File.Exists(named) ? Path.GetDirectoryName(named) : Directory.Exists(named) ? named : null;
         foreach (var f in new[]
         {
+            // Windows' "Documents" can be moved (e.g. into OneDrive); the profile's own Documents folder is checked too.
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "platform-tools"),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Documents", "platform-tools"),
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Android", "Sdk", "platform-tools"),
         })
             if (File.Exists(Path.Combine(f, "adb.exe"))) return f;
