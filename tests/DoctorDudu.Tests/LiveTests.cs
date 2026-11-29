@@ -296,10 +296,14 @@ public static class LiveTests
         Check.Equal(1, found.Sources.Count);
         var text = File.ReadAllText(dir.File("diag/read-log.txt"));
         Check.Contains("identity-digest", text);
-        Check.Contains("getprop ro.product.model", text);
+        Check.Contains(" getprop Exited", text, "template and outcome only");
+        Check.DoesNotContain("ro.product.model", text, "no command arguments (DD-093)");
+        Check.DoesNotContain("com.demo", text, "no app ids");
         Check.DoesNotContain(secret.SaltHex, text, "salt");
         Check.DoesNotContain("android_id", text, "identity command text");
         Check.Equal(16 * 1024 * 1024, LiveReadExecutor.LimitsFor(ReadRegistry.Build(new ReadRequest.DumpPackage("com.google.android.gms"))).MaxOutputBytes, "big dumps allowed");
         Check.Equal(ShellLimits.ReadDefault, LiveReadExecutor.LimitsFor(ReadRegistry.Build(new ReadRequest.MemInfo())), "default elsewhere");
+        // Raw error text is reduced to its kind; sentinel values in it never reach the log.
+        Check.Equal("\"Connection lost\"", ReadLog.Category("Connection lost: " + V4(192, 168, 1, 9) + ":5555 SERIAL0123 digest " + new string('a', 16)));
     }
 }

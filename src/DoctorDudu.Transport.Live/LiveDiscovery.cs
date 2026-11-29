@@ -151,7 +151,7 @@ public sealed class LiveDiscovery(AdbHostClient client, InstallationSecret secre
         }
         catch (Exception ex) when (ex is IOException or System.Net.Sockets.SocketException or AdbProtocolException or OperationCanceledException)
         {
-            log?.Note("CONNECT failed: " + Detail(ex));
+            log?.Note("CONNECT failed: " + ex.GetType().Name + " " + ReadLog.Category(ex.Message));
             return ex is OperationCanceledException
                 ? "The box did not answer in time. Check it is switched on, on the same network, and that network debugging is on (Settings > Device Preferences > Developer options)."
                 : "Could not connect (" + Detail(ex) + "). If this keeps happening, close Doctor Dudu and run \"Run Doctor Dudu.cmd\" again.";
@@ -171,7 +171,7 @@ public sealed class LiveDiscovery(AdbHostClient client, InstallationSecret secre
         }
         catch (Exception ex) when (ex is IOException or System.Net.Sockets.SocketException or AdbProtocolException or OperationCanceledException)
         {
-            log?.Note("LIST failed: " + Detail(ex));
+            log?.Note("LIST failed: " + ex.GetType().Name + " " + ReadLog.Category(ex.Message));
             return new DiscoveryResult([], [], "Can't reach adb on this PC (" + Detail(ex) + "). Start Doctor Dudu with \"Run Doctor Dudu.cmd\", which starts adb first.");
         }
 
@@ -192,6 +192,13 @@ public sealed class LiveDiscovery(AdbHostClient client, InstallationSecret secre
                 continue;
             }
 
+            // Doctor Dudu's own server runs with USB and automatic discovery off. A USB or auto-found device here means
+            // that isolation is not in effect: it is listed, never read, and cannot be added (DD-080).
+            if (!e.Serial.Contains(':', StringComparison.Ordinal) || e.Serial.Contains("._adb-tls", StringComparison.Ordinal))
+            {
+                waiting.Add(new WaitingDevice(label, "Found over USB or by automatic discovery, which Doctor Dudu's adb should not do. It is not read; check you started Doctor Dudu with Run Doctor Dudu.cmd."));
+                continue;
+            }
             var serialKey = SerialKey(e.Serial);
             if (!enrolment.TryGet(serialKey, out var enrolledIdentity))
             {

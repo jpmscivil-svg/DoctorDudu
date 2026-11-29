@@ -8,7 +8,8 @@ internal static class Settings
 {
     private sealed record File1(bool OnlineResearch, bool NameLookup = false, string? LgTvAddress = null,
         List<string>? LgTvAddresses = null, Dictionary<string, List<string>>? LgPrivacyDone = null,
-        Dictionary<string, string?>? AdbEnrolled = null, List<string>? AdbAddresses = null, List<string>? WriteAllowed = null);
+        Dictionary<string, string?>? AdbEnrolled = null, List<string>? AdbAddresses = null, List<string>? WriteAllowed = null,
+        string? AdbHash = null);
 
     private static File1 Load(string path)
     {
@@ -77,6 +78,10 @@ internal static class Settings
         if (!list.Contains(address, StringComparer.Ordinal)) list.Add(address);
         Save(path, f with { AdbAddresses = list });
     }
+
+    public static string? LoadAdbHash(string path) => Load(path).AdbHash;
+
+    public static void SaveAdbHash(string path, string hash) => Save(path, Load(path) with { AdbHash = hash });
 
     /// <summary>Devices the owner has allowed changes on (DD-065). Everything else is read-only.</summary>
     public static IReadOnlyList<Guid> LoadWriteAllowed(string path) =>

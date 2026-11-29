@@ -75,7 +75,7 @@ public partial class App : System.Windows.Application
             var secret = InstallationSecret.LoadOrCreate(Path.Combine(folder, "installation-identity.key"),
                 b => System.Security.Cryptography.ProtectedData.Protect(b, null, System.Security.Cryptography.DataProtectionScope.CurrentUser),
                 b => System.Security.Cryptography.ProtectedData.Unprotect(b, null, System.Security.Cryptography.DataProtectionScope.CurrentUser));
-            // Diagnostics go to app data by default, or to a folder the owner chooses with --diagnostics <folder>.
+            // Diagnostics go to this PC's local app data (not synced) by default, or to a folder the owner chooses with --diagnostics <folder> (DD-093).
             var diagnostics = DiagnosticsFolder(e.Args) ?? Path.Combine(folder, "diagnostics");
             // The read log is small. Raw dumps and scan copies are extra disk activity, so only with --full-diagnostics (DD-072).
             var full = e.Args.Any(a => string.Equals(a, "--full-diagnostics", StringComparison.OrdinalIgnoreCase));
@@ -104,8 +104,9 @@ public partial class App : System.Windows.Application
                 full ? (name, json) => SaveDiagnostic(diagnostics, name, json) : null);
             // Doctor Dudu's own adb server (private port, USB and mDNS off), checked to be the adb the launcher named (DD-062).
             var adb = PathArg(e.Args, "--adb");
-            IAdbServerCheck check = adb is not null && File.Exists(adb) ? new WindowsAdbServerCheck(adb) : new NoAdb();
-            vm = new MainViewModel(_workspace, new LiveDiscovery(AdbHostClient.Loopback(check), secret, new Settings.Enrolment(settingsFile), log), lg,
+            IAdbServerCheck check = adb is not null && File.Exists(adb) && TrustAdb(adb, settingsFile) ? new WindowsAdbServerCheck(adb) : new NoAdb();
+            _adbClient = AdbHostClient.Loopback(check);
+            vm = new MainViewModel(_workspace, new LiveDiscovery(_adbClient, secret, new Settings.Enrolment(settingsFile), log), lg,
                 Settings.LoadLgTvAddresses(settingsFile), Settings.LoadLgPrivacyDone(settingsFile))
             {
                 // A local copy of the latest scan per box, for diagnostics and building app knowledge. Never in the repository.
@@ -132,8 +133,42 @@ public partial class App : System.Windows.Application
         await vm.InitializeAsync();
     }
 
+    private AdbHostClient? _adbClient;
+
+    /// <summary>
+    /// Trust on first use for the adb program and its two DLLs (DD-080): their SHA-256 is remembered, and if they
+    /// change (a platform-tools update, or something else) the owner is asked before Doctor Dudu talks to it. Default No.
+    /// </summary>
+    private bool TrustAdb(string adbPath, string settingsFile)
+    {
+        var folder = Path.GetDirectoryName(adbPath)!;
+        using var sha = System.Security.Cryptography.SHA256.Create();
+        var parts = new[] { "adb.exe", "AdbWinApi.dll", "AdbWinUsbApi.dll" }.Select(n => Path.Combine(folder, n)).Where(File.Exists)
+            .Select(f => Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(f))));
+        var now = string.Join(",", parts);
+        var known = Settings.LoadAdbHash(settingsFile);
+        if (known == now) return true;
+        if (known is not null && MessageBox.Show(
+                "The adb program in your platform-tools folder has changed since Doctor Dudu last used it (perhaps you updated platform-tools).\n\n" +
+                "Use the new one? If you did not update it, choose No: Doctor Dudu will not talk to any box.",
+                "Doctor Dudu", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes)
+            return false;
+        Settings.SaveAdbHash(settingsFile, now);
+        return true;
+    }
+
     protected override void OnExit(ExitEventArgs e)
     {
+        // Doctor Dudu's own adb server lives only as long as Doctor Dudu (DD-080).
+        try
+        {
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+            _adbClient?.KillServerAsync(cts.Token).GetAwaiter().GetResult();
+        }
+        catch (Exception ex) when (ex is IOException or OperationCanceledException or AdbServerNotTrustedException or System.Net.Sockets.SocketException)
+        {
+            // Already gone, or not ours: nothing to stop.
+        }
         _workspace?.Dispose();
         _single?.Dispose();
         base.OnExit(e);

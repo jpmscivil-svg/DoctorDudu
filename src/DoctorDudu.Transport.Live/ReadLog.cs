@@ -25,6 +25,13 @@ public sealed class ReadLog
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            // Keep the last five sessions only (DD-093).
+            for (var i = 4; i >= 1; i--)
+            {
+                var older = $"{path}.{i}";
+                if (File.Exists(older)) File.Move(older, $"{path}.{i + 1}", overwrite: true);
+            }
+            if (File.Exists(path)) File.Move(path, $"{path}.1", overwrite: true);
             File.WriteAllText(path, $"Doctor Dudu read log, session started {DateTimeOffset.Now:yyyy-MM-dd HH:mm:ss zzz}{Environment.NewLine}");
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -34,11 +41,15 @@ public sealed class ReadLog
     }
 
     /// <summary>Appends one line. Never throws: a full disk or a locked file must not turn a confirmed change into an error (DD-072).</summary>
+    private long _written;
+    private const long MaxBytes = 1024 * 1024;
+
     private void Append(string line)
     {
         lock (_gate)
         {
-            if (_broken) return;
+            if (_broken || _written > MaxBytes) return;
+            _written += line.Length;
             try { File.AppendAllText(_path, line); }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { _broken = true; }
         }
@@ -49,19 +60,23 @@ public sealed class ReadLog
 
     internal static long Start() => Stopwatch.GetTimestamp();
 
+    /// <summary>
+    /// One line per read: template, outcome, exit code, sizes and time only. Never the command's arguments, the
+    /// box's output or raw error text, which can hold app names, the identity proof or addresses (DD-093).
+    /// </summary>
     internal void Record(long transportId, ShellCommand command, ShellResult r, long started)
     {
         var ms = (long)Stopwatch.GetElapsedTime(started).TotalMilliseconds;
-        var clean = r.Outcome == ShellOutcome.Exited && r.ExitCode == 0;
-        var sb = new StringBuilder();
-        sb.Append(CultureInfo.InvariantCulture, $"{DateTimeOffset.Now:HH:mm:ss} t{transportId} {command.TemplateId} ");
-        if (command.TemplateId != "identity-digest") sb.Append('[').Append(command.Text).Append("] ");
-        sb.Append(CultureInfo.InvariantCulture, $"{r.Outcome} exit={r.ExitCode?.ToString(CultureInfo.InvariantCulture) ?? "-"} out={r.Stdout.Length}B err={r.Stderr.Length}B {ms}ms");
-        if (r.Error is not null) sb.Append(" error=\"").Append(OneLine(r.Error, 200)).Append('"');
-        var showOutput = !clean || command.TemplateId == "thermal";
-        if (showOutput && r.Stderr.Length > 0) sb.Append(" stderr=\"").Append(OneLine(Encoding.UTF8.GetString(r.Stderr), 300)).Append('"');
-        if (showOutput && r.Stdout.Length > 0 && command.TemplateId != "identity-digest") sb.Append(" stdout=\"").Append(OneLine(Encoding.UTF8.GetString(r.Stdout, 0, Math.Min(r.Stdout.Length, 4000)), 600)).Append('"');
-        Append(sb.Append(Environment.NewLine).ToString());
+        Append(string.Create(CultureInfo.InvariantCulture,
+            $"{DateTimeOffset.Now:HH:mm:ss} t{transportId} {command.TemplateId} {r.Outcome} exit={r.ExitCode?.ToString(CultureInfo.InvariantCulture) ?? "-"} out={r.Stdout.Length}B err={r.Stderr.Length}B {ms}ms{(r.Error is null ? "" : " error=" + Category(r.Error))}{Environment.NewLine}"));
+    }
+
+    /// <summary>The kind of error, without its details: the words before the first colon, letters and spaces only.</summary>
+    internal static string Category(string error)
+    {
+        var head = error.Split(':')[0];
+        var clean = new string(head.Where(c => char.IsAsciiLetter(c) || c == ' ').ToArray()).Trim();
+        return "\"" + (clean.Length > 40 ? clean[..40] : clean) + "\"";
     }
 
     /// <summary>

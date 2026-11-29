@@ -214,9 +214,9 @@ public static class ArchitectureTests
                 handle = md.GetNextHandle(handle);
             }
             var hostServices = strings.Where(s => s.StartsWith("host", StringComparison.Ordinal) && s.Contains(':', StringComparison.Ordinal)).ToList();
-            Check.True(hostServices.All(s => s is "host:devices-l" or "host:connect:"), "host services: " + string.Join(", ", hostServices));
+            Check.True(hostServices.All(s => s is "host:devices-l" or "host:connect:" or "host:kill"), "host services: " + string.Join(", ", hostServices));
             Check.False(strings.Any(s => System.Text.RegularExpressions.Regex.IsMatch(s, @"\d+\.\d+\.\d+\.\d+")), "no IP literal in the live transport");
-            Check.False(strings.Any(s => s.Contains("ADB_SERVER_SOCKET", StringComparison.Ordinal) || s.Contains("kill", StringComparison.Ordinal) ||
+            Check.False(strings.Any(s => s.Contains("ADB_SERVER_SOCKET", StringComparison.Ordinal) || (s.Contains("kill", StringComparison.Ordinal) && s != "host:kill") ||
                                          s.Contains("tcpip", StringComparison.Ordinal) || s.Contains("root", StringComparison.Ordinal)), "no server-control services");
         }
     }

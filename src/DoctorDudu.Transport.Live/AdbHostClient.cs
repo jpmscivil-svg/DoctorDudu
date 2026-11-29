@@ -19,6 +19,9 @@ public interface IAdbServerCheck
 {
     /// <summary>Null when the listener on this loopback port is the expected adb; otherwise why not.</summary>
     string? Problem(int port);
+
+    /// <summary>After connecting and before sending anything: is the other end of this very connection the right server (DD-080)?</summary>
+    string? VerifyConnection(int serverPort) => null;
 }
 
 /// <summary>
@@ -57,6 +60,8 @@ public sealed class AdbHostClient
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
             timeout.CancelAfter(TimeSpan.FromSeconds(3));
             await client.ConnectAsync(IPAddress.Loopback, port, timeout.Token).ConfigureAwait(false);
+            // The listener was checked before connecting; now the connection itself, before any byte is sent (DD-080).
+            if (check.VerifyConnection(port) is { } wrong) throw new AdbServerNotTrustedException(wrong);
             return new OwnedStream(client);
         }
         catch
@@ -70,6 +75,14 @@ public sealed class AdbHostClient
     {
         var text = await HostQueryAsync("host:devices-l", ct).ConfigureAwait(false);
         return DevicesListParser.Parse(text);
+    }
+
+    /// <summary>Stops Doctor Dudu's own adb server when Doctor Dudu closes, so its lifetime is the session's (DD-080).</summary>
+    public async Task KillServerAsync(CancellationToken ct)
+    {
+        await using var stream = await _open(ct).ConfigureAwait(false);
+        await stream.WriteAsync(SmartSocket.EncodeRequest("host:kill"), ct).ConfigureAwait(false);
+        await stream.FlushAsync(ct).ConfigureAwait(false);
     }
 
     /// <summary>Connects adb to a box on the local network. Only private IPv4 addresses are accepted.</summary>
