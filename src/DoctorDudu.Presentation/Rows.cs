@@ -37,9 +37,9 @@ public sealed class DeviceCardViewModel(Guid id, string alias, bool simulated = 
         ConnectionLabel = v.Device.Connection switch
         {
             ConnectionKind.Simulated => "Simulated (demo)",
-            ConnectionKind.LegacyTcpPlaintext => "Live · network (read-only)",
-            ConnectionKind.WirelessTls => "Live · wireless debugging (read-only)",
-            ConnectionKind.Usb => "Live · USB (read-only)",
+            ConnectionKind.LegacyTcpPlaintext => "Live · network",
+            ConnectionKind.WirelessTls => "Live · wireless debugging",
+            ConnectionKind.Usb => "Live · USB",
             _ => v.Device.Connection.ToString(),
         };
         LastScan = "Scanned " + v.Snapshot.TakenAt.ToLocalTime().ToString("HH:mm", CultureInfo.InvariantCulture);

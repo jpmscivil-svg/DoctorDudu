@@ -69,7 +69,7 @@ public sealed class HealthPageViewModel : PageViewModel
             clean == s.Packages.Count ? "Complete" : "Partial", clean == s.Packages.Count ? Tone.Good : Tone.Caution));
         Cards.Add(v.Device.IsSimulated
             ? new("Connection", "Simulated", "Demo data. Nothing here comes from a real box.", "Demo", Tone.Info)
-            : new("Connection", v.Device.Connection == ConnectionKind.Usb ? "USB" : "Network", "Read-only: Doctor Dudu can read this box but has no way to change it.", "Live", Tone.Good));
+            : new("Connection", v.Device.Connection == ConnectionKind.Usb ? "USB" : "Network", "Doctor Dudu reads this box, and changes it only when you confirm.", "Live", Tone.Good));
         Cards.Add(new("Medical record storage", "Durable", storageStatus, "Verified", Tone.Good));
     }
 }

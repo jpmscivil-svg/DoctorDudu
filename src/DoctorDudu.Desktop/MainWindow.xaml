@@ -32,7 +32,7 @@
             <TextBlock Text="DEMO MODE" Style="{StaticResource BadgeText}" Foreground="{StaticResource CautionBrush}" />
           </Border>
           <Border Style="{StaticResource Badge}" Background="{StaticResource GoodSoftBrush}" Visibility="{Binding IsLive, Converter={StaticResource Visible}}">
-            <TextBlock Text="LIVE · READ-ONLY" Style="{StaticResource BadgeText}" Foreground="{StaticResource GoodBrush}" />
+            <TextBlock Text="LIVE" Style="{StaticResource BadgeText}" Foreground="{StaticResource GoodBrush}" />
           </Border>
           <TextBlock Text="{Binding BuildLabel}" Style="{StaticResource Caption}" Margin="0,8,0,0" />
         </StackPanel>
@@ -62,7 +62,7 @@
         <RowDefinition Height="Auto" />
       </Grid.RowDefinitions>
 
-      <!-- Mode banner: DEMO or LIVE read-only, always visible -->
+      <!-- Mode banner: DEMO or LIVE, always visible -->
       <Border Background="{StaticResource DemoBannerBrush}" Padding="32,9">
         <StackPanel Orientation="Horizontal">
           <TextBlock Text="&#xE7BA;" Style="{StaticResource Icon}" FontSize="14" Foreground="{StaticResource CautionBrush}" Margin="0,0,10,0" />
@@ -119,7 +119,7 @@
       <Border Grid.Row="4" BorderBrush="{StaticResource StrokeBrush}" BorderThickness="0,1,0,0" Padding="32,9">
         <Grid>
           <TextBlock Text="{Binding StatusText}" Style="{StaticResource Caption}" />
-          <TextBlock Text="Read-only · no device changes are possible in this build" Style="{StaticResource Caption}" HorizontalAlignment="Right" />
+          <TextBlock Text="{Binding ChangePolicyText}" Style="{StaticResource Caption}" HorizontalAlignment="Right" />
         </Grid>
       </Border>
     </Grid>

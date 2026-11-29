@@ -9,7 +9,7 @@ using DoctorDudu.Transport.Adb;
 
 namespace DoctorDudu.Application;
 
-/// <summary>A device the app can read from: simulated (demo) or live read-only (G2).</summary>
+/// <summary>A device the app can read from: simulated (demo) or live (G2 reads, G3 guarded changes).</summary>
 public interface IDeviceSource
 {
     Guid DeviceId { get; }
@@ -130,7 +130,7 @@ public sealed partial class Workspace : IDisposable
         {
             IdentityTier.A => "Unique fingerprint and a reliable serial number.",
             IdentityTier.B => "Unique fingerprint, but the serial number is a placeholder shared with other boxes. Doctor Dudu tells your boxes apart by the fingerprint.",
-            _ => "Identity is weak or duplicated. This device stays read-only.",
+            _ => "Identity is weak or duplicated. Doctor Dudu will read this box but never change it.",
         };
         return new DeviceView(record, snap, apps, identity);
     }

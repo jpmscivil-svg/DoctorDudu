@@ -57,8 +57,9 @@ public sealed class MainViewModel : ObservableObject
     public bool IsLive => _discovery.IsLive;
     public bool IsDemo => !_discovery.IsLive;
     public string DemoBanner => IsLive
-        ? "LIVE - read-only. Doctor Dudu reads your box over adb. It has no way to change anything on it."
+        ? "LIVE - Doctor Dudu reads your box over adb. It changes nothing unless you confirm, and every change can be undone."
         : "DEMO - simulated devices only. Nothing here comes from or goes to a real device.";
+    public string ChangePolicyText => IsLive ? "Changes only after you confirm · always reversible · never removes apps" : "Demo · nothing here can be changed";
     public string BuildLabel => IsLive ? $"{BuildCapabilities.Stage} · live" : $"{BuildCapabilities.Stage} · demo";
 
     public ObservableCollection<SectionItem> Sections { get; }

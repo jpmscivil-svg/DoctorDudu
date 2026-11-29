@@ -43,7 +43,7 @@ public partial class App : System.Windows.Application
         }
 
         // Demo mode (--demo): the two simulated boxes, kept in their own record.
-        // Live mode (default): read-only boxes through the adb server on this PC; a separate record that never mixes with the demo.
+        // Live mode (default): real boxes through the adb server on this PC (guarded changes only); a separate record that never mixes with the demo.
         var demo = e.Args.Any(a => string.Equals(a, "--demo", StringComparison.OrdinalIgnoreCase));
         var root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DoctorDudu");
         MainViewModel vm;
@@ -89,7 +89,7 @@ public partial class App : System.Windows.Application
 
     private void OnUnhandled(object sender, DispatcherUnhandledExceptionEventArgs e)
     {
-        MessageBox.Show(MainWindow, "Doctor Dudu hit an unexpected problem and will keep running read-only.\n\n" + e.Exception.Message,
+        MessageBox.Show(MainWindow, "Doctor Dudu hit an unexpected problem. Nothing further will be changed on your box until you rescan.\n\n" + e.Exception.Message,
             "Doctor Dudu", MessageBoxButton.OK, MessageBoxImage.Warning);
         e.Handled = true;
     }
