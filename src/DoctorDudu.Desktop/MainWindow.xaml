@@ -90,8 +90,8 @@
             </ListBox.ItemsPanel>
             <ListBox.ItemTemplate>
               <DataTemplate>
-                <StackPanel AutomationProperties.Name="{Binding Alias}" Margin="2,1">
-                  <TextBlock Text="{Binding Alias}" Style="{StaticResource H3}" FontSize="13" />
+                <StackPanel AutomationProperties.Name="{Binding AliasText}" Margin="2,1">
+                  <TextBlock Text="{Binding AliasText}" Style="{StaticResource H3}" FontSize="13" />
                   <TextBlock Text="{Binding Firmware}" Style="{StaticResource Caption}" />
                 </StackPanel>
               </DataTemplate>

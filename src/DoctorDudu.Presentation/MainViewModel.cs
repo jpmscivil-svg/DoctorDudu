@@ -88,7 +88,9 @@ public sealed class MainViewModel : ObservableObject
     public string Tagline => "Diagnose. Optimise. Take control.";
     public bool IsLive => _discovery.IsLive;
     public bool IsDemo => !_discovery.IsLive;
-    public string DemoBanner => IsLive
+    public string DemoBanner => _device?.IsLgTv == true
+        ? "LIVE - Doctor Dudu reads this TV over LG's own remote-app connection. It changes nothing on the TV."
+        : IsLive
         ? "LIVE - Doctor Dudu reads your box over adb. It changes nothing unless you confirm, and every change can be undone."
         : "DEMO - simulated devices only. Nothing here comes from or goes to a real device.";
     public string ChangePolicyText => IsLive ? "Changes only after you confirm · switch-offs and removals can be put back" : "Demo · nothing here can be changed";
@@ -151,6 +153,7 @@ public sealed class MainViewModel : ObservableObject
             foreach (var d in Devices) d.IsSelected = d == value;
             OnPropertyChanged(nameof(DeviceHeader));
             OnPropertyChanged(nameof(DeviceSubheader));
+            OnPropertyChanged(nameof(DemoBanner));
             UseSectionsFor(value.Kind);
             if (value.IsLgTv)
             {
