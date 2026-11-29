@@ -60,7 +60,7 @@ internal static class BootProbe
             user0PackagesComplete = view.Snapshot.InventoryComplete,
             protectedRolesReadable = roles is not null,
             scanMs = Math.Round(scanMs),
-            boundReadMs = times.Select(Math.Round).ToList(),
+            boundReadMs = times.Select(t => Math.Round(t)).ToList(),
             changesSent = 0,
         };
         return Save(outFolder, result);
