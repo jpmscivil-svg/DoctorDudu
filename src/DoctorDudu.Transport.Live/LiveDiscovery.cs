@@ -34,22 +34,54 @@ public sealed class InstallationSecret
         Key = material[32..];
     }
 
-    public static InstallationSecret LoadOrCreate(string path)
+    private static readonly byte[] ProtectedMagic = "DDKEY2\n"u8.ToArray();
+
+    /// <summary>
+    /// Loads or creates the installation secret. With <paramref name="protect"/>/<paramref name="unprotect"/>
+    /// (Windows DPAPI for the current user, supplied by the desktop app) the file holds only an OS-protected blob
+    /// (DD-066). An older unprotected file is migrated in place. A file that cannot be read or unprotected is never
+    /// replaced silently, because that would give every box a new identity.
+    /// </summary>
+    public static InstallationSecret LoadOrCreate(string path, Func<byte[], byte[]>? protect = null, Func<byte[], byte[]>? unprotect = null)
     {
         if (File.Exists(path))
         {
             var existing = File.ReadAllBytes(path);
-            if (existing.Length == 64) return new InstallationSecret(existing);
+            if (existing.AsSpan().StartsWith(ProtectedMagic))
+            {
+                if (unprotect is null) throw new InvalidDataException("The installation identity is protected for a Windows user and cannot be read here.");
+                byte[] material;
+                try { material = unprotect(existing[ProtectedMagic.Length..]); }
+                catch (CryptographicException)
+                {
+                    throw new InvalidDataException("The installation identity could not be unlocked (another Windows user, or Windows was reinstalled). It is not replaced automatically, because that would change every device's identity.");
+                }
+                if (material.Length != 64) throw new InvalidDataException("The installation identity file is damaged. It is not replaced automatically.");
+                return new InstallationSecret(material);
+            }
+            if (existing.Length == 64)
+            {
+                if (protect is not null) Write(path, existing, protect, replace: true);
+                return new InstallationSecret(existing);
+            }
             throw new InvalidDataException("The installation identity file is damaged. It is not replaced automatically, because that would change every device's identity.");
         }
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        var material = RandomNumberGenerator.GetBytes(64);
-        using (var f = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+        var created = RandomNumberGenerator.GetBytes(64);
+        Write(path, created, protect, replace: false);
+        return new InstallationSecret(created);
+    }
+
+    private static void Write(string path, byte[] material, Func<byte[], byte[]>? protect, bool replace)
+    {
+        var bytes = protect is null ? material : [.. ProtectedMagic, .. protect(material)];
+        var target = replace ? path + ".new" : path;
+        using (var f = new FileStream(target, FileMode.CreateNew, FileAccess.Write, FileShare.None))
         {
-            f.Write(material);
+            f.Write(bytes);
             f.Flush(true);
         }
-        return new InstallationSecret(material);
+        if (replace) File.Move(target, path, overwrite: true);
     }
 
     internal static InstallationSecret ForTests(byte[] material) => new(material);

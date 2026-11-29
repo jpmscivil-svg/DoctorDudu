@@ -10,8 +10,8 @@ public sealed class NetworkAppRow(NetworkAppUse use)
     public NetworkAppUse Use { get; } = use;
     public string Name => Use.Name;
     public string Detail => Use.PackageIds.Count == 1 ? Use.PackageIds[0] : Use.PackageIds.Count > 1 ? string.Join(", ", Use.PackageIds.Take(3)) : $"uid {Use.Uid}";
-    public string LastDayText => Use.LastDay == 0 ? "-" : Formatting.Bytes(Use.LastDay);
-    public string TotalText => Use.Total == 0 ? "-" : Formatting.Bytes(Use.Total);
+    public string LastDayText => !Use.TrafficKnown ? "not recorded" : Use.LastDay == 0 ? "0" : Formatting.Bytes(Use.LastDay);
+    public string TotalText => !Use.TrafficKnown ? "not recorded" : Use.Total == 0 ? "0" : Formatting.Bytes(Use.Total);
     public string ConnectionsText => Use.InternetConnections switch
     {
         0 when Use.Connections.Count == 0 => "",
@@ -122,7 +122,7 @@ public sealed class NetworkPageViewModel : PageViewModel
     public bool HasSelection => _selected is not null;
     public string SelectedHeading => _selected?.Name ?? "";
     public string SelectedFigures => _selected is null ? "" :
-        $"Last 24 hours: {Formatting.Bytes(_selected.Use.RxLastDay)} down, {Formatting.Bytes(_selected.Use.TxLastDay)} up. In Android's records: {Formatting.Bytes(_selected.Use.RxBytes)} down, {Formatting.Bytes(_selected.Use.TxBytes)} up.";
+        !_selected.Use.TrafficKnown ? "Android's traffic records have nothing for it (unknown, not zero). The UID can also be shared or reused by an app installed later." : $"Last 24 hours: {Formatting.Bytes(_selected.Use.RxLastDay)} down, {Formatting.Bytes(_selected.Use.TxLastDay)} up. In Android's records: {Formatting.Bytes(_selected.Use.RxBytes)} down, {Formatting.Bytes(_selected.Use.TxBytes)} up.";
     public string NoConnectionsText => _selected is { Use.Connections.Count: 0 } ? "No connections open at the moment of the last read." : "";
     public bool CanOpenApp => _selected is { Use.PackageIds.Count: >= 1 } && OpenApp is not null;
     public System.Windows.Input.ICommand OpenAppCommand => new RelayCommand(() => { if (_selected is { Use.PackageIds.Count: >= 1 } s) OpenApp?.Invoke(s.Use.PackageIds[0]); });

@@ -8,11 +8,16 @@
     <AssemblyName>DoctorDudu</AssemblyName>
     <ApplicationManifest>app.manifest</ApplicationManifest>
   </PropertyGroup>
+  <!-- Read-only build (GPT 19, G4a): dotnet build -p:ReadOnly=true leaves the change module out entirely,
+       so the shipped files contain no device-changing code at all, not just hidden buttons. -->
+  <PropertyGroup Condition="'$(ReadOnly)' == 'true'">
+    <DefineConstants>$(DefineConstants);READ_ONLY</DefineConstants>
+  </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\DoctorDudu.Presentation\DoctorDudu.Presentation.csproj" />
     <ProjectReference Include="..\DoctorDudu.Simulation\DoctorDudu.Simulation.csproj" />
     <ProjectReference Include="..\DoctorDudu.Transport.Live\DoctorDudu.Transport.Live.csproj" />
-    <ProjectReference Include="..\DoctorDudu.Device.Write\DoctorDudu.Device.Write.csproj" />
+    <ProjectReference Include="..\DoctorDudu.Device.Write\DoctorDudu.Device.Write.csproj" Condition="'$(ReadOnly)' != 'true'" />
     <ProjectReference Include="..\DoctorDudu.Evidence.Web\DoctorDudu.Evidence.Web.csproj" />
     <ProjectReference Include="..\DoctorDudu.Transport.WebOS\DoctorDudu.Transport.WebOS.csproj" />
   </ItemGroup>

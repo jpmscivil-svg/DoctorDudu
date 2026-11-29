@@ -10,6 +10,8 @@ using DoctorDudu.Transport.Adb;
 namespace DoctorDudu.Application;
 
 /// <summary>A device the app can read from: simulated (demo) or live (G2 reads, G3 guarded changes).</summary>
+public sealed record ScanStats(string Alias, TimeSpan Elapsed, int Reads, long StdoutChars);
+
 /// <summary>Which boxes may be changed, and which kinds of change this build has qualified (DD-065, G4a).</summary>
 public sealed class ChangePermissions
 {
@@ -142,9 +144,12 @@ public sealed partial class Workspace : IDisposable
 
     public async Task<DeviceView> ScanAsync(Guid deviceId, CancellationToken ct)
     {
-        var source = _sources.Single(s => s.DeviceId == deviceId);
-        var inspector = new DeviceInspector(source.Reader, _clock);
+        var source = _sources.FirstOrDefault(s => s.DeviceId == deviceId) ?? throw new InvalidOperationException("That box is no longer listed. Use Find boxes.");
+        var counter = new CountingReader(source.Reader);
+        var started = System.Diagnostics.Stopwatch.GetTimestamp();
+        var inspector = new DeviceInspector(counter, _clock);
         var snap = await inspector.SnapshotAsync(UserId, ct).ConfigureAwait(false);
+        ScanCompleted?.Invoke(new ScanStats(source.Alias, System.Diagnostics.Stopwatch.GetElapsedTime(started), counter.Reads, counter.Bytes));
 
         var firmware = new FirmwareEpoch(snap.Fingerprint.Value ?? "unknown", snap.AndroidRelease.Value ?? "?",
             int.TryParse(snap.SdkLevel.Value, out var sdk) ? sdk : 0);
@@ -167,6 +172,23 @@ public sealed partial class Workspace : IDisposable
         }
 
         return Build(record, snap);
+    }
+
+    /// <summary>Measured after every scan (G4b): wall time, number of reads and bytes received. The desktop app logs it.</summary>
+    public Action<ScanStats>? ScanCompleted { get; set; }
+
+    private sealed class CountingReader(IReadExecutor inner) : IReadExecutor
+    {
+        public int Reads;
+        public long Bytes;
+
+        public async Task<ReadOutput> ExecuteAsync(ShellCommand command, CancellationToken ct)
+        {
+            var o = await inner.ExecuteAsync(command, ct).ConfigureAwait(false);
+            Interlocked.Increment(ref Reads);
+            Interlocked.Add(ref Bytes, o.Stdout.Length);
+            return o;
+        }
     }
 
     /// <summary>Re-applies current decisions to an existing snapshot without rescanning or logging a scan.</summary>

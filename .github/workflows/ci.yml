@@ -22,6 +22,14 @@ jobs:
         run: dotnet build DoctorDudu.sln -c Release
       - name: Tests
         run: dotnet run --project tests/DoctorDudu.Tests -c Release --no-build
+      - name: Read-only build has no device-changing code
+        shell: pwsh
+        run: |
+          dotnet build src/DoctorDudu.Desktop -c Release -p:ReadOnly=true -o ro-out
+          if (Test-Path ro-out/DoctorDudu.Device.Write.dll) { Write-Error "change module shipped in read-only build"; exit 1 }
+          $hits = Get-ChildItem ro-out -Filter *.dll | Where-Object { [IO.File]::ReadAllText($_.FullName).Contains("disable-user") -or [Text.Encoding]::Unicode.GetString([IO.File]::ReadAllBytes($_.FullName)).Contains("disable-user") }
+          if ($hits) { Write-Error ("change commands found in: " + ($hits.Name -join ", ")); exit 1 }
+          Get-ChildItem ro-out -Filter DoctorDudu*.dll | Select-Object Name, Length | Format-Table
 
   linux:
     name: Linux - core libraries and tests

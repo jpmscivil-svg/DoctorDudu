@@ -54,3 +54,24 @@ public static class LgSafetyTests
         Check.True(WebSocketChannel.InboxLimit <= 256 && WebSocketChannel.SessionByteLimit <= 32L * 1024 * 1024, "bounded");
     }
 }
+
+/// <summary>DD-066: the installation secret is OS-protected when the desktop supplies protection, and never silently replaced.</summary>
+public static class SecretTests
+{
+    private static byte[] Flip(byte[] b) => b.Select(x => (byte)(x ^ 0x5A)).ToArray();
+
+    [Test("DD-066")]
+    public static void An_old_plain_secret_is_migrated_and_a_locked_one_is_never_replaced()
+    {
+        using var dir = new TempDir();
+        var path = dir.File("installation-identity.key");
+        var plain = Transport.Live.InstallationSecret.LoadOrCreate(path);
+        Check.Equal(64, File.ReadAllBytes(path).Length, "old format");
+        var migrated = Transport.Live.InstallationSecret.LoadOrCreate(path, Flip, Flip);
+        Check.Equal(plain.SaltHex, migrated.SaltHex, "same identity after migration");
+        Check.True(File.ReadAllBytes(path).AsSpan().StartsWith("DDKEY2\n"u8), "now protected");
+        Check.Equal(plain.SaltHex, Transport.Live.InstallationSecret.LoadOrCreate(path, Flip, Flip).SaltHex, "reads back");
+        Check.Throws<InvalidDataException>(() => Transport.Live.InstallationSecret.LoadOrCreate(path, Flip, _ => throw new System.Security.Cryptography.CryptographicException()));
+        Check.Throws<InvalidDataException>(() => Transport.Live.InstallationSecret.LoadOrCreate(path), "not readable without the protection");
+    }
+}

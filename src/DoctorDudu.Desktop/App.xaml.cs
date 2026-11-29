@@ -6,7 +6,9 @@ using DoctorDudu.Knowledge;
 using DoctorDudu.Presentation;
 using DoctorDudu.Simulation;
 using DoctorDudu.Transport.Live;
+#if !READ_ONLY
 using DoctorDudu.Device.Write;
+#endif
 using DoctorDudu.Evidence.Web;
 using DoctorDudu.Transport.WebOS;
 
@@ -69,15 +71,30 @@ public partial class App : System.Windows.Application
         {
             var folder = Path.Combine(root, "live");
             Directory.CreateDirectory(folder);
-            var secret = InstallationSecret.LoadOrCreate(Path.Combine(folder, "installation-identity.key"));
+            // Protected by Windows for this user (DPAPI), so the key file alone is useless on another account or PC (DD-066).
+            var secret = InstallationSecret.LoadOrCreate(Path.Combine(folder, "installation-identity.key"),
+                b => System.Security.Cryptography.ProtectedData.Protect(b, null, System.Security.Cryptography.DataProtectionScope.CurrentUser),
+                b => System.Security.Cryptography.ProtectedData.Unprotect(b, null, System.Security.Cryptography.DataProtectionScope.CurrentUser));
             // Diagnostics go to app data by default, or to a folder the owner chooses with --diagnostics <folder>.
             var diagnostics = DiagnosticsFolder(e.Args) ?? Path.Combine(folder, "diagnostics");
             // The read log is small. Raw dumps and scan copies are extra disk activity, so only with --full-diagnostics (DD-072).
             var full = e.Args.Any(a => string.Equals(a, "--full-diagnostics", StringComparison.OrdinalIgnoreCase));
             var log = new ReadLog(Path.Combine(diagnostics, "read-log.txt")) { SaveRawDumps = full };
-            _workspace = new Workspace([], Path.Combine(folder, "medical-record.db"), TimeProvider.System, Catalogue.LoadEmbeddedKnowledge(), new ChangeSender(log),
+            _workspace = new Workspace([], Path.Combine(folder, "medical-record.db"), TimeProvider.System, Catalogue.LoadEmbeddedKnowledge(),
+#if READ_ONLY
+                null,
+#else
+                new ChangeSender(log),
+#endif
                 (gate, settings) => new HttpEvidenceFetcher(gate, settings, TimeProvider.System), new ReverseDnsNamer());
             var settingsFile = Path.Combine(folder, "settings.json");
+            // Performance record (G4b): one line per scan in the read log, with this app's memory at that moment.
+            _workspace.ScanCompleted = st =>
+            {
+                var gc = GC.GetGCMemoryInfo();
+                log.Note(string.Create(System.Globalization.CultureInfo.InvariantCulture,
+                    $"SCAN {st.Alias}: {st.Elapsed.TotalSeconds:0.0} s, {st.Reads} reads, {st.StdoutChars / 1024} KB read; app working set {Environment.WorkingSet / 1048576} MB, managed heap {GC.GetTotalMemory(false) / 1048576} MB, GC committed {gc.TotalCommittedBytes / 1048576} MB"));
+            };
             _workspace.FetchSettings.Enabled = Settings.LoadOnlineResearch(settingsFile);
             _workspace.NameLookup.Enabled = Settings.LoadNameLookup(settingsFile);
             // Every box is read-only until the owner allows changes on it, one box at a time (DD-065).

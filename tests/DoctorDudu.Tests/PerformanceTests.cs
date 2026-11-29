@@ -71,3 +71,46 @@ public static class PerformanceTests
         Check.False(reads.Templates.Any(t => t is "netstats" or "proc-net"), "no network reads in a scan");
     }
 }
+
+/// <summary>Synthetic benchmark (simulated 100-app box through the fake adb server with real framing). Prints figures; asserts only the read budget.</summary>
+public static class BenchmarkTests
+{
+    [Test("G4b")]
+    public static async Task Benchmark_bulk_versus_per_app_scan_on_a_100_app_box()
+    {
+        var box = DemoFleet.CreateBoxA();
+        var extra = Enumerable.Range(0, 100 - box.Packages.Count).Select(i => box.Packages[0] with { PackageId = $"com.bench.app{i:000}", Quirk = DumpQuirk.None });
+        box = box with { Packages = [.. box.Packages, .. extra] };
+        foreach (var bulk in new[] { false, true })
+        {
+            var times = new List<double>();
+            long alloc = 0;
+            int reads = 0;
+            for (var run = 0; run < 7; run++)
+            {
+                var exec = new Counting(new SimulatedReadExecutor(box, new CommandLog(), TimeProvider.System), bulk ? null : r => r is ReadRequest.DumpAllPackages);
+                var before = GC.GetTotalAllocatedBytes(true);
+                var sw = System.Diagnostics.Stopwatch.StartNew();
+                await new DeviceInspector(exec, TimeProvider.System).SnapshotAsync(0, CancellationToken.None);
+                times.Add(sw.Elapsed.TotalMilliseconds);
+                alloc = GC.GetTotalAllocatedBytes(true) - before;
+                reads = exec.Templates.Count;
+            }
+            times.Sort();
+            Console.WriteLine($"BENCH {(bulk ? "bulk   " : "per-app")}: {reads} reads, median {times[3]:0.0} ms, {alloc / 1024} KB allocated (last run)");
+            if (bulk) Check.True(reads <= 30, "read budget: " + reads);
+        }
+    }
+
+    private sealed class Counting(IReadExecutor inner, Func<ReadRequest, bool>? breakIt) : IReadExecutor
+    {
+        public List<string> Templates { get; } = [];
+
+        public async Task<ReadOutput> ExecuteAsync(ShellCommand command, CancellationToken ct)
+        {
+            Templates.Add(command.TemplateId);
+            if (breakIt?.Invoke(ReadRegistry.Recognise(command)) == true) return new ReadOutput(ShellOutcome.Exited, "garbage\n", "", 0, null);
+            return await inner.ExecuteAsync(command, ct);
+        }
+    }
+}

@@ -12,6 +12,8 @@ public sealed record NetworkAppUse(
     long RxBytes, long TxBytes, long RxLastDay, long TxLastDay,
     IReadOnlyList<SocketConnection> Connections)
 {
+    /// <summary>False when Android's traffic records had nothing for this uid (or could not be read): unknown, not zero (DD-078).</summary>
+    public bool TrafficKnown { get; init; } = true;
     public long Total => RxBytes + TxBytes;
     public long LastDay => RxLastDay + TxLastDay;
     public int InternetConnections => Connections.Count(c => c.Kind == RemoteKind.Internet);
@@ -66,7 +68,7 @@ public sealed partial class Workspace
             byUid.TryGetValue(uid, out var pkgs);
             traffic.TryGetValue(uid, out var t);
             return new NetworkAppUse(uid, Name(uid, pkgs), uid == 1000 ? [] : (IReadOnlyList<string>?)pkgs ?? [],
-                t?.RxBytes ?? 0, t?.TxBytes ?? 0, t?.RxLastDay ?? 0, t?.TxLastDay ?? 0, conns.GetValueOrDefault(uid) ?? []);
+                t?.RxBytes ?? 0, t?.TxBytes ?? 0, t?.RxLastDay ?? 0, t?.TxLastDay ?? 0, conns.GetValueOrDefault(uid) ?? []) { TrafficKnown = t is not null };
         }).OrderByDescending(a => a.InternetConnections > 0).ThenByDescending(a => a.LastDay).ThenByDescending(a => a.Total).ToList();
 
         return new NetworkReport(net.ReadAt, net.Traffic.Value?.Since, apps,
