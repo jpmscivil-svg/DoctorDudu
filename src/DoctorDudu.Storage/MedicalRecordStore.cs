@@ -45,7 +45,7 @@ public sealed record StoredDecision(Guid DeviceId, int UserId, string PackageId,
 /// </summary>
 public sealed class MedicalRecordStore : IDisposable
 {
-    public const int SchemaVersion = 4;
+    public const int SchemaVersion = 5;
 
     private readonly SqliteDatabase _db;
     private readonly TimeProvider _clock;
@@ -158,6 +158,25 @@ public sealed class MedicalRecordStore : IDisposable
             {
                 // v4: what kind of change an intent is: an enabled-state change, a removal, or putting a removed app back.
                 _db.Execute("ALTER TABLE change_intents ADD COLUMN action TEXT NOT NULL DEFAULT 'State';");
+                _db.Execute("INSERT INTO schema_version (version) VALUES (4);");
+                current = 4;
+            }
+            if (current == 4)
+            {
+                // v5 (DD-067/068): the firmware each change was made on (older rows: unknown, so never used for an exact
+                // restore), and append-only reconciliations, so an UNKNOWN outcome can later be settled by what a read shows.
+                _db.Execute("ALTER TABLE change_intents ADD COLUMN build TEXT;");
+                _db.Execute("""
+                    CREATE TABLE change_reconciliations (
+                        seq INTEGER PRIMARY KEY AUTOINCREMENT,
+                        nonce TEXT NOT NULL REFERENCES change_intents(nonce),
+                        outcome TEXT NOT NULL,
+                        observed_state INTEGER,
+                        message TEXT NOT NULL,
+                        recorded_at TEXT NOT NULL);
+                    """);
+                _db.Execute("CREATE TRIGGER change_reconciliations_no_update BEFORE UPDATE ON change_reconciliations BEGIN SELECT RAISE(ABORT, 'change history is append-only'); END;");
+                _db.Execute("CREATE TRIGGER change_reconciliations_no_delete BEFORE DELETE ON change_reconciliations BEGIN SELECT RAISE(ABORT, 'change history is append-only'); END;");
                 _db.Execute("INSERT INTO schema_version (version) VALUES (?);", SchemaVersion);
             }
             else if (current != SchemaVersion)
@@ -276,13 +295,13 @@ public sealed class MedicalRecordStore : IDisposable
 
     /// <summary>Records the intent of a change and syncs it to disk before the caller sends anything (WAL + synchronous FULL).</summary>
     public void RecordChangeIntent(string nonce, Guid deviceId, int userId, string packageId, EnabledState from, EnabledState to, string summary,
-        ChangeKind kind = ChangeKind.State)
+        ChangeKind kind = ChangeKind.State, string? build = null)
     {
         PackageId.Require(packageId);
         _db.InTransaction(() =>
         {
-            _db.Execute("INSERT INTO change_intents (nonce, device_id, user_id, package_id, from_state, to_state, requested_at, action) VALUES (?, ?, ?, ?, ?, ?, ?, ?);",
-                nonce, deviceId.ToString("D"), userId, packageId, (int)from, (int)to, Now(), kind.ToString());
+            _db.Execute("INSERT INTO change_intents (nonce, device_id, user_id, package_id, from_state, to_state, requested_at, action, build) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);",
+                nonce, deviceId.ToString("D"), userId, packageId, (int)from, (int)to, Now(), kind.ToString(), build);
             Append(deviceId, RecordEventKind.ChangeRequested, summary, nonce);
             return 0;
         });
@@ -294,7 +313,15 @@ public sealed class MedicalRecordStore : IDisposable
         {
             var device = _db.Scalar("SELECT device_id FROM change_intents WHERE nonce = ?;", nonce) as string
                 ?? throw new StorageException("No such change.");
-            _db.Execute("INSERT INTO change_outcomes VALUES (?, ?, ?, ?, ?);", nonce, outcome.ToString(), observed is null ? null : (int)observed, message, Now());
+            var existing = _db.Scalar("SELECT outcome FROM change_outcomes WHERE nonce = ?;", nonce) as string;
+            if (existing is null)
+                _db.Execute("INSERT INTO change_outcomes VALUES (?, ?, ?, ?, ?);", nonce, outcome.ToString(), observed is null ? null : (int)observed, message, Now());
+            else if (existing == nameof(ChangeOutcomeKind.Unknown) && outcome != ChangeOutcomeKind.Unknown)
+                // The UNKNOWN stays on the record; what a later read showed is added beside it (DD-068).
+                _db.Execute("INSERT INTO change_reconciliations (nonce, outcome, observed_state, message, recorded_at) VALUES (?, ?, ?, ?, ?);",
+                    nonce, outcome.ToString(), observed is null ? null : (int)observed, message, Now());
+            else
+                throw new StorageException("This change already has an outcome.");
             Append(Guid.Parse(device), outcome switch
             {
                 ChangeOutcomeKind.Done => RecordEventKind.ChangeDone,
@@ -305,27 +332,44 @@ public sealed class MedicalRecordStore : IDisposable
         });
     }
 
-    /// <summary>Changes whose outcome was never recorded (e.g. the app closed mid-change). Resolved by the next read.</summary>
+    /// <summary>
+    /// Changes not settled yet: no outcome at all (the app closed mid-change), or UNKNOWN with nothing a later read
+    /// has settled (DD-068). Each is resolved by a later read that shows the state, or stays pending.
+    /// </summary>
     public IReadOnlyList<PendingChange> PendingChanges(Guid deviceId) =>
         _db.Query("""
                 SELECT i.nonce, i.user_id, i.package_id, i.from_state, i.to_state, i.requested_at, i.action FROM change_intents i
-                LEFT JOIN change_outcomes o ON o.nonce = i.nonce WHERE i.device_id = ? AND o.nonce IS NULL ORDER BY i.requested_at;
+                LEFT JOIN change_outcomes o ON o.nonce = i.nonce
+                WHERE i.device_id = ? AND (o.nonce IS NULL OR (o.outcome = 'Unknown' AND NOT EXISTS (SELECT 1 FROM change_reconciliations r WHERE r.nonce = i.nonce)))
+                ORDER BY i.requested_at;
                 """, deviceId.ToString("D"))
             .Select(r => new PendingChange((string)r[0]!, deviceId, (int)(long)r[1]!, (string)r[2]!, (EnabledState)(long)r[3]!, (EnabledState)(long)r[4]!,
                 DateTimeOffset.Parse((string)r[5]!, CultureInfo.InvariantCulture),
                 Enum.TryParse<ChangeKind>((string)r[6]!, out var k) ? k : ChangeKind.State))
             .ToList();
 
-    /// <summary>The state an app had before Doctor Dudu last switched it off (confirmed changes only), so Restore can put it back exactly.</summary>
-    public EnabledState? StateBeforeSwitchOff(Guid deviceId, int userId, string packageId)
+    /// <summary>
+    /// The state an app had before Doctor Dudu switched it off, only when that is exactly known (DD-067): the latest
+    /// state change for the app was that switch-off, it was confirmed, and it was made on this firmware.
+    /// Otherwise null, and switching back on uses Android's default and says so.
+    /// </summary>
+    public EnabledState? StateBeforeSwitchOff(Guid deviceId, int userId, string packageId, string? build)
     {
-        var v = _db.Scalar("""
-            SELECT i.from_state FROM change_intents i JOIN change_outcomes o ON o.nonce = i.nonce
-            WHERE i.device_id = ? AND i.user_id = ? AND i.package_id = ? AND i.to_state = ? AND i.action = 'State' AND o.outcome = 'Done'
+        if (build is null) return null;
+        var row = _db.Query("""
+            SELECT i.from_state, i.to_state, i.build,
+                   COALESCE((SELECT r.outcome FROM change_reconciliations r WHERE r.nonce = i.nonce ORDER BY r.seq DESC LIMIT 1), o.outcome)
+            FROM change_intents i JOIN change_outcomes o ON o.nonce = i.nonce
+            WHERE i.device_id = ? AND i.user_id = ? AND i.package_id = ? AND i.action = 'State'
             ORDER BY i.requested_at DESC LIMIT 1;
-            """, deviceId.ToString("D"), userId, packageId, (int)EnabledState.DisabledUser);
-        return v is long l ? (EnabledState)l : null;
+            """, deviceId.ToString("D"), userId, packageId).FirstOrDefault();
+        return row is not null && row[0] is long from && row[1] is long to && to == (long)EnabledState.DisabledUser
+               && row[2] as string == build && row[3] as string == nameof(ChangeOutcomeKind.Done)
+            ? (EnabledState)from : null;
     }
+
+    /// <summary>True if an earlier change to this app has no settled outcome (blocks further changes to it).</summary>
+    public bool HasUnresolvedChange(Guid deviceId, string packageId) => PendingChanges(deviceId).Any(p => p.PackageId == packageId);
 
     /// <summary>The background mode an app had before Doctor Dudu last kept it out of the background (confirmed changes only).</summary>
     public BackgroundMode? ModeBeforeBlock(Guid deviceId, int userId, string packageId)

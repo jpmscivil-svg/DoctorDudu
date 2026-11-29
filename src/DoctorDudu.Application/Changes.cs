@@ -73,6 +73,12 @@ public interface IChangeSender
 /// <summary>Settings screens Doctor Dudu can open on the TV for the owner to use with the remote.</summary>
 public enum DeviceScreen { SystemUpdate, About, AppInfo }
 
+public sealed partial class Workspace
+{
+    /// <summary>The sender's detail when the box positively reported it has no such screen.</summary>
+    public const string ScreenUnsupported = "the box has no such screen";
+}
+
 public enum ChangeResultKind { Done, NotMade, Blocked, Unknown }
 
 public sealed record ChangeResult(ChangeResultKind Kind, string Message, DeviceView View);
@@ -93,6 +99,9 @@ public sealed partial class Workspace
         var r = await _changes.OpenScreenAsync(source, DeviceScreen.SystemUpdate, ct).ConfigureAwait(false);
         if (r.Verdict == SendVerdict.Applied) return "System update is open on the TV. Use the remote to check; Xiaomi decides what is offered.";
         if (r.Verdict == SendVerdict.RefusedByBox) return "Nothing was opened: the box did not match the one Doctor Dudu scanned. Rescan and try again.";
+        // Only when the box positively said it has no such screen; after an uncertain result nothing else is sent (DD-071).
+        if (r.Verdict != SendVerdict.NotSent || r.Detail != ScreenUnsupported)
+            return "Doctor Dudu could not confirm the update screen opened (" + r.Detail + "). Look at the TV; nothing else was sent. On the box: Settings > Device Preferences > About > System update.";
         var about = await _changes.OpenScreenAsync(source, DeviceScreen.About, ct).ConfigureAwait(false);
         return about.Verdict == SendVerdict.Applied
             ? "About is open on the TV. Choose System update there with the remote."
@@ -166,7 +175,7 @@ public sealed partial class Workspace
 
         // Policy, using the fresh state.
         var entry = _catalogue.Find(packageId);
-        var gate = ActionGate.For(action, entry, row.State, TargetFor(view.Device));
+        var gate = ActionGate.For(action, entry, row.State, TargetFor(view.Device), null, ContextFor(view, packageId, row.State, fingerprint));
         if (!gate.Available) return new(ChangeResultKind.Blocked, gate.Reason, fresh);
 
         var from = row.State.EnabledState;
@@ -189,7 +198,7 @@ public sealed partial class Workspace
         {
             to = action == DeviceAction.Disable
                 ? EnabledState.DisabledUser
-                : _store.StateBeforeSwitchOff(view.Device.DeviceId, UserId, packageId) ?? EnabledState.Default;
+                : _store.StateBeforeSwitchOff(view.Device.DeviceId, UserId, packageId, fingerprint) ?? EnabledState.Default;
             if (TransitionPolicy.Evaluate(from, to) != TransitionVerdict.Allowed)
                 return new(ChangeResultKind.Blocked, "This change is not one Doctor Dudu allows.", fresh);
             verb = to switch
@@ -203,7 +212,7 @@ public sealed partial class Workspace
         }
 
         var nonce = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(12));
-        _store.RecordChangeIntent(nonce, view.Device.DeviceId, UserId, packageId, from, to, requested, kind);
+        _store.RecordChangeIntent(nonce, view.Device.DeviceId, UserId, packageId, from, to, requested, kind, fingerprint);
 
         var sent = await _changes.SendAsync(source, packageId, verb, ExpectedFor(row.State), fingerprint!, ct).ConfigureAwait(false);
         switch (sent.Verdict)
@@ -265,7 +274,7 @@ public sealed partial class Workspace
         var mode = BackgroundModeText.Parse(await inspector.ReadBackgroundModeAsync(packageId, UserId, ct).ConfigureAwait(false));
         if (mode is null) return new(ChangeResultKind.Blocked, "Its background setting could not be read cleanly, so nothing was changed.", fresh);
         var entry = _catalogue.Find(packageId);
-        var gate = ActionGate.For(action, entry, row.State, TargetFor(view.Device), mode == BackgroundMode.Ignore);
+        var gate = ActionGate.For(action, entry, row.State, TargetFor(view.Device), mode == BackgroundMode.Ignore, ContextFor(view, packageId, row.State, fingerprint));
         if (!gate.Available) return new(ChangeResultKind.Blocked, gate.Reason, fresh);
 
         var label = entry?.Label ?? view.Apps.FirstOrDefault(a => a.PackageId == packageId)?.DisplayName ?? packageId;
@@ -274,7 +283,7 @@ public sealed partial class Workspace
         var verb = to switch { BackgroundMode.Ignore => ChangeVerb.BlockBackground, BackgroundMode.Allow => ChangeVerb.BackgroundAllow, _ => ChangeVerb.BackgroundDefault };
         var nonce = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(12));
         _store.RecordChangeIntent(nonce, view.Device.DeviceId, UserId, packageId, (EnabledState)(int)mode.Value, (EnabledState)(int)to,
-            $"Requested: {(block ? "keep out of the background" : "allow in the background")}: {label} ({packageId})", ChangeKind.Background);
+            $"Requested: {(block ? "keep out of the background" : "allow in the background")}: {label} ({packageId})", ChangeKind.Background, fingerprint);
 
         var sent = await _changes!.SendAsync(source, packageId, verb, ExpectedPackageState.Installed, fingerprint, ct).ConfigureAwait(false);
         if (sent.Verdict is SendVerdict.RefusedByBox or SendVerdict.NotSent or SendVerdict.StateChanged)
@@ -343,15 +352,23 @@ public sealed partial class Workspace
         if (source is null) return "This box is not connected.";
         if (source.IsSimulated || _changes is null) return "Demo boxes cannot be changed.";
         if (TargetFor(view.Device) != ChangeTarget.Live) return "Doctor Dudu cannot confirm which box this is, so it will not send anything to it.";
+        if (!Permissions.Allows(view.Device.DeviceId)) return "This box is read-only. Allow changes on it from the Devices page first.";
+        // Box-wide maintenance is held back until it is qualified on a test box (DD-070). Per-app Clear cache on the TV stays available.
+        if (!Permissions.Qualified.HasFlag(QualifiedFeatures.FreeCaches))
+            return "Held back in this version: freeing every app's cache at once is not yet qualified on a test box. Use Open on TV for one app and choose Clear cache there.";
         var inspector = new DeviceInspector(source.Reader, _clock);
+        var fingerprint = await inspector.ReadFingerprintAsync(ct).ConfigureAwait(false);
+        if (fingerprint != view.Device.Firmware.BuildFingerprint) return "The box's firmware is not the one Doctor Dudu last read. Rescan first.";
         var before = await inspector.ReadFreeKbAsync(ct).ConfigureAwait(false);
+        // Intent first, so a crash after sending still leaves a record (DD-070).
+        _store.RecordMaintenance(view.Device.DeviceId, "Requested: ask Android to trim app caches (platform dependent).");
         var r = await _changes.FreeAppCachesAsync(source, ct).ConfigureAwait(false);
         if (r.Verdict is SendVerdict.RefusedByBox or SendVerdict.NotSent)
             return r.Verdict == SendVerdict.RefusedByBox ? "Nothing was done: the box did not match the one Doctor Dudu scanned. Rescan and try again." : $"Nothing was done: {r.Detail}.";
         var after = await inspector.ReadFreeKbAsync(ct).ConfigureAwait(false);
         var freed = before is { } b0 && after is { } a0 ? a0 - b0 : (long?)null;
         var msg = r.Verdict == SendVerdict.Applied
-            ? $"App caches cleared. Free space {(freed is { } f ? (f > 0 ? $"went up by {FormatKb(f)}" : "did not change measurably") : "could not be measured")}. Apps rebuild their caches as you use them."
+            ? $"Android accepted the request to trim app caches. Free space {(freed is { } f ? (f > 0 ? $"went up by {FormatKb(f)}" : "did not change measurably") : "could not be measured")} (this is not proof every cache was deleted). Apps rebuild their caches as you use them."
             : $"UNKNOWN: Doctor Dudu could not confirm the caches were cleared ({r.Detail}).";
         _store.RecordMaintenance(view.Device.DeviceId, msg);
         return msg;

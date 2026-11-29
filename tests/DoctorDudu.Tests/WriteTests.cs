@@ -22,7 +22,8 @@ public static class WriteTests
         public DeviceView View { get; set; } = null!;
         public long TransportId { get; private set; }
 
-        public static async Task<Rig> StartAsync(IChangeSender? sender = null, SimulatedDevice? device = null)
+        /// <param name="allow">The owner has allowed changes on this box, with every feature qualified, so the mechanics can be tested.</param>
+        public static async Task<Rig> StartAsync(IChangeSender? sender = null, SimulatedDevice? device = null, bool allow = true)
         {
             var rig = new Rig();
             rig.TransportId = rig.Server.Attach(device ?? DemoFleet.CreateBoxA(), "127.0.0.1:5555");
@@ -30,6 +31,11 @@ public static class WriteTests
             var secret = InstallationSecret.ForTests(SHA512.HashData(Encoding.UTF8.GetBytes("g3-tests")));
             var found = await new LiveDiscovery(client, secret, new MemoryEnrolment(addEverything: true)).DiscoverAsync(CancellationToken.None);
             rig.Ws = new Workspace(found.Sources, rig.Dir.File("live.db"), TimeProvider.System, null, sender ?? new ChangeSender());
+            if (allow)
+            {
+                rig.Ws.Permissions.Qualified = QualifiedFeatures.All;
+                rig.Ws.Permissions.Set(found.Sources[0].DeviceId, true);
+            }
             rig.View = await rig.Ws.ScanAsync(found.Sources[0].DeviceId, CancellationToken.None);
             return rig;
         }
@@ -300,7 +306,7 @@ public static class WriteTests
         var client = new AdbHostClient(_ => ValueTask.FromResult(server.Connect()));
         var discovery = new LiveDiscovery(client, InstallationSecret.ForTests(SHA512.HashData(Encoding.UTF8.GetBytes("ui"))), new MemoryEnrolment(addEverything: true));
         using var ws = new Workspace([], dir.File("ui.db"), TimeProvider.System, null, new ChangeSender());
-        var answers = new Queue<bool>([false, true]);
+        var answers = new Queue<bool>([]);
         Presentation.ChangeConfirmation? asked = null;
         var vm = new Presentation.MainViewModel(ws, discovery) { ConfirmChange = c => { asked = c; return answers.Dequeue(); } };
         await vm.InitializeAsync();
@@ -308,6 +314,13 @@ public static class WriteTests
         var apps = vm.AppsPage;
         apps.SelectedFilter = apps.Filters.First(f => f.Filter == Presentation.AppFilter.All);
         var row = apps.Rows.First(r => r.PackageId == "com.demo.oem.analytics");
+
+        // Every box starts read-only: nothing is offered or sent until the owner allows changes on it (DD-065).
+        await vm.ChangeAsync(row, DeviceAction.Disable);
+        Check.Equal(0, server.ChangeCommands.Count, "read-only box");
+        answers = new Queue<bool>([true, false, true]);
+        Check.True(vm.SetChangesAllowed(vm.Devices.First(d => !d.IsLgTv), true), "allowed after the owner confirms");
+        row = apps.Rows.First(r => r.PackageId == "com.demo.oem.analytics");
 
         await vm.ChangeAsync(row, DeviceAction.Disable);
         Check.Contains("Switch off", asked!.Title);
@@ -491,7 +504,7 @@ public static class WriteTests
     {
         using var rig = await Rig.StartAsync();
         var msg = await rig.Ws.FreeAppCachesAsync(rig.View, CancellationToken.None);
-        Check.Contains("App caches cleared. Free space went up by 100 MB", msg);
+        Check.Contains("Android accepted the request to trim app caches. Free space went up by 100 MB", msg);
         Check.Equal(1, rig.Server.ChangeCommands.Count);
         Check.True(rig.Ws.Timeline(rig.View.Device.DeviceId).Any(e => e.Kind == RecordEventKind.Maintenance), "on the record");
 

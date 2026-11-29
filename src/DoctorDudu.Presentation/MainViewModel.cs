@@ -54,6 +54,7 @@ public sealed class MainViewModel : ObservableObject
         AddLgTvCommand = new RelayCommand(async () => await AddLgTvAsync());
         SelectDeviceCommand = new RelayCommand<DeviceCardViewModel>(d => { if (d is not null) SelectedDevice = d; });
         OpenDeviceCommand = new RelayCommand<DeviceCardViewModel>(OpenDevice);
+        ToggleChangesCommand = new RelayCommand<DeviceCardViewModel>(c => { if (c is not null) SetChangesAllowed(c, !c.ChangesAllowed); });
         RescanCommand = new RelayCommand(async () => await RescanAsync());
         FindDevicesCommand = new RelayCommand(async () => await FindDevicesAsync());
         ConnectCommand = new RelayCommand(async () => await ConnectAsync());
@@ -112,6 +113,33 @@ public sealed class MainViewModel : ObservableObject
     public RelayCommand<DeviceCardViewModel> SelectDeviceCommand { get; }
     /// <summary>From the Devices page (Open, or a double-click on the card): select the device and go to its Health.</summary>
     public RelayCommand<DeviceCardViewModel> OpenDeviceCommand { get; }
+    public RelayCommand<DeviceCardViewModel> ToggleChangesCommand { get; }
+
+    /// <summary>
+    /// Allows or stops changes on one box (DD-065). Allowing asks first, defaulting to No, and reminds the owner to
+    /// check it is the box in front of them. Read-only never needs asking. Returns whether changes are now allowed.
+    /// </summary>
+    public bool SetChangesAllowed(DeviceCardViewModel card, bool allowed)
+    {
+        ArgumentNullException.ThrowIfNull(card);
+        if (allowed && !card.CanAllowChanges) { StatusText = "Doctor Dudu cannot confirm this box's identity, so it stays read-only."; return false; }
+        if (allowed)
+        {
+            var ask = new ChangeConfirmation($"Allow changes on {card.AliasText}?",
+                $"Check that {card.AliasText} ({card.Model}) is the box in front of you. Doctor Dudu will then offer switch off and switch on for it, " +
+                "and still asks you before every single change. Your other boxes stay read-only.\n\nRemoving built-in apps, background limits and freeing all caches stay held back in this version.", true);
+            if (ConfirmChange is null || !ConfirmChange(ask)) { StatusText = "Still read-only. Nothing was changed."; return false; }
+        }
+        _workspace.Permissions.Set(card.DeviceId, allowed);
+        card.ChangesAllowed = allowed;
+        if (_views.TryGetValue(card.DeviceId, out var view))
+        {
+            _views[card.DeviceId] = _workspace.Refresh(view);
+            if (IsShowing(card.DeviceId)) Show(_views[card.DeviceId], AppsPage.SelectedRow?.PackageId);
+        }
+        StatusText = allowed ? $"Changes allowed on {card.AliasText}. Each change still asks you first." : $"{card.AliasText} is read-only.";
+        return allowed;
+    }
 
     private void OpenDevice(DeviceCardViewModel? d)
     {
@@ -243,7 +271,7 @@ public sealed class MainViewModel : ObservableObject
         Devices.Clear();
         foreach (var s in result.Sources)
         {
-            var card = new DeviceCardViewModel(s.DeviceId, s.Alias, s.IsSimulated);
+            var card = new DeviceCardViewModel(s.DeviceId, s.Alias, s.IsSimulated) { ChangesAllowed = _workspace.Permissions.Allows(s.DeviceId) };
             if (_views.TryGetValue(s.DeviceId, out var v)) card.Update(v);
             Devices.Add(card);
         }
@@ -545,6 +573,12 @@ public sealed class MainViewModel : ObservableObject
     public async Task ChangeAsync(AppRowViewModel row, DeviceAction action)
     {
         if (_device is null || IsBusy || !_views.TryGetValue(_device.DeviceId, out var view)) return;
+        // Never ask about a change the policy does not offer (the executor checks again with fresh reads).
+        if (row.Item.Actions.FirstOrDefault(a => a.Action == action) is not { Available: true } offered)
+        {
+            StatusText = row.Item.Actions.FirstOrDefault(a => a.Action == action)?.Reason ?? "That change is not offered.";
+            return;
+        }
         var entry = row.Item.Entry;
         var label = row.DisplayName;
         var system = row.Item.State?.IsSystem ?? true;

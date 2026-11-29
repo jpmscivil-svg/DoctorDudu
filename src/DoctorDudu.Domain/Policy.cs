@@ -86,9 +86,92 @@ public enum ChangeTarget
     Live,
 }
 
+/// <summary>Kinds of change that have passed qualification on a test box. Anything not listed is held back (G4a).</summary>
+[Flags]
+public enum QualifiedFeatures
+{
+    None = 0,
+    /// <summary>Switch off and switch back on (enabled state only).</summary>
+    SwitchOffOn = 1,
+    /// <summary>Uninstall an app the owner installed (destructive; their own app store can reinstall it).</summary>
+    UninstallOwnApps = 2,
+    /// <summary>Remove a built-in app for the user, and put it back (fresh).</summary>
+    RemoveBuiltIn = 4,
+    /// <summary>RUN_ANY_IN_BACKGROUND restriction.</summary>
+    Background = 8,
+    /// <summary>Box-wide cache trimming.</summary>
+    FreeCaches = 16,
+    /// <summary>What this build allows on a box the owner has allowed changes on.</summary>
+    Default = SwitchOffOn | UninstallOwnApps,
+    All = SwitchOffOn | UninstallOwnApps | RemoveBuiltIn | Background | FreeCaches,
+}
+
+/// <summary>
+/// Everything besides the app's own state that decides whether a change may happen (DD-065). The same context
+/// is used for the buttons and, again with fresh values, by the executor, so the two can never disagree.
+/// </summary>
+public sealed record ChangeContext
+{
+    public OwnerDecision Decision { get; init; }
+    /// <summary>The owner has allowed changes on this box (it is read-only otherwise).</summary>
+    public bool DeviceAllowsChanges { get; init; }
+    /// <summary>An earlier change to this app has no confirmed outcome yet (DD-068).</summary>
+    public bool HasUnresolvedChange { get; init; }
+    /// <summary>An installed protected app needs this one.</summary>
+    public bool NeededByProtectedApp { get; init; }
+    /// <summary>The best evidence scope for this box's model and firmware (catalogue only; research never counts) (DD-076).</summary>
+    public EvidenceScope Evidence { get; init; } = EvidenceScope.Unknown;
+    /// <summary>Doctor Dudu has a confirmed record of the app's state before it switched it off, on this firmware (DD-067).</summary>
+    public bool ExactRestoreKnown { get; init; }
+    public QualifiedFeatures Qualified { get; init; } = QualifiedFeatures.Default;
+}
+
 /// <summary>Decides, with a plain-English reason, whether a device-changing action may be offered.</summary>
 public static class ActionGate
 {
+    private static bool Reverse(DeviceAction a) => a is DeviceAction.Restore or DeviceAction.AllowBackground;
+
+    /// <summary>
+    /// Deny-first: the owner's boundaries and the qualification gates come before the app-level rules, and any
+    /// unknown or conflicting input denies. Only the reverse actions (switch back on, allow in background) are
+    /// exempt from Keep, because they undo a change (DD-065).
+    /// </summary>
+    public static ActionAvailability For(DeviceAction action, CatalogueEntry? entry, PackageObservation? state, ChangeTarget target, bool? backgroundBlocked,
+        ChangeContext context)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        var basic = For(action, entry, state, target, backgroundBlocked);
+        if (target != ChangeTarget.Live || state is null) return basic;
+        if (!context.DeviceAllowsChanges)
+            return new(action, false, "This box is read-only. Allow changes on it from the Devices page once you have checked it is the box in front of you.");
+        if (context.HasUnresolvedChange)
+            return new(action, false, "An earlier change to this app is still UNKNOWN. Rescan until Doctor Dudu can confirm what happened.");
+        if (!Reverse(action) && context.Decision == OwnerDecision.Keep)
+            return new(action, false, "You chose Keep for this app. Change your decision first if you want to change it.");
+        if (!Reverse(action) && context.NeededByProtectedApp)
+            return new(action, false, "A protected app on this box needs it, so it stays as it is.");
+
+        var held = "Held back in this version: not yet qualified on a test box.";
+        switch (action)
+        {
+            case DeviceAction.Disable or DeviceAction.Restore when state.Installed && !context.Qualified.HasFlag(QualifiedFeatures.SwitchOffOn):
+                return new(action, false, held);
+            case DeviceAction.Disable when state.IsSystem && context.Evidence is not (EvidenceScope.ExactBuild or EvidenceScope.SameModel):
+                return new(action, false, "The evidence about this built-in app is not for this model or firmware, so switching it off is blocked. Use Investigate.");
+            case DeviceAction.Remove when state.IsSystem && !context.Qualified.HasFlag(QualifiedFeatures.RemoveBuiltIn):
+                return new(action, false, held + " Switch off does the same job without deleting anything.");
+            case DeviceAction.Remove when !state.IsSystem && !context.Qualified.HasFlag(QualifiedFeatures.UninstallOwnApps):
+                return new(action, false, held);
+            case DeviceAction.Restore when !state.Installed && !context.Qualified.HasFlag(QualifiedFeatures.RemoveBuiltIn):
+                return new(action, false, held + " Put it back from the box's Settings > Apps, or ask Doctor Dudu once this is qualified.");
+            case DeviceAction.KeepOutOfBackground or DeviceAction.AllowBackground when !context.Qualified.HasFlag(QualifiedFeatures.Background):
+                return new(action, false, held);
+        }
+        if (action == DeviceAction.Restore && basic.Available && state.Installed && !context.ExactRestoreKnown)
+            return basic with { Reason = "Switches the app on (Android's default state). Doctor Dudu has no confirmed record of its exact earlier state on this firmware." };
+        return basic;
+    }
+
     public static ActionAvailability For(DeviceAction action, CatalogueEntry? entry, PackageObservation? state, ChangeTarget target = ChangeTarget.Demo,
         bool? backgroundBlocked = null)
     {
@@ -114,7 +197,7 @@ public static class ActionGate
             if (isProtected) return new(action, false, "Protected: the box needs this app working in the background.");
             if (state.IsSystem && (entry is null || entry.Risk == RiskTier.Unknown))
                 return new(action, false, "Built-in app with unknown risk: keeping it out of the background could break something. Use Investigate.");
-            return new(action, true, "Stops it now and stops it running in the background; it runs only while you use it. It may miss notifications or updates until you open it. Can be undone.");
+            return new(action, true, "Asks Android not to run it in the background (platform dependent). It may miss notifications or updates until you open it. Can be undone.");
         }
 
         if (action == DeviceAction.Restore)

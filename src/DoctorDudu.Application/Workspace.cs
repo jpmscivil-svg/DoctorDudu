@@ -10,6 +10,34 @@ using DoctorDudu.Transport.Adb;
 namespace DoctorDudu.Application;
 
 /// <summary>A device the app can read from: simulated (demo) or live (G2 reads, G3 guarded changes).</summary>
+/// <summary>Which boxes may be changed, and which kinds of change this build has qualified (DD-065, G4a).</summary>
+public sealed class ChangePermissions
+{
+    private readonly HashSet<Guid> _allowed = [];
+    private readonly Lock _gate = new();
+
+    /// <summary>Kinds of change this build offers on an allowed box.</summary>
+    public QualifiedFeatures Qualified { get; set; } = QualifiedFeatures.Default;
+
+    /// <summary>Raised when the owner allows or stops changes on a box (the desktop app saves the list).</summary>
+    public Action<IReadOnlyList<Guid>>? Changed { get; set; }
+
+    public bool Allows(Guid deviceId) { lock (_gate) return _allowed.Contains(deviceId); }
+
+    public void Load(IEnumerable<Guid> ids) { lock (_gate) { _allowed.Clear(); _allowed.UnionWith(ids); } }
+
+    public void Set(Guid deviceId, bool allowed)
+    {
+        Guid[] now;
+        lock (_gate)
+        {
+            if (allowed) _allowed.Add(deviceId); else _allowed.Remove(deviceId);
+            now = [.. _allowed];
+        }
+        Changed?.Invoke(now);
+    }
+}
+
 public interface IDeviceSource
 {
     Guid DeviceId { get; }
@@ -166,7 +194,9 @@ public sealed partial class Workspace : IDisposable
             }
             var decision = decisions.TryGetValue(row.PackageId, out var d) ? d.Decision : OwnerDecision.None;
             bool? bg = snap.BackgroundBlocked?.Value is { } blockedSet ? blockedSet.Contains(row.PackageId) : null;
-            var actions = Enum.GetValues<DeviceAction>().Select(a => ActionGate.For(a, entry, row.State, TargetFor(record), bg)).ToList();
+            // The buttons use exactly the executor's policy: catalogue evidence only, never the research guess (DD-076).
+            var context = ContextFor(record, row.PackageId, row.State, record.Firmware.BuildFingerprint, installed, decision);
+            var actions = Enum.GetValues<DeviceAction>().Select(a => ActionGate.For(a, _catalogue.Find(row.PackageId), row.State, TargetFor(record), bg, context)).ToList();
             return new AppItem(row.PackageId, entry?.Label ?? row.PackageId, row.Status, row.Problem, row.State, entry, rec, decision, actions,
                 record.Model, record.Firmware.BuildFingerprint, summary) { BackgroundBlocked = bg };
         }).ToList();
@@ -179,6 +209,30 @@ public sealed partial class Workspace : IDisposable
         };
         return new DeviceView(record, snap, apps, identity) { FirmwareChanged = _firmwareChanges.GetValueOrDefault(record.DeviceId) };
     }
+
+    /// <summary>Boxes the owner has allowed changes on. Every other live box is read-only (DD-065).</summary>
+    public ChangePermissions Permissions { get; } = new();
+
+    /// <summary>The non-app inputs to the change policy, read fresh each time (DD-065/067/068).</summary>
+    private ChangeContext ContextFor(DeviceRecord record, string packageId, PackageObservation? state, string? build,
+        IReadOnlySet<string> installed, OwnerDecision? decision = null)
+    {
+        var entry = _catalogue.Find(packageId);
+        return new ChangeContext
+        {
+            Decision = decision ?? (_store.GetDecisions(record.DeviceId, UserId).TryGetValue(packageId, out var d) ? d.Decision : OwnerDecision.None),
+            DeviceAllowsChanges = Permissions.Allows(record.DeviceId),
+            HasUnresolvedChange = _store.HasUnresolvedChange(record.DeviceId, packageId),
+            NeededByProtectedApp = entry?.NeededBy.Any(n => installed.Contains(n.PackageId) && _catalogue.Find(n.PackageId) is { } dep && (dep.Protected || dep.Risk == RiskTier.Critical)) == true,
+            Evidence = entry is null || entry.Evidence.Count == 0 ? EvidenceScope.Unknown : entry.Evidence.Select(e => e.ScopeFor(record.Model, build)).Min(),
+            ExactRestoreKnown = state is not null && _store.StateBeforeSwitchOff(record.DeviceId, UserId, packageId, build) is not null,
+            Qualified = Permissions.Qualified,
+        };
+    }
+
+    private ChangeContext ContextFor(DeviceView view, string packageId, PackageObservation? state, string? build) =>
+        ContextFor(view.Device, packageId, state, build,
+            view.Snapshot.Packages.Where(p => p.State is { Installed: true }).Select(p => p.PackageId).ToHashSet(StringComparer.Ordinal));
 
     private ChangeTarget TargetFor(DeviceRecord record) =>
         record.IsSimulated || _changes is null ? ChangeTarget.Demo
@@ -247,6 +301,9 @@ public sealed partial class Workspace : IDisposable
                         : $"Confirmed on a later read: {p.PackageId} did not change.");
                 continue;
             }
+            // An app missing from the list proves nothing unless the list was read cleanly in full (DD-068).
+            if (row is null && !snap.InventoryComplete) continue;
+            if (row is not null && row.Status != ObservationStatus.Observed) continue;
             if (p.Kind != ChangeKind.State)
             {
                 var installed = row?.State?.Installed;
@@ -256,7 +313,8 @@ public sealed partial class Workspace : IDisposable
                 else if (notMade) _store.RecordChangeOutcome(p.Nonce, ChangeOutcomeKind.NotMade, row?.State?.EnabledState, $"Confirmed on a later read: {p.PackageId} did not change.");
                 continue;
             }
-            var now = row?.State?.EnabledState;
+            if (row is null) continue; // a state change cannot be settled by an app that is gone
+            var now = row.State?.EnabledState;
             if (now == p.To) _store.RecordChangeOutcome(p.Nonce, ChangeOutcomeKind.Done, now, $"Confirmed on a later read: {p.PackageId} is {EnabledStateText.Describe(now.Value).ToLowerInvariant()}.");
             else if (now == p.From) _store.RecordChangeOutcome(p.Nonce, ChangeOutcomeKind.NotMade, now, $"Confirmed on a later read: {p.PackageId} did not change.");
         }

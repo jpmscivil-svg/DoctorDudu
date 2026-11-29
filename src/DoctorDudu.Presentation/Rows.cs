@@ -61,8 +61,18 @@ public sealed class DeviceCardViewModel(Guid id, string alias, bool simulated = 
     public string LastScan { get => _lastScan; private set => Set(ref _lastScan, value); }
     public bool IsSelected { get => _isSelected; set => Set(ref _isSelected, value); }
 
+    private bool _changesAllowed;
+    private bool _canAllowChanges;
+    /// <summary>The owner has allowed changes on this box (DD-065). Every box starts read-only.</summary>
+    public bool ChangesAllowed { get => _changesAllowed; set { if (Set(ref _changesAllowed, value)) { OnPropertyChanged(nameof(ChangesText)); OnPropertyChanged(nameof(ChangesButtonText)); } } }
+    /// <summary>Only a real Android box with a confirmed identity can ever be allowed changes.</summary>
+    public bool CanAllowChanges { get => _canAllowChanges; private set => Set(ref _canAllowChanges, value); }
+    public string ChangesText => ChangesAllowed ? "Changes allowed (each one still asks you)" : "Read-only";
+    public string ChangesButtonText => ChangesAllowed ? "Make read-only" : "Allow changes";
+
     public void Update(DeviceView v)
     {
+        CanAllowChanges = !v.Device.IsSimulated && v.Device.Tier is IdentityTier.A or IdentityTier.B;
         Model = $"{v.Device.Manufacturer} {v.Device.Model}";
         Firmware = v.Device.Firmware.Short;
         IdentityLabel = $"Identity tier {v.Device.Tier}";

@@ -21,6 +21,7 @@ public sealed class DevicesPageViewModel(MainViewModel main) : PageViewModel
         : "Two simulated boxes of the same model. Start Doctor Dudu without --demo to read a real box.";
     public ObservableCollection<DeviceCardViewModel> Devices => main.Devices;
     public RelayCommand<DeviceCardViewModel> SelectCommand => main.OpenDeviceCommand;
+    public RelayCommand<DeviceCardViewModel> ToggleChangesCommand => main.ToggleChangesCommand;
     public bool IsLive => main.IsLive;
     public string AddDeviceReason => main.IsLive
         ? "Type the box's IP address (Settings > Network on the box). The TV will ask you to allow debugging the first time."

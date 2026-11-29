@@ -80,6 +80,9 @@ public partial class App : System.Windows.Application
             var settingsFile = Path.Combine(folder, "settings.json");
             _workspace.FetchSettings.Enabled = Settings.LoadOnlineResearch(settingsFile);
             _workspace.NameLookup.Enabled = Settings.LoadNameLookup(settingsFile);
+            // Every box is read-only until the owner allows changes on it, one box at a time (DD-065).
+            _workspace.Permissions.Load(Settings.LoadWriteAllowed(settingsFile));
+            _workspace.Permissions.Changed = ids => Settings.SaveWriteAllowed(settingsFile, ids);
             var lg = new WebOsConnector(new WebSocketChannelFactory(), new FilePairingStore(Path.Combine(folder, "lg-tv-pairings.json")),
                 full ? (name, json) => SaveDiagnostic(diagnostics, name, json) : null);
             // Doctor Dudu's own adb server (private port, USB and mDNS off), checked to be the adb the launcher named (DD-062).

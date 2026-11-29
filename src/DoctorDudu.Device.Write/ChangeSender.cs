@@ -102,15 +102,18 @@ public sealed class ChangeSender(ReadLog? log = null) : IChangeSender
         }
         catch (Exception ex) when (ex is IOException or System.Net.Sockets.SocketException or AdbProtocolException)
         {
-            return new(SendVerdict.NotSent, "connection problem: " + ex.Message);
+            // The command may have reached the box before the connection broke (DD-071).
+            return new(SendVerdict.Uncertain, "connection problem: " + ex.Message);
         }
         log?.RecordChange(live.TransportId, "-", "open-screen " + ScreenCommand.IntentAction(screen), r);
         var stdout = Encoding.UTF8.GetString(r.Stdout).Replace("\r", "", StringComparison.Ordinal).Trim();
         var stderr = Encoding.UTF8.GetString(r.Stderr);
         if (r.Outcome == ShellOutcome.Exited && r.ExitCode == 3 && stdout == GuardedCommand.RefusedMarker)
             return new(SendVerdict.RefusedByBox, "identity did not match");
-        return r.Outcome == ShellOutcome.Exited && ScreenCommand.Opened(r.ExitCode, stdout, stderr)
-            ? new(SendVerdict.Applied, "opened")
-            : new(SendVerdict.NotSent, "the box has no such screen");
+        if (r.Outcome != ShellOutcome.Exited) return new(SendVerdict.Uncertain, r.Error ?? r.Outcome.ToString());
+        if (ScreenCommand.Opened(r.ExitCode, stdout, stderr)) return new(SendVerdict.Applied, "Android accepted the request");
+        return stderr.Contains("unable to resolve Intent", StringComparison.Ordinal)
+            ? new(SendVerdict.NotSent, Workspace.ScreenUnsupported)
+            : new(SendVerdict.Uncertain, "unexpected reply");
     }
 }
