@@ -10,7 +10,7 @@
         TextOptions.TextFormattingMode="Ideal">
   <Grid>
     <Grid.ColumnDefinitions>
-      <ColumnDefinition Width="248" />
+      <ColumnDefinition Width="272" />
       <ColumnDefinition Width="*" />
     </Grid.ColumnDefinitions>
 
@@ -21,9 +21,9 @@
           <Border Width="40" Height="40" CornerRadius="11" Background="{StaticResource AccentBrush}">
             <TextBlock Text="&#xE95E;" Style="{StaticResource Icon}" FontSize="19" Foreground="{StaticResource OnAccentBrush}" HorizontalAlignment="Center" />
           </Border>
-          <StackPanel Margin="12,0,0,0" VerticalAlignment="Center">
+          <StackPanel Margin="12,0,0,0" VerticalAlignment="Center" MaxWidth="176">
             <TextBlock Text="{Binding ProductName}" Style="{StaticResource H2}" />
-            <TextBlock Text="{Binding Tagline}" Style="{StaticResource Caption}" />
+            <TextBlock Text="{Binding Tagline}" Style="{StaticResource Caption}" TextWrapping="Wrap" />
           </StackPanel>
         </StackPanel>
 

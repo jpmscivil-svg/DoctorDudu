@@ -53,3 +53,5 @@ exports/
 scans/
 device-data/
 *.ddexport
+run-tests.txt
+run-build.txt
