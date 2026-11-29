@@ -50,6 +50,10 @@ public sealed class HealthDetail
     public string Footnote { get; init; } = "";
     public bool HasList => List.Count > 0;
     public bool HasNotes => Notes.Count > 0;
+    /// <summary>An optional button under the summary (e.g. open System update on the TV).</summary>
+    public string ActionText { get; init; } = "";
+    public System.Windows.Input.ICommand? ActionCommand { get; init; }
+    public bool HasAction => ActionCommand is not null;
 }
 
 public sealed class HealthPageViewModel : PageViewModel
@@ -61,6 +65,8 @@ public sealed class HealthPageViewModel : PageViewModel
     public override string Title => "Health";
     /// <summary>Opens an app on the Apps &amp; Services page (set by the main view model).</summary>
     public Action<string>? OpenApp { get; set; }
+    /// <summary>Opens the box's System update screen on the TV (set by the main view model; live boxes only).</summary>
+    public Func<Task>? CheckForUpdate { get; set; }
     public override string Subtitle => "Facts read from the box, each with its status. Click a card for details. There is no overall health score.";
     public ObservableCollection<HealthCard> Cards { get; } = [];
 
@@ -139,9 +145,9 @@ public sealed class HealthPageViewModel : PageViewModel
         // ---- Firmware ----
         var patch = s.SecurityPatch?.Value;
         var newer = profile?.NewestKnown is { } nk && patch is not null && string.CompareOrdinal(patch, nk.SecurityPatch) < 0 ? nk : null;
-        var fwStatus = profile?.NewestKnown is null ? "Observed" : newer is not null ? "Newer build exists" : "Newest known";
+        var fwStatus = v.FirmwareChanged is not null ? "Changed since last scan" : profile?.NewestKnown is null ? "Observed" : newer is not null ? "Newer build exists" : "Newest known";
         Add(new("Firmware", v.Device.Firmware.Short, patch is null ? v.Device.Firmware.BuildFingerprint : $"Security patch {patch} ({Formatting.Age(patch, DateTimeOffset.Now)} old)",
-                fwStatus, newer is not null ? Tone.Caution : Tone.Neutral),
+                fwStatus, v.FirmwareChanged is not null || newer is not null ? Tone.Caution : Tone.Neutral),
             () => FirmwareDetail(v, s, profile, newer));
 
         // ---- Identity ----
@@ -239,7 +245,7 @@ public sealed class HealthPageViewModel : PageViewModel
         };
     }
 
-    private static HealthDetail FirmwareDetail(DeviceView v, DeviceSnapshot s, DeviceProfile? profile, FirmwareRelease? newer)
+    private HealthDetail FirmwareDetail(DeviceView v, DeviceSnapshot s, DeviceProfile? profile, FirmwareRelease? newer)
     {
         var patch = s.SecurityPatch?.Value;
         var facts = new List<DetailRow>
@@ -255,14 +261,25 @@ public sealed class HealthPageViewModel : PageViewModel
             : newer is not null
                 ? $"Not the newest: {nk.Name} (security patch {nk.SecurityPatch}) was released for the {profile.Name}. Xiaomi's update service decides whether a box is offered it, so if the box says it is up to date, Xiaomi is not offering it to this box. See the notes below."
                 : $"This is the newest firmware Doctor Dudu knows of for the {profile.Name}.";
+        var changed = v.FirmwareChanged;
+        if (changed is not null)
+            summary = $"The firmware changed since the last scan ({FirmwareChange.BuildPart(changed.FromFingerprint)} to {FirmwareChange.BuildPart(changed.ToFingerprint)}), so Doctor Dudu re-read every app. "
+                + (changed.Undone.Count == 0 ? "Everything you switched off or removed is still that way. " : $"{changed.Undone.Count} app{(changed.Undone.Count == 1 ? "" : "s")} you switched off or removed {(changed.Undone.Count == 1 ? "is" : "are")} back: see below. ")
+                + summary;
+        var labels = v.Apps.ToDictionary(a => a.PackageId, a => a.DisplayName, StringComparer.Ordinal);
         return new HealthDetail
         {
             Title = "Firmware",
             Summary = summary,
-            SummaryTone = newer is not null ? Tone.Caution : Tone.Neutral,
+            SummaryTone = changed is not null || newer is not null ? Tone.Caution : Tone.Neutral,
+            ActionText = "Check for update on the TV",
+            ActionCommand = CheckForUpdate is null ? null : new RelayCommand(async () => await CheckForUpdate()),
+            ListHeading = changed is { Undone.Count: > 0 } ? "BACK AFTER THE UPDATE" : "",
+            List = changed?.Undone.Select(id => new DetailRow(labels.GetValueOrDefault(id) ?? id, "Back on", id, -1,
+                OpenApp is null ? null : new RelayCommand(() => OpenApp(id)))).ToList() ?? [],
             Facts = facts,
             Notes = profile?.FirmwareNotes.Select(n => new DetailNote(n.Text, n.SourceName + " · " + n.Licence)).ToList() ?? [],
-            Footnote = "Doctor Dudu never installs firmware. A major update can change which apps exist, so rescan after updating.",
+            Footnote = "Check for update opens the box's own System update screen; you choose with the remote. Doctor Dudu never installs firmware itself. After an update, press Rescan: Doctor Dudu notices the new firmware and lists anything that came back.",
         };
     }
 }

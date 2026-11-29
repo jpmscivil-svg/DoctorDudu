@@ -46,6 +46,7 @@ public sealed class MainViewModel : ObservableObject
         HealthPage = new HealthPageViewModel();
         AppsPage = new AppsPageViewModel(Decide, row => _ = InvestigateAsync(row), (row, action) => _ = ChangeAsync(row, action));
         AppsPage.InvestigateAllCommand = new RelayCommand(async () => await InvestigateAllAsync());
+        HealthPage.CheckForUpdate = CheckForUpdateAsync;
         HealthPage.OpenApp = id =>
         {
             SelectedSection = Sections.First(x => x.Key == "apps");
@@ -223,7 +224,9 @@ public sealed class MainViewModel : ObservableObject
             _device.Update(view);
             Show(view);
             Scanned?.Invoke(view);
-            StatusText = $"{_device.Alias} read at {DateTime.Now:HH:mm}. No changes were made.";
+            StatusText = view.FirmwareChanged is { } fc
+                ? $"{_device.Alias} has new firmware ({FirmwareChange.BuildPart(fc.ToFingerprint)}). Every app was re-read" + (fc.Undone.Count == 0 ? "; your switch-offs and removals are still in place." : $"; {fc.Undone.Count} app(s) you switched off or removed are back - see Health > Firmware.")
+                : $"{_device.Alias} read at {DateTime.Now:HH:mm}. No changes were made.";
         }
         catch (InvalidOperationException)
         {
@@ -233,6 +236,15 @@ public sealed class MainViewModel : ObservableObject
         {
             IsBusy = false;
         }
+    }
+
+    private async Task CheckForUpdateAsync()
+    {
+        if (_device is null || !_views.TryGetValue(_device.DeviceId, out var view)) return;
+        IsBusy = true;
+        StatusText = "Opening System update on the TV...";
+        try { StatusText = await _workspace.OpenUpdateScreenAsync(view, CancellationToken.None); }
+        finally { IsBusy = false; }
     }
 
     private void Show(DeviceView view, string? keepSelection = null)

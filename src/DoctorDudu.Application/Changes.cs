@@ -39,7 +39,14 @@ public sealed record SendResult(SendVerdict Verdict, string Detail);
 public interface IChangeSender
 {
     Task<SendResult> SendAsync(IDeviceSource source, string packageId, ChangeVerb verb, string expectedBuildFingerprint, CancellationToken ct);
+
+    /// <summary>Opens one fixed settings screen on the TV (it changes nothing). Implemented by the write module.</summary>
+    Task<SendResult> OpenScreenAsync(IDeviceSource source, DeviceScreen screen, CancellationToken ct) =>
+        Task.FromResult(new SendResult(SendVerdict.NotSent, "not supported"));
 }
+
+/// <summary>Settings screens Doctor Dudu can open on the TV for the owner to use with the remote.</summary>
+public enum DeviceScreen { SystemUpdate, About }
 
 public enum ChangeResultKind { Done, NotMade, Blocked, Unknown }
 
@@ -47,6 +54,26 @@ public sealed record ChangeResult(ChangeResultKind Kind, string Message, DeviceV
 
 public sealed partial class Workspace
 {
+    /// <summary>
+    /// Opens the box's own System update screen, so the owner can check with the remote. Doctor Dudu never installs
+    /// firmware; Xiaomi's updater decides what is offered. Falls back to the About screen if the box has no direct link.
+    /// </summary>
+    public async Task<string> OpenUpdateScreenAsync(DeviceView view, CancellationToken ct)
+    {
+        var source = _sources.SingleOrDefault(s => s.DeviceId == view.Device.DeviceId);
+        if (source is null) return "This box is not connected.";
+        if (source.IsSimulated) return "Demo: on a real box this opens System update on the TV.";
+        if (_changes is null) return "Opening screens on the box is not available in this build.";
+        if (TargetFor(view.Device) != ChangeTarget.Live) return "Doctor Dudu cannot confirm which box this is, so it will not send anything to it.";
+        var r = await _changes.OpenScreenAsync(source, DeviceScreen.SystemUpdate, ct).ConfigureAwait(false);
+        if (r.Verdict == SendVerdict.Applied) return "System update is open on the TV. Use the remote to check; Xiaomi decides what is offered.";
+        if (r.Verdict == SendVerdict.RefusedByBox) return "Nothing was opened: the box did not match the one Doctor Dudu scanned. Rescan and try again.";
+        var about = await _changes.OpenScreenAsync(source, DeviceScreen.About, ct).ConfigureAwait(false);
+        return about.Verdict == SendVerdict.Applied
+            ? "About is open on the TV. Choose System update there with the remote."
+            : "The TV did not open the update screen (" + r.Detail + "). On the box: Settings > Device Preferences > About > System update.";
+    }
+
     /// <summary>
     /// The guarded change workflow (ADR-T2c, host side): policy check, fresh reads of the app's state and the
     /// firmware, a durable intent, one guarded command (the box re-checks its identity and firmware), then a

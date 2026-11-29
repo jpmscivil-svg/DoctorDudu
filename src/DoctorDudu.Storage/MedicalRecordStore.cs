@@ -181,13 +181,16 @@ public sealed class MedicalRecordStore : IDisposable
         });
     }
 
-    public void RecordSnapshot(Guid deviceId, FirmwareEpoch firmware, int packageCount, int unresolvedCount)
+    /// <summary>Logs a scan. Returns the previous firmware fingerprint when this scan found different firmware, else null.</summary>
+    public string? RecordSnapshot(Guid deviceId, FirmwareEpoch firmware, int packageCount, int unresolvedCount)
     {
+        string? changedFrom = null;
         _db.InTransaction(() =>
         {
             var lastFirmware = _db.Scalar(
                 "SELECT detail FROM events WHERE device_id = ? AND kind = ? ORDER BY seq DESC LIMIT 1;",
                 deviceId.ToString("D"), RecordEventKind.FirmwareObserved.ToString()) as string;
+            if (lastFirmware is not null && lastFirmware != firmware.BuildFingerprint) changedFrom = lastFirmware;
             if (lastFirmware != firmware.BuildFingerprint)
                 Append(deviceId, RecordEventKind.FirmwareObserved,
                     lastFirmware is null ? $"Firmware recorded: {firmware.Short}" : $"Firmware changed: now {firmware.Short}. Earlier plans and exact-build evidence no longer apply.",
@@ -196,6 +199,19 @@ public sealed class MedicalRecordStore : IDisposable
                 $"Scan: {packageCount} packages read, {unresolvedCount} could not be read cleanly", null);
             return 0;
         });
+        return changedFrom;
+    }
+
+    /// <summary>For each app, the last change Doctor Dudu confirmed (kind and target state), so a firmware update that undid it can be noticed.</summary>
+    public IReadOnlyDictionary<string, (ChangeKind Kind, EnabledState To)> LastConfirmedChanges(Guid deviceId, int userId)
+    {
+        var result = new Dictionary<string, (ChangeKind, EnabledState)>(StringComparer.Ordinal);
+        foreach (var r in _db.Query("""
+                SELECT i.package_id, i.action, i.to_state FROM change_intents i JOIN change_outcomes o ON o.nonce = i.nonce
+                WHERE i.device_id = ? AND i.user_id = ? AND o.outcome = 'Done' ORDER BY i.requested_at;
+                """, deviceId.ToString("D"), userId))
+            result[(string)r[0]!] = (Enum.TryParse<ChangeKind>((string)r[1]!, out var k) ? k : ChangeKind.State, (EnabledState)(long)r[2]!);
+        return result;
     }
 
     public void SetDecision(Guid deviceId, int userId, string packageId, OwnerDecision decision, string? note = null)

@@ -54,4 +54,28 @@ public sealed class ChangeSender(ReadLog? log = null) : IChangeSender
             return new(SendVerdict.Uncertain, "the box said " + (stdout.Length > 120 ? stdout[..120] : stdout));
         return new(SendVerdict.Uncertain, $"unexpected reply (exit {r.ExitCode?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "-"})");
     }
+
+    public async Task<SendResult> OpenScreenAsync(IDeviceSource source, DeviceScreen screen, CancellationToken ct)
+    {
+        if (source is not LiveDeviceSource live || live.Client is null || live.SaltHex is null || live.DeviceDigestHex is null)
+            return new(SendVerdict.NotSent, "this box has no confirmed identity");
+        var command = ScreenCommand.Build(live.SaltHex, live.DeviceDigestHex, screen);
+        ShellResult r;
+        try
+        {
+            r = await live.Client.ShellAsync(live.TransportId, command, Limits, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is IOException or System.Net.Sockets.SocketException or AdbProtocolException)
+        {
+            return new(SendVerdict.NotSent, "connection problem: " + ex.Message);
+        }
+        log?.RecordChange(live.TransportId, "-", "open-screen " + ScreenCommand.IntentAction(screen), r);
+        var stdout = Encoding.UTF8.GetString(r.Stdout).Replace("\r", "", StringComparison.Ordinal).Trim();
+        var stderr = Encoding.UTF8.GetString(r.Stderr);
+        if (r.Outcome == ShellOutcome.Exited && r.ExitCode == 3 && stdout == GuardedCommand.RefusedMarker)
+            return new(SendVerdict.RefusedByBox, "identity did not match");
+        return r.Outcome == ShellOutcome.Exited && ScreenCommand.Opened(r.ExitCode, stdout, stderr)
+            ? new(SendVerdict.Applied, "opened")
+            : new(SendVerdict.NotSent, "the box has no such screen");
+    }
 }

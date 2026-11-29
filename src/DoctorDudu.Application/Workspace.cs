@@ -39,7 +39,21 @@ public sealed record DeviceView(
     DeviceRecord Device,
     DeviceSnapshot Snapshot,
     IReadOnlyList<AppItem> Apps,
-    string IdentityExplanation);
+    string IdentityExplanation)
+{
+    /// <summary>Set when a scan in this session found different firmware from the previous scan.</summary>
+    public FirmwareChange? FirmwareChanged { get; init; }
+}
+
+/// <summary>
+/// The box's firmware changed since the last scan (e.g. a system update). <see cref="Undone"/> lists apps whose
+/// switch-off or removal, confirmed earlier by Doctor Dudu, is no longer in place.
+/// </summary>
+public sealed record FirmwareChange(string FromFingerprint, string ToFingerprint, IReadOnlyList<string> Undone)
+{
+    /// <summary>The release/build part of a fingerprint (e.g. "9/PI/3933"), for display.</summary>
+    public static string BuildPart(string fingerprint) => fingerprint.Split(':') is { Length: >= 3 } p ? p[1] : fingerprint;
+}
 
 /// <summary>Application workflows: scan (read-only), recommend, record owner decisions, show history.</summary>
 public sealed partial class Workspace : IDisposable
@@ -59,6 +73,7 @@ public sealed partial class Workspace : IDisposable
     public Catalogue Catalogue => _catalogue;
 
     private readonly IChangeSender? _changes;
+    private readonly Dictionary<Guid, FirmwareChange> _firmwareChanges = [];
 
     public Workspace(IReadOnlyList<IDeviceSource> sources, string databasePath, TimeProvider clock, Catalogue? catalogue = null, IChangeSender? changes = null,
         Func<UrlGate, FetchSettings, IEvidenceFetcher>? fetcher = null)
@@ -106,7 +121,16 @@ public sealed partial class Workspace : IDisposable
         _store.EnsureDevice(record);
         ResolvePending(record.DeviceId, snap);
         var unresolved = snap.Packages.Count(p => p.Status != ObservationStatus.Observed);
-        _store.RecordSnapshot(deviceId, firmware, snap.Packages.Count, unresolved);
+        var changedFrom = _store.RecordSnapshot(deviceId, firmware, snap.Packages.Count, unresolved);
+        if (changedFrom is not null)
+        {
+            var now = snap.Packages.Where(p => p.State is not null).ToDictionary(p => p.PackageId, p => p.State!, StringComparer.Ordinal);
+            var undone = _store.LastConfirmedChanges(deviceId, UserId)
+                .Where(c => now.TryGetValue(c.Key, out var st) && (c.Value.Kind == ChangeKind.Remove ? st.Installed
+                    : c.Value.Kind == ChangeKind.State && c.Value.To == EnabledState.DisabledUser && st.Installed && st.EnabledState != EnabledState.DisabledUser))
+                .Select(c => c.Key).OrderBy(k => k, StringComparer.Ordinal).ToList();
+            _firmwareChanges[deviceId] = new FirmwareChange(changedFrom, firmware.BuildFingerprint, undone);
+        }
 
         return Build(record, snap);
     }
@@ -146,7 +170,7 @@ public sealed partial class Workspace : IDisposable
             IdentityTier.B => "Unique fingerprint, but the serial number is a placeholder shared with other boxes. Doctor Dudu tells your boxes apart by the fingerprint.",
             _ => "Identity is weak or duplicated. Doctor Dudu will read this box but never change it.",
         };
-        return new DeviceView(record, snap, apps, identity);
+        return new DeviceView(record, snap, apps, identity) { FirmwareChanged = _firmwareChanges.GetValueOrDefault(record.DeviceId) };
     }
 
     private ChangeTarget TargetFor(DeviceRecord record) =>

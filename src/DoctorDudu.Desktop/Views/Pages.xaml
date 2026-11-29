@@ -324,6 +324,8 @@
             <StackPanel DataContext="{Binding Detail}" Margin="0,0,6,0">
               <TextBlock Text="{Binding Title}" Style="{StaticResource H2}" />
               <TextBlock Text="{Binding Summary}" Style="{StaticResource Body}" Margin="0,8,0,0" Foreground="{Binding SummaryTone, Converter={StaticResource ToneBrush}}" />
+              <Button Content="{Binding ActionText}" Command="{Binding ActionCommand}" Style="{StaticResource PrimaryButton}" HorizontalAlignment="Left" Margin="0,12,0,0"
+                      Visibility="{Binding HasAction, Converter={StaticResource Visible}}" />
 
               <ItemsControl ItemsSource="{Binding Facts}" Margin="0,12,0,0">
                 <ItemsControl.ItemTemplate>

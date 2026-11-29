@@ -285,4 +285,79 @@ public static class WriteTests
         var rescan = await rig.Ws.ScanAsync(rig.View.Device.DeviceId, CancellationToken.None);
         Check.True(rescan.Apps.Single(a => a.PackageId == "com.demo.oem.analytics").State is { Installed: true }, "rescan agrees");
     }
+
+    [Test("G3")]
+    public static async Task Check_for_update_opens_the_system_update_screen_on_the_right_box_and_changes_nothing()
+    {
+        using var rig = await Rig.StartAsync();
+        var before = rig.Server.Transport(rig.TransportId).Device;
+        var msg = await rig.Ws.OpenUpdateScreenAsync(rig.View, CancellationToken.None);
+        Check.Contains("System update is open on the TV", msg);
+        Check.Equal(1, rig.Server.ScreenCommands.Count);
+        Check.Contains("am start --user 0 -a android.settings.SYSTEM_UPDATE_SETTINGS", rig.Server.ScreenCommands[0]);
+        Check.Equal(0, rig.Server.ChangeCommands.Count, "no change command");
+        Check.True(ReferenceEquals(before, rig.Server.Transport(rig.TransportId).Device), "box untouched");
+
+        // A box without a direct System update link: fall back to About.
+        rig.Server.ScreenHandled = act => act != "android.settings.SYSTEM_UPDATE_SETTINGS";
+        msg = await rig.Ws.OpenUpdateScreenAsync(rig.View, CancellationToken.None);
+        Check.Contains("About is open on the TV", msg);
+        Check.Contains("DEVICE_INFO_SETTINGS", rig.Server.ScreenCommands[^1]);
+
+        // Another box behind the same connection: the box's own check refuses.
+        rig.Server.ReplaceDeviceBehindTransport(rig.TransportId, DemoFleet.CreateBoxB());
+        rig.Server.ScreenHandled = _ => true;
+        msg = await rig.Ws.OpenUpdateScreenAsync(rig.View, CancellationToken.None);
+        Check.Contains("did not match", msg);
+    }
+
+    [Test("G3")]
+    public static void Screen_command_is_one_exact_template()
+    {
+        var cmd = ScreenCommand.Build(Hex("s"), Hex("d"), DeviceScreen.SystemUpdate);
+        Check.True(ScreenCommand.Matches(cmd.Text));
+        Check.False(GuardedCommand.Matches(cmd.Text), "not a change");
+        Check.False(ShellCommand.IsAcceptable(cmd.Text), "not a read");
+        foreach (var bad in new[]
+        {
+            cmd.Text + "; reboot",
+            cmd.Text.Replace("android.settings.SYSTEM_UPDATE_SETTINGS", "android.intent.action.VIEW -d http://x", StringComparison.Ordinal),
+            cmd.Text.Replace("android.settings.SYSTEM_UPDATE_SETTINGS", "android.settings.FACTORY_RESET", StringComparison.Ordinal),
+            cmd.Text.Replace("am start", "am broadcast", StringComparison.Ordinal),
+        })
+            Check.False(ScreenCommand.Matches(bad), bad);
+        Check.True(ScreenCommand.Opened(0, "Starting: Intent { act=x }", ""));
+        Check.False(ScreenCommand.Opened(1, "Starting: Intent { act=x }", "Error: Activity not started, unable to resolve Intent"));
+    }
+
+    [Test("G3")]
+    public static async Task After_a_firmware_update_the_scan_says_so_and_lists_switch_offs_that_came_back()
+    {
+        using var rig = await Rig.StartAsync();
+        Check.True(rig.View.FirmwareChanged is null, "first scan: nothing to compare");
+        Check.Equal(ChangeResultKind.Done, (await rig.Do("com.demo.oem.analytics", DeviceAction.Disable)).Kind);
+
+        var again = await rig.Ws.ScanAsync(rig.View.Device.DeviceId, CancellationToken.None);
+        Check.True(again.FirmwareChanged is null, "same firmware");
+
+        // The update: new build, and it re-enabled the app.
+        var d = rig.Server.Transport(rig.TransportId).Device;
+        rig.Server.Transport(rig.TransportId).Device = d with
+        {
+            Fingerprint = "doctordudu/ddbox/ddbox:12/SP.DEMO.A/0002:user/release-keys",
+            Packages = d.Packages.Select(p => p.PackageId == "com.demo.oem.analytics" ? p with { State = EnabledState.Default } : p).ToList(),
+        };
+        var updated = await rig.Ws.ScanAsync(rig.View.Device.DeviceId, CancellationToken.None);
+        Check.True(updated.FirmwareChanged is { } fc && fc.Undone.SequenceEqual(["com.demo.oem.analytics"]), "the switch-off that came back");
+        Check.Equal("12/SP.DEMO.A/0002", FirmwareChange.BuildPart(updated.FirmwareChanged!.ToFingerprint));
+        Check.True(rig.Ws.Timeline(updated.Device.DeviceId).Any(e => e.Summary.StartsWith("Firmware changed", StringComparison.Ordinal)), "in the record");
+
+        var health = new DoctorDudu.Presentation.HealthPageViewModel();
+        health.Load(updated, "ok");
+        var fw = health.Cards.Single(c => c.Title == "Firmware");
+        Check.Equal("Changed since last scan", fw.Status);
+        health.SelectedCard = fw;
+        Check.Contains("1 app you switched off or removed is back", health.Detail!.Summary);
+        Check.Equal("com.demo.oem.analytics", health.Detail.List.Single().Note);
+    }
 }
