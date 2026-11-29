@@ -36,11 +36,29 @@ public interface IWebOsChannelFactory
 
 public sealed class WebOsConnector(IWebOsChannelFactory channels, IWebOsPairingStore pairings, Action<string, string>? saveRaw = null) : ILgTvConnector
 {
+    private readonly List<string> _trace = [];
     private static readonly TimeSpan ReplyTimeout = TimeSpan.FromSeconds(10);
     private static readonly TimeSpan PairingTimeout = TimeSpan.FromSeconds(90);
     private const int MaxMessage = 4 * 1024 * 1024;
 
     public async Task<LgTvReport> ReadAsync(string address, IProgress<string>? progress, CancellationToken ct)
+    {
+        _trace.Clear();
+        try
+        {
+            return await ReadCoreAsync(address, progress, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is IOException or WebSocketException or InvalidOperationException or System.Net.Sockets.SocketException)
+        {
+            throw new LgTvConnectionException("The connection to the TV dropped (" + ex.Message + "). Try again; if it keeps happening, restart the TV.");
+        }
+        finally
+        {
+            saveRaw?.Invoke("lg-trace", string.Join("\n", _trace));
+        }
+    }
+
+    private async Task<LgTvReport> ReadCoreAsync(string address, IProgress<string>? progress, CancellationToken ct)
     {
         if (!WebOsProtocol.IsHomeNetworkAddress(address, out _))
             throw new LgTvConnectionException("Doctor Dudu only connects to TVs on your home network (a private address like the one in the TV's Network settings).");
@@ -51,12 +69,12 @@ public sealed class WebOsConnector(IWebOsChannelFactory channels, IWebOsPairingS
         string Id() => "dd" + (++n).ToString(System.Globalization.CultureInfo.InvariantCulture);
 
         // Hello: the TV says which webOS it runs (no pairing needed).
-        var hello = await AskAsync(ch, Id(), WebOsProtocol.Hello, ReplyTimeout, ct, quiet: true).ConfigureAwait(false);
+        var hello = await AskAsync(ch, Id(), WebOsProtocol.Hello, TimeSpan.FromSeconds(4), ct, quiet: true).ConfigureAwait(false);
         Raw("hello", hello);
         string? webOs = WebOsParsers.Str(hello?["payload"], "deviceOSReleaseVersion");
 
         // Newer firmware answers system info only before registering.
-        JsonNode? system = await AskAsync(ch, Id(), id => WebOsProtocol.Request(id, WebOsProtocol.SystemInfo), ReplyTimeout, ct, quiet: true).ConfigureAwait(false);
+        JsonNode? system = await AskAsync(ch, Id(), id => WebOsProtocol.Request(id, WebOsProtocol.SystemInfo), TimeSpan.FromSeconds(4), ct, quiet: true).ConfigureAwait(false);
         if (system?["type"]?.GetValue<string>() != "response") system = null;
 
         await RegisterAsync(ch, address, Id(), progress, ct).ConfigureAwait(false);
@@ -81,6 +99,18 @@ public sealed class WebOsConnector(IWebOsChannelFactory channels, IWebOsPairingS
     {
         if (!WebOsProtocol.IsHomeNetworkAddress(address, out _)) return "Not a home-network address.";
         if (pairings.Load(address) is null) return "Read the TV first, so it can be paired.";
+        try
+        {
+            return await OpenSettingsCoreAsync(address, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is IOException or WebSocketException or InvalidOperationException or System.Net.Sockets.SocketException)
+        {
+            return "The connection to the TV dropped. Try again.";
+        }
+    }
+
+    private async Task<string> OpenSettingsCoreAsync(string address, CancellationToken ct)
+    {
         await using var ch = await OpenAsync(address, ct).ConfigureAwait(false);
         await RegisterAsync(ch, address, "dd1", null, ct).ConfigureAwait(false);
         var r = await AskAsync(ch, "dd2", id => WebOsProtocol.Request(id, WebOsProtocol.Launch), ReplyTimeout, ct, quiet: true).ConfigureAwait(false);
@@ -126,7 +156,7 @@ public sealed class WebOsConnector(IWebOsChannelFactory channels, IWebOsPairingS
         if (known is null || known.ClientKey != key || known.CertificateSha256 != pin) pairings.Save(address, new WebOsPairing(key, pin));
     }
 
-    private static async Task<JsonNode?> RequestAsync(IWebOsChannel ch, string id, string uri, List<string> problems, string what, CancellationToken ct)
+    private async Task<JsonNode?> RequestAsync(IWebOsChannel ch, string id, string uri, List<string> problems, string what, CancellationToken ct)
     {
         await ch.SendAsync(WebOsProtocol.Request(id, uri), ct).ConfigureAwait(false);
         var r = await WaitAsync(ch, id, ReplyTimeout, ct).ConfigureAwait(false);
@@ -139,14 +169,14 @@ public sealed class WebOsConnector(IWebOsChannelFactory channels, IWebOsPairingS
         return r;
     }
 
-    private static async Task<JsonNode?> AskAsync(IWebOsChannel ch, string id, Func<string, string> build, TimeSpan timeout, CancellationToken ct, bool quiet)
+    private async Task<JsonNode?> AskAsync(IWebOsChannel ch, string id, Func<string, string> build, TimeSpan timeout, CancellationToken ct, bool quiet)
     {
         await ch.SendAsync(build(id), ct).ConfigureAwait(false);
         return await WaitAsync(ch, id, timeout, ct).ConfigureAwait(false);
     }
 
     /// <summary>Reads messages until the reply with this id (others, such as status pushes, are skipped).</summary>
-    private static async Task<JsonNode?> WaitAsync(IWebOsChannel ch, string id, TimeSpan timeout, CancellationToken ct)
+    private async Task<JsonNode?> WaitAsync(IWebOsChannel ch, string id, TimeSpan timeout, CancellationToken ct)
     {
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         cts.CancelAfter(timeout);
@@ -160,6 +190,7 @@ public sealed class WebOsConnector(IWebOsChannelFactory channels, IWebOsPairingS
                 JsonNode? node;
                 try { node = JsonNode.Parse(text); }
                 catch (JsonException) { continue; }
+                _trace.Add($"{DateTimeOffset.Now:HH:mm:ss} waiting {id}: got type={node?["type"]} id={node?["id"]}");
                 if (node?["id"] is JsonValue v && v.TryGetValue<string>(out var got) && got == id) return node;
             }
         }
@@ -181,13 +212,16 @@ public sealed class WebOsConnector(IWebOsChannelFactory channels, IWebOsPairingS
 public sealed class WebSocketChannel : IWebOsChannel
 {
     private readonly ClientWebSocket _ws;
-    private readonly byte[] _buffer = new byte[64 * 1024];
+    private readonly System.Threading.Channels.Channel<string?> _inbox = System.Threading.Channels.Channel.CreateUnbounded<string?>();
+    private readonly CancellationTokenSource _stop = new();
+    private readonly Task _reader;
 
     private WebSocketChannel(ClientWebSocket ws, bool encrypted, string? cert)
     {
         _ws = ws;
         Encrypted = encrypted;
         CertificateSha256 = cert;
+        _reader = Task.Run(ReadLoopAsync);
     }
 
     public bool Encrypted { get; }
@@ -222,19 +256,51 @@ public sealed class WebSocketChannel : IWebOsChannel
         return new WebSocketChannel(ws, uri.Scheme == "wss", seen);
     }
 
-    public Task SendAsync(string message, CancellationToken ct) =>
-        _ws.SendAsync(Encoding.UTF8.GetBytes(message), WebSocketMessageType.Text, true, ct);
+    /// <summary>The only place that receives from the socket. Waiting callers read the inbox, so a timeout never aborts the connection.</summary>
+    private async Task ReadLoopAsync()
+    {
+        var buffer = new byte[64 * 1024];
+        try
+        {
+            while (_ws.State == WebSocketState.Open)
+            {
+                using var ms = new MemoryStream();
+                WebSocketReceiveResult r;
+                do
+                {
+                    r = await _ws.ReceiveAsync(buffer, _stop.Token).ConfigureAwait(false);
+                    if (r.MessageType == WebSocketMessageType.Close) return;
+                    ms.Write(buffer, 0, r.Count);
+                    if (ms.Length > 4 * 1024 * 1024) return;
+                } while (!r.EndOfMessage);
+                await _inbox.Writer.WriteAsync(Encoding.UTF8.GetString(ms.ToArray())).ConfigureAwait(false);
+            }
+        }
+        catch (Exception ex) when (ex is WebSocketException or OperationCanceledException or IOException or ObjectDisposedException)
+        {
+        }
+        finally
+        {
+            _inbox.Writer.TryWrite(null);
+            _inbox.Writer.TryComplete();
+        }
+    }
+
+    public async Task SendAsync(string message, CancellationToken ct)
+    {
+        if (_ws.State != WebSocketState.Open) throw new IOException("The TV closed the connection.");
+        await _ws.SendAsync(Encoding.UTF8.GetBytes(message), WebSocketMessageType.Text, true, ct).ConfigureAwait(false);
+    }
 
     public async Task<string?> ReceiveAsync(CancellationToken ct)
     {
-        using var ms = new MemoryStream();
-        while (true)
+        try
         {
-            var r = await _ws.ReceiveAsync(_buffer, ct).ConfigureAwait(false);
-            if (r.MessageType == WebSocketMessageType.Close) return null;
-            ms.Write(_buffer, 0, r.Count);
-            if (ms.Length > 4 * 1024 * 1024) throw new IOException("Message too large.");
-            if (r.EndOfMessage) return Encoding.UTF8.GetString(ms.ToArray());
+            return await _inbox.Reader.ReadAsync(ct).ConfigureAwait(false);
+        }
+        catch (System.Threading.Channels.ChannelClosedException)
+        {
+            return null;
         }
     }
 
@@ -246,7 +312,10 @@ public sealed class WebSocketChannel : IWebOsChannel
                 await _ws.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "", CancellationToken.None).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is WebSocketException or IOException) { }
+        await _stop.CancelAsync().ConfigureAwait(false);
+        try { await _reader.ConfigureAwait(false); } catch (OperationCanceledException) { }
         _ws.Dispose();
+        _stop.Dispose();
     }
 }
 
