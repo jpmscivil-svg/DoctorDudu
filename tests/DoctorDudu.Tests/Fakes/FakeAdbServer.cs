@@ -1,0 +1,270 @@
+using System.Text;
+using DoctorDudu.Android.Read;
+using DoctorDudu.Simulation;
+using DoctorDudu.Transport.Adb;
+
+namespace DoctorDudu.Tests.Fakes;
+
+public enum FakeFault
+{
+    None,
+    FailTransportSelection,
+    MalformedStatus,
+    CloseMidHeader,
+    CloseMidBody,
+    NoExitPacket,
+    BytesAfterExit,
+    WrongPacketId,
+    OversizeLength,
+    HangAfterStdout,
+}
+
+/// <summary>
+/// TEST-ONLY in-memory model of the adb server smart-socket protocol, following the pinned upstream
+/// behaviour checked in doc 17: framed requests, OKAY / FAIL+framed reason, legacy host:transport-id
+/// (OKAY only, no id bytes), framed device service, then shell-v2 packets. Transport ids reset on restart
+/// and persist when a TCP transport reconnects to a different device behind the same address (DD-024).
+/// It never opens a socket and only answers registered reads; any other device command is refused and
+/// recorded as an attempted mutation.
+/// </summary>
+public sealed class FakeAdbServer
+{
+    public sealed class FakeTransport(long id, string serial, SimulatedDevice device)
+    {
+        public long Id { get; } = id;
+        public string Serial { get; } = serial;
+        public SimulatedDevice Device { get; set; } = device;
+        public bool Online { get; set; } = true;
+        public List<PipeEnd> OpenStreams { get; } = [];
+    }
+
+    private readonly object _gate = new();
+    private readonly Dictionary<long, FakeTransport> _transports = new();
+    private readonly List<PipeEnd> _trackers = [];
+    private long _nextId = 1;
+
+    public int Generation { get; private set; } = 1;
+    public FakeFault Fault { get; set; }
+    public List<string> ServiceLog { get; } = [];
+    public List<string> RefusedDeviceCommands { get; } = [];
+    public bool FragmentWrites { get; set; }
+
+    public long Attach(SimulatedDevice device, string serial)
+    {
+        lock (_gate)
+        {
+            var t = new FakeTransport(_nextId++, serial, device);
+            _transports[t.Id] = t;
+            PushTrackers();
+            return t.Id;
+        }
+    }
+
+    /// <summary>TCP reconnect behind the same address: the same transport object and id now reach another device.</summary>
+    public void ReplaceDeviceBehindTransport(long id, SimulatedDevice replacement)
+    {
+        lock (_gate) _transports[id].Device = replacement;
+    }
+
+    /// <summary>The transport goes offline: every open stream on it is closed (adb.cpp handle_offline).</summary>
+    public void GoOffline(long id)
+    {
+        lock (_gate)
+        {
+            var t = _transports[id];
+            t.Online = false;
+            foreach (var s in t.OpenStreams) s.Dispose();
+            t.OpenStreams.Clear();
+            PushTrackers();
+        }
+    }
+
+    public void ComeBackOnline(long id)
+    {
+        lock (_gate) { _transports[id].Online = true; PushTrackers(); }
+    }
+
+    /// <summary>Server restart: all transports dropped and ids start again at 1.</summary>
+    public void Restart()
+    {
+        lock (_gate)
+        {
+            foreach (var t in _transports.Values) foreach (var s in t.OpenStreams) s.Dispose();
+            _transports.Clear();
+            _nextId = 1;
+            Generation++;
+            foreach (var tr in _trackers) tr.Dispose();
+            _trackers.Clear();
+        }
+    }
+
+    public Stream Connect()
+    {
+        var (client, server) = Duplex.Create(FragmentWrites);
+        _ = Task.Run(() => HandleAsync(server));
+        return client;
+    }
+
+    private async Task HandleAsync(PipeEnd server)
+    {
+        try
+        {
+            var first = await ReadRequestAsync(server);
+            if (first is null) return;
+            lock (_gate) ServiceLog.Add(first);
+
+            if (first == SmartSocket.TrackDevicesProtoBinary)
+            {
+                await server.WriteAsync(Encoding.ASCII.GetBytes("OKAY"));
+                lock (_gate) { _trackers.Add(server); PushTracker(server); }
+                return;
+            }
+
+            if (!first.StartsWith("host:transport-id:", StringComparison.Ordinal))
+            {
+                await Fail(server, first.StartsWith("shell", StringComparison.Ordinal) ? "no transport selected" : "unknown host service");
+                return;
+            }
+
+            FakeTransport? transport;
+            lock (_gate)
+            {
+                _transports.TryGetValue(long.TryParse(first["host:transport-id:".Length..], out var id) ? id : -1, out transport);
+            }
+            if (Fault == FakeFault.MalformedStatus) { await server.WriteAsync(Encoding.ASCII.GetBytes("OKEY")); server.Dispose(); return; }
+            if (transport is null || !transport.Online || Fault == FakeFault.FailTransportSelection)
+            {
+                await Fail(server, "device not found");
+                return;
+            }
+            await server.WriteAsync(Encoding.ASCII.GetBytes("OKAY"));
+            lock (_gate) transport.OpenStreams.Add(server);
+
+            var service = await ReadRequestAsync(server);
+            if (service is null) return;
+            lock (_gate) ServiceLog.Add(service);
+            const string prefix = "shell,v2,raw:";
+            if (!service.StartsWith(prefix, StringComparison.Ordinal)) { await Fail(server, "unsupported service"); return; }
+            var text = service[prefix.Length..];
+            if (!ReadRegistry.TryRecogniseText(text, out var request))
+            {
+                lock (_gate) RefusedDeviceCommands.Add(text);
+                await Fail(server, "command not permitted by fake");
+                return;
+            }
+
+            await server.WriteAsync(Encoding.ASCII.GetBytes("OKAY"));
+            var output = SyntheticOutput.Render(transport.Device, request!);
+            await WriteShellAsync(server, output);
+        }
+        catch (Exception)
+        {
+            // Closed by an offline/restart event or the client: nothing else to do.
+        }
+    }
+
+    private async Task WriteShellAsync(PipeEnd s, ReadOutput output)
+    {
+        var stdout = Encoding.UTF8.GetBytes(output.Stdout);
+        var stderr = Encoding.UTF8.GetBytes(output.Stderr);
+        switch (Fault)
+        {
+            case FakeFault.CloseMidHeader:
+                await s.WriteAsync(ShellV2.Encode(ShellPacketId.Stdout, stdout).AsMemory(0, 3));
+                s.Dispose();
+                return;
+            case FakeFault.CloseMidBody:
+                var packet = ShellV2.Encode(ShellPacketId.Stdout, stdout);
+                await s.WriteAsync(packet.AsMemory(0, Math.Max(ShellV2.HeaderSize + 1, packet.Length / 2)));
+                s.Dispose();
+                return;
+            case FakeFault.WrongPacketId:
+                await s.WriteAsync(ShellV2.Encode(ShellPacketId.Stdin, stdout));
+                s.Dispose();
+                return;
+            case FakeFault.OversizeLength:
+                await s.WriteAsync(new byte[] { 1, 0xFF, 0xFF, 0xFF, 0x7F });
+                s.Dispose();
+                return;
+        }
+
+        for (var i = 0; i < stdout.Length; i += 97)
+            await s.WriteAsync(ShellV2.Encode(ShellPacketId.Stdout, stdout.AsSpan(i, Math.Min(97, stdout.Length - i))));
+        if (stderr.Length > 0) await s.WriteAsync(ShellV2.Encode(ShellPacketId.Stderr, stderr));
+        if (Fault == FakeFault.HangAfterStdout) return; // stream left open, no exit
+        if (Fault != FakeFault.NoExitPacket) await s.WriteAsync(ShellV2.Encode(ShellPacketId.Exit, [(byte)(output.ExitCode ?? 0)]));
+        if (Fault == FakeFault.BytesAfterExit) await s.WriteAsync(ShellV2.Encode(ShellPacketId.Stdout, "late"u8));
+        s.CloseOutput();
+    }
+
+    private static async Task Fail(PipeEnd s, string reason)
+    {
+        var r = Encoding.UTF8.GetBytes(reason);
+        await s.WriteAsync(Encoding.ASCII.GetBytes("FAIL" + r.Length.ToString("x4")));
+        await s.WriteAsync(r);
+        s.CloseOutput();
+    }
+
+    private static async Task<string?> ReadRequestAsync(Stream s)
+    {
+        var header = new byte[4];
+        var read = 0;
+        while (read < 4)
+        {
+            var n = await s.ReadAsync(header.AsMemory(read));
+            if (n == 0) return null;
+            read += n;
+        }
+        int length;
+        try { length = SmartSocket.ParseHexLength(header); }
+        catch (AdbProtocolException) { s.Dispose(); return null; }
+        if (length == 0 || length > SmartSocket.MaxServiceBytes) { s.Dispose(); return null; }
+        var body = new byte[length];
+        read = 0;
+        while (read < length)
+        {
+            var n = await s.ReadAsync(body.AsMemory(read));
+            if (n == 0) return null;
+            read += n;
+        }
+        if (body.Any(b => b < 0x20 || b > 0x7E)) { s.Dispose(); return null; }
+        return Encoding.ASCII.GetString(body);
+    }
+
+    private void PushTrackers()
+    {
+        foreach (var t in _trackers.ToList()) PushTracker(t);
+    }
+
+    private void PushTracker(PipeEnd t)
+    {
+        var devices = _transports.Values.Select(x => new TrackedDevice(x.Serial,
+            x.Online ? AdbConnectionState.Device : AdbConnectionState.Offline, x.Device.Model, AdbConnectionType.Socket, x.Id));
+        var payload = DevicesProto.Encode(devices);
+        try
+        {
+            t.WriteAsync(Encoding.ASCII.GetBytes(payload.Length.ToString("x4")).Concat(payload).ToArray()).AsTask().GetAwaiter().GetResult();
+        }
+        catch (Exception)
+        {
+            _trackers.Remove(t);
+        }
+    }
+}
+
+/// <summary>TEST-ONLY executor that runs registered reads through the real AdbSession against the fake server.</summary>
+public sealed class FakeAdbReadExecutor(FakeAdbServer server, long transportId) : IReadExecutor
+{
+    public int Connections { get; private set; }
+
+    public async Task<ReadOutput> ExecuteAsync(ShellCommand command, CancellationToken ct)
+    {
+        ReadRegistry.Recognise(command);
+        Connections++;
+        await using var session = new AdbSession(server.Connect());
+        var status = await session.SelectTransportAsync(transportId, ct);
+        if (status is SmartSocketStatus.Fail f) return new ReadOutput(ShellOutcome.ProtocolError, "", "", null, f.Reason);
+        var result = await session.RunShellAsync(command, ShellLimits.ReadDefault, ct);
+        return new ReadOutput(result.Outcome, Encoding.UTF8.GetString(result.Stdout), Encoding.UTF8.GetString(result.Stderr), result.ExitCode, result.Error);
+    }
+}

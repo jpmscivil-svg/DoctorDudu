@@ -1,0 +1,119 @@
+using DoctorDudu.Domain;
+using DoctorDudu.Transport.Adb;
+
+namespace DoctorDudu.Android.Read;
+
+public sealed record PackageRow(string PackageId, ObservationStatus Status, PackageObservation? State, string? Problem);
+
+public sealed record SettingRow(SettingsNamespace Namespace, string Key, ObservationStatus Status, string? Value);
+
+public sealed record DeviceSnapshot(
+    DateTimeOffset TakenAt,
+    Observation<string> Manufacturer,
+    Observation<string> Model,
+    Observation<string> Fingerprint,
+    Observation<string> AndroidRelease,
+    Observation<string> SdkLevel,
+    bool SerialIsPlaceholder,
+    IReadOnlyList<PackageRow> Packages,
+    IReadOnlyList<SettingRow> Settings,
+    Observation<MemorySnapshot> Memory,
+    Observation<StorageSnapshot> Storage,
+    Observation<string> Thermal,
+    int UserId);
+
+/// <summary>Collects a read-only snapshot through the registry. Works with any IReadExecutor.</summary>
+public sealed class DeviceInspector(IReadExecutor executor, TimeProvider clock)
+{
+    public async Task<DeviceSnapshot> SnapshotAsync(int userId, CancellationToken ct)
+    {
+        var now = clock.GetUtcNow();
+
+        async Task<Observation<string>> Prop(string key)
+        {
+            var output = await Run(new ReadRequest.GetProp(key), ct);
+            if (!output.Usable) return Observation<string>.Missing(key, StatusFor(output), "getprop", now, output.Error);
+            var (status, value) = GetPropParser.Parse(output.Stdout);
+            return status == ObservationStatus.Observed
+                ? Observation<string>.Of(key, value!, "getprop", now)
+                : Observation<string>.Missing(key, status, "getprop", now);
+        }
+
+        var manufacturer = await Prop("ro.product.manufacturer");
+        var model = await Prop("ro.product.model");
+        var fingerprint = await Prop("ro.build.fingerprint");
+        var release = await Prop("ro.build.version.release");
+        var sdk = await Prop("ro.build.version.sdk");
+        var serial = await Prop("ro.serialno");
+        var serialPlaceholder = serial.Status != ObservationStatus.Observed || SerialNumbers.IsPlaceholder(serial.Value);
+        // The raw serial goes no further than this method.
+
+        var listOut = await Run(new ReadRequest.ListPackages(userId, PackageListKind.All), ct);
+        var rows = new List<PackageRow>();
+        if (listOut.Usable)
+        {
+            foreach (var id in PackageListParser.Parse(listOut.Stdout).Packages)
+            {
+                var dump = await Run(new ReadRequest.DumpPackage(id), ct);
+                if (!dump.Usable)
+                {
+                    rows.Add(new PackageRow(id, StatusFor(dump), null, dump.Error));
+                    continue;
+                }
+                var parsed = PackageDumpParser.Parse(dump.Stdout, id, userId, "dumpsys package", now);
+                rows.Add(new PackageRow(id, parsed.Status, parsed.Package, parsed.Problem));
+            }
+        }
+
+        var settings = new List<SettingRow>();
+        foreach (var (ns, key) in ReadRegistry.AllowedSettings.OrderBy(s => s.Item2, StringComparer.Ordinal))
+        {
+            var o = await Run(new ReadRequest.GetSetting(ns, key, userId), ct);
+            if (!o.Usable) { settings.Add(new SettingRow(ns, key, StatusFor(o), null)); continue; }
+            var (status, value) = SettingParser.Parse(o.Stdout);
+            settings.Add(new SettingRow(ns, key, status, value));
+        }
+
+        var memOut = await Run(new ReadRequest.MemInfo(), ct);
+        var mem = memOut.Usable && MemInfoParser.Parse(memOut.Stdout) is { } m
+            ? Observation<MemorySnapshot>.Of("memory", m, "/proc/meminfo", now, "kB")
+            : Observation<MemorySnapshot>.Missing("memory", memOut.Usable ? ObservationStatus.ParseError : StatusFor(memOut), "/proc/meminfo", now);
+
+        var dfOut = await Run(new ReadRequest.DataStorage(), ct);
+        var storage = dfOut.Usable && DfParser.Parse(dfOut.Stdout) is { } s
+            ? Observation<StorageSnapshot>.Of("storage", s, "df /data", now, "kB")
+            : Observation<StorageSnapshot>.Missing("storage", dfOut.Usable ? ObservationStatus.ParseError : StatusFor(dfOut), "df /data", now);
+
+        var thermalOut = await Run(new ReadRequest.Thermal(), ct);
+        var thermal = thermalOut.Usable && thermalOut.Stdout.Length > 0
+            ? Observation<string>.Of("thermal", FirstStatusLine(thermalOut.Stdout), "dumpsys thermalservice", now)
+            : Observation<string>.Missing("thermal", StatusFor(thermalOut), "dumpsys thermalservice", now);
+
+        return new DeviceSnapshot(now, manufacturer, model, fingerprint, release, sdk, serialPlaceholder,
+            rows, settings, mem, storage, thermal, userId);
+    }
+
+    private Task<ReadOutput> Run(ReadRequest request, CancellationToken ct) =>
+        executor.ExecuteAsync(ReadRegistry.Build(request), ct);
+
+    private static ObservationStatus StatusFor(ReadOutput o)
+    {
+        if (o.Outcome != ShellOutcome.Exited) return ObservationStatus.Stale;
+        var err = o.Stderr;
+        if (err.Contains("Permission denial", StringComparison.OrdinalIgnoreCase) ||
+            err.Contains("permission denied", StringComparison.OrdinalIgnoreCase)) return ObservationStatus.Denied;
+        if (err.Contains("Can't find service", StringComparison.OrdinalIgnoreCase) ||
+            err.Contains("not found", StringComparison.OrdinalIgnoreCase)) return ObservationStatus.Unsupported;
+        return ObservationStatus.ParseError;
+    }
+
+    private static string FirstStatusLine(string stdout)
+    {
+        foreach (var line in stdout.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n'))
+        {
+            var t = line.Trim();
+            if (t.StartsWith("Thermal Status:", StringComparison.Ordinal)) return t;
+        }
+        return "Reported (no status line)";
+    }
+}

@@ -1,0 +1,124 @@
+<Window x:Class="DoctorDudu.Desktop.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Doctor Dudu"
+        Width="1360" Height="860" MinWidth="1100" MinHeight="680"
+        WindowStartupLocation="CenterScreen"
+        Background="{StaticResource AppBackgroundBrush}"
+        FontFamily="{StaticResource UiFont}"
+        UseLayoutRounding="True"
+        TextOptions.TextFormattingMode="Ideal">
+  <Grid>
+    <Grid.ColumnDefinitions>
+      <ColumnDefinition Width="248" />
+      <ColumnDefinition Width="*" />
+    </Grid.ColumnDefinitions>
+
+    <!-- Sidebar -->
+    <Border Background="{StaticResource SidebarBrush}" BorderBrush="{StaticResource StrokeBrush}" BorderThickness="0,0,1,0">
+      <DockPanel LastChildFill="True">
+        <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="20,24,20,22">
+          <Border Width="40" Height="40" CornerRadius="11" Background="{StaticResource AccentBrush}">
+            <TextBlock Text="&#xE95E;" Style="{StaticResource Icon}" FontSize="19" Foreground="{StaticResource OnAccentBrush}" HorizontalAlignment="Center" />
+          </Border>
+          <StackPanel Margin="12,0,0,0" VerticalAlignment="Center">
+            <TextBlock Text="{Binding ProductName}" Style="{StaticResource H2}" />
+            <TextBlock Text="{Binding Tagline}" Style="{StaticResource Caption}" />
+          </StackPanel>
+        </StackPanel>
+
+        <StackPanel DockPanel.Dock="Bottom" Margin="20,12,20,22">
+          <Border Style="{StaticResource Badge}" Background="{StaticResource CautionSoftBrush}" Visibility="{Binding IsDemo, Converter={StaticResource Visible}}">
+            <TextBlock Text="DEMO MODE" Style="{StaticResource BadgeText}" Foreground="{StaticResource CautionBrush}" />
+          </Border>
+          <TextBlock Text="{Binding BuildLabel}" Style="{StaticResource Caption}" Margin="0,8,0,0" />
+        </StackPanel>
+
+        <ListBox ItemsSource="{Binding Sections}" SelectedItem="{Binding SelectedSection}"
+                 Style="{StaticResource PlainList}" ItemContainerStyle="{StaticResource NavItem}"
+                 AutomationProperties.Name="Sections" KeyboardNavigation.TabNavigation="Once">
+          <ListBox.ItemTemplate>
+            <DataTemplate>
+              <StackPanel Orientation="Horizontal" AutomationProperties.Name="{Binding Title}">
+                <TextBlock Text="{Binding Glyph}" Style="{StaticResource Icon}" Foreground="{StaticResource TextSecondaryBrush}" Width="28" />
+                <TextBlock Text="{Binding Title}" Style="{StaticResource Body}" VerticalAlignment="Center" />
+              </StackPanel>
+            </DataTemplate>
+          </ListBox.ItemTemplate>
+        </ListBox>
+      </DockPanel>
+    </Border>
+
+    <!-- Main area -->
+    <Grid Grid.Column="1">
+      <Grid.RowDefinitions>
+        <RowDefinition Height="Auto" />
+        <RowDefinition Height="Auto" />
+        <RowDefinition Height="Auto" />
+        <RowDefinition Height="*" />
+        <RowDefinition Height="Auto" />
+      </Grid.RowDefinitions>
+
+      <!-- Demo banner: always visible in G1 -->
+      <Border Background="{StaticResource DemoBannerBrush}" Padding="32,9" Visibility="{Binding IsDemo, Converter={StaticResource Visible}}">
+        <StackPanel Orientation="Horizontal">
+          <TextBlock Text="&#xE7BA;" Style="{StaticResource Icon}" FontSize="14" Foreground="{StaticResource CautionBrush}" Margin="0,0,10,0" />
+          <TextBlock Text="{Binding DemoBanner}" Style="{StaticResource Caption}" Foreground="{StaticResource CautionBrush}" FontWeight="SemiBold" VerticalAlignment="Center" />
+        </StackPanel>
+      </Border>
+
+      <!-- Device header and switcher -->
+      <Grid Grid.Row="1" Margin="32,22,32,0">
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="*" />
+          <ColumnDefinition Width="Auto" />
+        </Grid.ColumnDefinitions>
+        <StackPanel VerticalAlignment="Center">
+          <TextBlock Text="{Binding DeviceHeader}" Style="{StaticResource H1}" />
+          <TextBlock Text="{Binding DeviceSubheader}" Style="{StaticResource Muted}" Margin="0,4,0,0" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" />
+        </StackPanel>
+        <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+          <ListBox ItemsSource="{Binding Devices}" SelectedItem="{Binding SelectedDevice}" Style="{StaticResource PlainList}"
+                   ItemContainerStyle="{StaticResource ChipItem}" AutomationProperties.Name="Choose device" VerticalAlignment="Center">
+            <ListBox.ItemsPanel>
+              <ItemsPanelTemplate>
+                <StackPanel Orientation="Horizontal" />
+              </ItemsPanelTemplate>
+            </ListBox.ItemsPanel>
+            <ListBox.ItemTemplate>
+              <DataTemplate>
+                <StackPanel AutomationProperties.Name="{Binding Alias}" Margin="2,1">
+                  <TextBlock Text="{Binding Alias}" Style="{StaticResource H3}" FontSize="13" />
+                  <TextBlock Text="{Binding Firmware}" Style="{StaticResource Caption}" />
+                </StackPanel>
+              </DataTemplate>
+            </ListBox.ItemTemplate>
+          </ListBox>
+          <Button Command="{Binding RescanCommand}" Style="{StaticResource SecondaryButton}" Margin="4,0,0,6" AutomationProperties.Name="Rescan device" ToolTip="Read the device again. Reading never changes anything.">
+            <StackPanel Orientation="Horizontal">
+              <TextBlock Text="&#xE72C;" Style="{StaticResource Icon}" FontSize="13" Margin="0,0,8,0" />
+              <TextBlock Text="Rescan" VerticalAlignment="Center" />
+            </StackPanel>
+          </Button>
+        </StackPanel>
+      </Grid>
+
+      <!-- Page header -->
+      <StackPanel Grid.Row="2" Margin="32,22,32,14">
+        <TextBlock Text="{Binding CurrentPage.Title}" Style="{StaticResource H2}" />
+        <TextBlock Text="{Binding CurrentPage.Subtitle}" Style="{StaticResource Muted}" Margin="0,4,0,0" />
+      </StackPanel>
+
+      <!-- Page content: chosen by data template for the current page view model -->
+      <ContentControl Grid.Row="3" Content="{Binding CurrentPage}" Margin="32,0,32,16" Focusable="False" />
+
+      <!-- Status bar -->
+      <Border Grid.Row="4" BorderBrush="{StaticResource StrokeBrush}" BorderThickness="0,1,0,0" Padding="32,9">
+        <Grid>
+          <TextBlock Text="{Binding StatusText}" Style="{StaticResource Caption}" />
+          <TextBlock Text="Read-only · no device changes are possible in this build" Style="{StaticResource Caption}" HorizontalAlignment="Right" />
+        </Grid>
+      </Border>
+    </Grid>
+  </Grid>
+</Window>

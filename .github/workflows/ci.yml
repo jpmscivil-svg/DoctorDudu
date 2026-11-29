@@ -1,0 +1,37 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    name: Windows - full build, tests, privacy scan
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Privacy and licence scan
+        run: dotnet run --project tools/DoctorDudu.PrivacyScan -c Release -- .
+      - name: Build everything including the WPF app
+        run: dotnet build DoctorDudu.sln -c Release
+      - name: Tests
+        run: dotnet run --project tests/DoctorDudu.Tests -c Release --no-build
+
+  linux:
+    name: Linux - core libraries and tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Privacy and licence scan
+        run: dotnet run --project tools/DoctorDudu.PrivacyScan -c Release -- .
+      - name: Tests
+        run: dotnet run --project tests/DoctorDudu.Tests -c Release

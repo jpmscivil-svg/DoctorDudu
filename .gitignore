@@ -1,0 +1,55 @@
+# Build output
+bin/
+obj/
+artifacts/
+TestResults/
+*.user
+*.suo
+.vs/
+.vscode/
+.idea/
+
+# Databases and journals (never commit device records)
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+*.sqlite-wal
+*.sqlite-shm
+
+# ADB keys, pairing records, certificates
+adbkey
+adbkey.pub
+adbkey*
+*.pb
+*.pem
+*.key
+*.p12
+*.pfx
+*.crt
+
+# Android platform-tools must never be committed
+platform-tools/
+adb.exe
+AdbWinApi.dll
+AdbWinUsbApi.dll
+fastboot.exe
+
+# Local AI model caches and binaries
+models/
+*.onnx
+*.gguf
+*.safetensors
+
+# Local configuration, environment, logs, exports, real scans
+.env
+.env.*
+local/
+*.local.json
+logs/
+*.log
+exports/
+scans/
+device-data/
+*.ddexport

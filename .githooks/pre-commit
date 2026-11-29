@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# Doctor Dudu pre-commit: blocks staged files that fail the privacy and licence scan.
+set -euo pipefail
+root="$(git rev-parse --show-toplevel)"
+mapfile -t staged < <(git diff --cached --name-only --diff-filter=ACMR)
+if [ "${#staged[@]}" -eq 0 ]; then exit 0; fi
+dotnet run --project "$root/tools/DoctorDudu.PrivacyScan" -c Release -- "$root" --files "${staged[@]}"

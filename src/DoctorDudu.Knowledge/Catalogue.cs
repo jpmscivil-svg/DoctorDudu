@@ -1,0 +1,95 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using DoctorDudu.Domain;
+
+namespace DoctorDudu.Knowledge;
+
+/// <summary>The offline, deterministic catalogue. Loaded from an embedded resource; no network.</summary>
+public sealed class Catalogue
+{
+    public const string SeedSourceName = "Doctor Dudu G1 seed (synthetic)";
+    public const string SeedLicence = "Doctor Dudu - all rights reserved";
+    public const string SeedProvenance = "Written for the G1 simulation build. Not verified on any real device.";
+
+    private readonly Dictionary<string, CatalogueEntry> _entries;
+
+    public string Version { get; }
+    public string Notice { get; }
+    public IReadOnlyCollection<CatalogueEntry> Entries => _entries.Values;
+
+    private Catalogue(string version, string notice, IEnumerable<CatalogueEntry> entries)
+    {
+        Version = version;
+        Notice = notice;
+        _entries = new Dictionary<string, CatalogueEntry>(StringComparer.Ordinal);
+        foreach (var e in entries)
+        {
+            if (!PackageId.IsValid(e.PackageId)) throw new InvalidDataException($"Invalid package id in catalogue: {e.PackageId}");
+            if (!_entries.TryAdd(e.PackageId, e)) throw new InvalidDataException($"Duplicate catalogue entry: {e.PackageId}");
+        }
+        ValidateEdges();
+    }
+
+    public CatalogueEntry? Find(string packageId) => _entries.GetValueOrDefault(packageId);
+
+    public static Catalogue LoadEmbeddedSeed()
+    {
+        using var stream = typeof(Catalogue).Assembly.GetManifestResourceStream("DoctorDudu.Knowledge.catalogue.g1.json")
+            ?? throw new InvalidDataException("Embedded catalogue missing.");
+        return Load(stream);
+    }
+
+    public static Catalogue Load(Stream json)
+    {
+        var options = new JsonSerializerOptions { PropertyNameCaseInsensitive = false, ReadCommentHandling = JsonCommentHandling.Disallow };
+        options.Converters.Add(new JsonStringEnumConverter());
+        var file = JsonSerializer.Deserialize<CatalogueFile>(json, options) ?? throw new InvalidDataException("Empty catalogue.");
+        return new Catalogue(file.CatalogueVersion, file.Notice, file.Entries.Select(ToEntry));
+    }
+
+    private void ValidateEdges()
+    {
+        // Every edge must be mirrored, so dependencies can be explained from either side.
+        foreach (var e in _entries.Values)
+        {
+            foreach (var d in e.DependsOn)
+            {
+                if (_entries.TryGetValue(d.PackageId, out var target) && !target.NeededBy.Any(n => n.PackageId == e.PackageId))
+                    throw new InvalidDataException($"Edge {e.PackageId} -> {d.PackageId} is not mirrored in neededBy.");
+            }
+        }
+    }
+
+    private static CatalogueEntry ToEntry(EntryDto d) => new(
+        d.PackageId, d.Label, d.Purpose, d.WhatYouLose, d.Risk, d.Protected,
+        d.DependsOn.Select(x => new DependencyEdge(x.PackageId, x.Reason, SeedProvenance)).ToList(),
+        d.NeededBy.Select(x => new DependencyEdge(x.PackageId, x.Reason, SeedProvenance)).ToList(),
+        d.Evidence.Select(x => new EvidenceItem(x.Id, x.Claim, x.AppliesToModel, x.AppliesToBuild,
+            SeedSourceName, null, null, SeedLicence, SeedProvenance)).ToList());
+
+    private sealed record CatalogueFile(
+        [property: JsonPropertyName("catalogueVersion")] string CatalogueVersion,
+        [property: JsonPropertyName("notice")] string Notice,
+        [property: JsonPropertyName("entries")] List<EntryDto> Entries);
+
+    private sealed record EntryDto(
+        [property: JsonPropertyName("packageId")] string PackageId,
+        [property: JsonPropertyName("label")] string Label,
+        [property: JsonPropertyName("purpose")] string Purpose,
+        [property: JsonPropertyName("whatYouLose")] string WhatYouLose,
+        [property: JsonPropertyName("risk")] RiskTier Risk,
+        [property: JsonPropertyName("protected")] bool Protected,
+        [property: JsonPropertyName("dependsOn")] List<EdgeDto> DependsOn,
+        [property: JsonPropertyName("neededBy")] List<EdgeDto> NeededBy,
+        [property: JsonPropertyName("evidence")] List<EvidenceDto> Evidence);
+
+    private sealed record EdgeDto(
+        [property: JsonPropertyName("packageId")] string PackageId,
+        [property: JsonPropertyName("reason")] string Reason);
+
+    private sealed record EvidenceDto(
+        [property: JsonPropertyName("id")] string Id,
+        [property: JsonPropertyName("claim")] string Claim,
+        [property: JsonPropertyName("appliesToModel")] string? AppliesToModel,
+        [property: JsonPropertyName("appliesToBuild")] string? AppliesToBuild);
+}

@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "dependencies": {
+    "net10.0": {
+      "doctordudu.domain": {
+        "type": "Project"
+      },
+      "doctordudu.knowledge": {
+        "type": "Project",
+        "dependencies": {
+          "DoctorDudu.Domain": "[0.1.0-g1, )"
+        }
+      }
+    }
+  }
+}

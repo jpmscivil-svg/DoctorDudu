@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "dependencies": {
+    "net10.0": {
+      "doctordudu.domain": {
+        "type": "Project"
+      },
+      "doctordudu.transport.adb": {
+        "type": "Project"
+      }
+    }
+  }
+}

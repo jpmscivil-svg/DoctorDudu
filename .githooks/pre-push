@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# Doctor Dudu pre-push: full-tree privacy scan and the test suite must pass before anything leaves this PC.
+set -euo pipefail
+root="$(git rev-parse --show-toplevel)"
+dotnet run --project "$root/tools/DoctorDudu.PrivacyScan" -c Release -- "$root"
+dotnet run --project "$root/tests/DoctorDudu.Tests" -c Release

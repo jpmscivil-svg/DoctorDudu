@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>DoctorDudu.Knowledge</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\DoctorDudu.Domain\DoctorDudu.Domain.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="Data\catalogue.g1.json" LogicalName="DoctorDudu.Knowledge.catalogue.g1.json" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>DoctorDudu.Simulation</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\DoctorDudu.Domain\DoctorDudu.Domain.csproj" />
+    <ProjectReference Include="..\DoctorDudu.Android.Read\DoctorDudu.Android.Read.csproj" />
+    <ProjectReference Include="..\DoctorDudu.Application\DoctorDudu.Application.csproj" />
+  </ItemGroup>
+</Project>

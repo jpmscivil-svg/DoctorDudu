@@ -1,0 +1,70 @@
+{
+  "version": 1,
+  "dependencies": {
+    "net10.0": {
+      "doctordudu.advisory": {
+        "type": "Project",
+        "dependencies": {
+          "DoctorDudu.Domain": "[0.1.0-g1, )",
+          "DoctorDudu.Knowledge": "[0.1.0-g1, )"
+        }
+      },
+      "doctordudu.android.read": {
+        "type": "Project",
+        "dependencies": {
+          "DoctorDudu.Domain": "[0.1.0-g1, )",
+          "DoctorDudu.Transport.Adb": "[0.1.0-g1, )"
+        }
+      },
+      "doctordudu.application": {
+        "type": "Project",
+        "dependencies": {
+          "DoctorDudu.Advisory": "[0.1.0-g1, )",
+          "DoctorDudu.Android.Read": "[0.1.0-g1, )",
+          "DoctorDudu.Domain": "[0.1.0-g1, )",
+          "DoctorDudu.Evidence.Fetch": "[0.1.0-g1, )",
+          "DoctorDudu.Knowledge": "[0.1.0-g1, )",
+          "DoctorDudu.Storage": "[0.1.0-g1, )"
+        }
+      },
+      "doctordudu.domain": {
+        "type": "Project"
+      },
+      "doctordudu.evidence.fetch": {
+        "type": "Project"
+      },
+      "doctordudu.knowledge": {
+        "type": "Project",
+        "dependencies": {
+          "DoctorDudu.Domain": "[0.1.0-g1, )"
+        }
+      },
+      "doctordudu.presentation": {
+        "type": "Project",
+        "dependencies": {
+          "DoctorDudu.Application": "[0.1.0-g1, )"
+        }
+      },
+      "doctordudu.privacyscan": {
+        "type": "Project"
+      },
+      "doctordudu.simulation": {
+        "type": "Project",
+        "dependencies": {
+          "DoctorDudu.Android.Read": "[0.1.0-g1, )",
+          "DoctorDudu.Application": "[0.1.0-g1, )",
+          "DoctorDudu.Domain": "[0.1.0-g1, )"
+        }
+      },
+      "doctordudu.storage": {
+        "type": "Project",
+        "dependencies": {
+          "DoctorDudu.Domain": "[0.1.0-g1, )"
+        }
+      },
+      "doctordudu.transport.adb": {
+        "type": "Project"
+      }
+    }
+  }
+}

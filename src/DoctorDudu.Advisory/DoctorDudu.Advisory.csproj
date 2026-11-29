@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>DoctorDudu.Advisory</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- Advisory may only see domain types and the catalogue. No transport, read, storage or fetch references. -->
+    <ProjectReference Include="..\DoctorDudu.Domain\DoctorDudu.Domain.csproj" />
+    <ProjectReference Include="..\DoctorDudu.Knowledge\DoctorDudu.Knowledge.csproj" />
+  </ItemGroup>
+</Project>

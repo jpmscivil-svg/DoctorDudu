@@ -1,0 +1,18 @@
+<Project>
+  <PropertyGroup>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <Deterministic>true</Deterministic>
+    <AnalysisLevel>latest</AnalysisLevel>
+    <Company>Doctor Dudu (private project)</Company>
+    <Copyright>Copyright (c) 2026 Joao. All rights reserved.</Copyright>
+    <Product>Doctor Dudu</Product>
+    <Version>0.1.0-g1</Version>
+    <!-- G1 is simulation-only. This constant is checked at runtime and by tests. -->
+    <DefineConstants>$(DefineConstants);DOCTORDUDU_G1</DefineConstants>
+    <!-- No NuGet packages are used by the core libraries (dependency-free by design). -->
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+  </PropertyGroup>
+</Project>

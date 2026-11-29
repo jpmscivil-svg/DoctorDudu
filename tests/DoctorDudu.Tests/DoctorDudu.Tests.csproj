@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>DoctorDudu.Tests</RootNamespace>
+    <IsPackable>false</IsPackable>
+    <!-- Test-only code (fake adb server, guard simulator) lives here and is never shipped. -->
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\DoctorDudu.Domain\DoctorDudu.Domain.csproj" />
+    <ProjectReference Include="..\..\src\DoctorDudu.Transport.Adb\DoctorDudu.Transport.Adb.csproj" />
+    <ProjectReference Include="..\..\src\DoctorDudu.Android.Read\DoctorDudu.Android.Read.csproj" />
+    <ProjectReference Include="..\..\src\DoctorDudu.Storage\DoctorDudu.Storage.csproj" />
+    <ProjectReference Include="..\..\src\DoctorDudu.Knowledge\DoctorDudu.Knowledge.csproj" />
+    <ProjectReference Include="..\..\src\DoctorDudu.Advisory\DoctorDudu.Advisory.csproj" />
+    <ProjectReference Include="..\..\src\DoctorDudu.Evidence.Fetch\DoctorDudu.Evidence.Fetch.csproj" />
+    <ProjectReference Include="..\..\src\DoctorDudu.Application\DoctorDudu.Application.csproj" />
+    <ProjectReference Include="..\..\src\DoctorDudu.Simulation\DoctorDudu.Simulation.csproj" />
+    <ProjectReference Include="..\..\src\DoctorDudu.Presentation\DoctorDudu.Presentation.csproj" />
+    <ProjectReference Include="..\..\tools\DoctorDudu.PrivacyScan\DoctorDudu.PrivacyScan.csproj" />
+  </ItemGroup>
+</Project>

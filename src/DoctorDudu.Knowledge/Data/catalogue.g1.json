@@ -1,0 +1,228 @@
+{
+  "catalogueVersion": "g1-seed-1",
+  "notice": "Doctor Dudu G1 seed catalogue. Original text written for the simulation build. It is NOT verified on real devices and contains no third-party data. Entries are reports, never authorisation.",
+  "entries": [
+    {
+      "packageId": "com.google.android.tvlauncher",
+      "label": "Android TV Home",
+      "purpose": "The home screen you see when you press Home on Android TV devices.",
+      "whatYouLose": "Without it the device may have no usable home screen.",
+      "risk": "Critical",
+      "protected": true,
+      "dependsOn": [], "neededBy": [],
+      "evidence": [ { "id": "g1:tvlauncher:role", "claim": "Acts as the default home screen on Android TV builds that ship it." } ]
+    },
+    {
+      "packageId": "com.google.android.apps.tv.launcherx",
+      "label": "Google TV Home",
+      "purpose": "The home screen on devices running the Google TV interface.",
+      "whatYouLose": "Without it the device may have no usable home screen.",
+      "risk": "Critical",
+      "protected": true,
+      "dependsOn": [], "neededBy": [],
+      "evidence": [ { "id": "g1:launcherx:role", "claim": "Acts as the default home screen on Google TV builds that ship it." } ]
+    },
+    {
+      "packageId": "com.android.systemui",
+      "label": "System UI",
+      "purpose": "Draws core system screens such as notifications and volume.",
+      "whatYouLose": "The device can become unusable.",
+      "risk": "Critical",
+      "protected": true,
+      "dependsOn": [], "neededBy": [],
+      "evidence": [ { "id": "g1:systemui:role", "claim": "Core Android component present on every build." } ]
+    },
+    {
+      "packageId": "com.android.tv.settings",
+      "label": "Settings",
+      "purpose": "The Settings app, including the screens used to undo changes.",
+      "whatYouLose": "You could lose the way to re-enable apps from the TV itself.",
+      "risk": "Critical",
+      "protected": true,
+      "dependsOn": [], "neededBy": [],
+      "evidence": [ { "id": "g1:tvsettings:role", "claim": "Provides the on-device Settings screens on Android TV." } ]
+    },
+    {
+      "packageId": "com.google.android.gms",
+      "label": "Google Play services",
+      "purpose": "Shared Google services that sign-in, casting and many apps rely on.",
+      "whatYouLose": "Many apps and Google sign-in may stop working.",
+      "risk": "Critical",
+      "protected": true,
+      "dependsOn": [], "neededBy": [],
+      "evidence": [ { "id": "g1:gms:role", "claim": "Required by Google apps and many third-party apps." } ]
+    },
+    {
+      "packageId": "com.google.android.webview",
+      "label": "Android System WebView",
+      "purpose": "Shows web content inside other apps.",
+      "whatYouLose": "Apps that show web pages, sign-in screens or help pages may break.",
+      "risk": "Critical",
+      "protected": true,
+      "dependsOn": [], "neededBy": [],
+      "evidence": [ { "id": "g1:webview:role", "claim": "Shared component used by other apps to render web content." } ]
+    },
+    {
+      "packageId": "com.google.android.leanback.ime",
+      "label": "TV on-screen keyboard",
+      "purpose": "The on-screen keyboard used with the remote.",
+      "whatYouLose": "You may be unable to type passwords or search terms.",
+      "risk": "Critical",
+      "protected": true,
+      "dependsOn": [], "neededBy": [],
+      "evidence": [ { "id": "g1:ime:role", "claim": "Default text input method on many Android TV builds." } ]
+    },
+    {
+      "packageId": "com.google.android.tv.remote.service",
+      "label": "Remote control service",
+      "purpose": "Handles input from remote controls and the phone remote app.",
+      "whatYouLose": "Remote control features may stop working.",
+      "risk": "Critical",
+      "protected": true,
+      "dependsOn": [], "neededBy": [],
+      "evidence": [ { "id": "g1:remote:role", "claim": "Involved in remote input on Android TV builds that ship it." } ]
+    },
+    {
+      "packageId": "com.google.android.packageinstaller",
+      "label": "Package installer",
+      "purpose": "Installs and updates apps.",
+      "whatYouLose": "You may be unable to install or update apps.",
+      "risk": "Critical",
+      "protected": true,
+      "dependsOn": [], "neededBy": [],
+      "evidence": [ { "id": "g1:installer:role", "claim": "System component that performs app installs." } ]
+    },
+    {
+      "packageId": "com.android.providers.tv",
+      "label": "TV channel provider",
+      "purpose": "Stores channel and programme information used by the home screen and tuner apps.",
+      "whatYouLose": "Channels and home-screen rows may disappear.",
+      "risk": "Critical",
+      "protected": true,
+      "dependsOn": [], "neededBy": [],
+      "evidence": [ { "id": "g1:tvprovider:role", "claim": "System data provider for channel listings." } ]
+    },
+    {
+      "packageId": "com.google.android.tungsten.setupwraith",
+      "label": "Device setup",
+      "purpose": "Runs first-time setup and some network setup steps.",
+      "whatYouLose": "Setup and recovery flows may fail; some users report network problems after disabling setup components.",
+      "risk": "Critical",
+      "protected": true,
+      "dependsOn": [], "neededBy": [],
+      "evidence": [ { "id": "g1:setup:role", "claim": "Part of the device setup flow on Android TV." } ]
+    },
+    {
+      "packageId": "com.android.vending",
+      "label": "Google Play Store",
+      "purpose": "Installs and updates apps from Google Play.",
+      "whatYouLose": "App updates and new installs from Google Play stop.",
+      "risk": "Caution",
+      "protected": false,
+      "dependsOn": [], "neededBy": [],
+      "evidence": [ { "id": "g1:vending:role", "claim": "The Google Play app store client." } ]
+    },
+    {
+      "packageId": "com.google.android.katniss",
+      "label": "Google app for Android TV (voice search)",
+      "purpose": "Voice search and the Assistant on the TV.",
+      "whatYouLose": "The microphone button and voice search stop working.",
+      "risk": "Caution",
+      "protected": false,
+      "dependsOn": [], "neededBy": [],
+      "evidence": [ { "id": "g1:katniss:role", "claim": "Provides voice search on Android TV." } ]
+    },
+    {
+      "packageId": "com.google.android.apps.mediashell",
+      "label": "Chromecast built-in",
+      "purpose": "Lets phones and laptops cast video to the TV.",
+      "whatYouLose": "Casting from phones and laptops stops working.",
+      "risk": "Caution",
+      "protected": false,
+      "dependsOn": [], "neededBy": [],
+      "evidence": [ { "id": "g1:cast:role", "claim": "Receives Google Cast sessions." } ]
+    },
+    {
+      "packageId": "com.google.android.backdrop",
+      "label": "Ambient mode screensaver",
+      "purpose": "Shows photos and information when the TV is idle.",
+      "whatYouLose": "The photo screensaver no longer appears.",
+      "risk": "Optional",
+      "protected": false,
+      "dependsOn": [], "neededBy": [],
+      "evidence": [ { "id": "g1:backdrop:role", "claim": "Screensaver component; general information only." } ]
+    },
+    {
+      "packageId": "com.google.android.play.games",
+      "label": "Google Play Games",
+      "purpose": "Game profiles and achievements.",
+      "whatYouLose": "Game sign-in and achievements in some games.",
+      "risk": "Optional",
+      "protected": false,
+      "dependsOn": [], "neededBy": [],
+      "evidence": [ { "id": "g1:games:role", "claim": "Optional games companion app; general information only." } ]
+    },
+    {
+      "packageId": "com.android.printspooler",
+      "label": "Print spooler",
+      "purpose": "Printing support carried over from phones.",
+      "whatYouLose": "Printing from apps, which TVs rarely use.",
+      "risk": "Optional",
+      "protected": false,
+      "dependsOn": [], "neededBy": [],
+      "evidence": [ { "id": "g1:print:role", "claim": "Printing framework; general information only." } ]
+    },
+    {
+      "packageId": "com.google.android.youtube.tv",
+      "label": "YouTube for Android TV",
+      "purpose": "The YouTube app.",
+      "whatYouLose": "The YouTube app.",
+      "risk": "Optional",
+      "protected": false,
+      "dependsOn": [], "neededBy": [],
+      "evidence": [ { "id": "g1:youtube:role", "claim": "A content app you may or may not use." } ]
+    },
+    {
+      "packageId": "com.demo.oem.analytics",
+      "label": "Demo usage analytics",
+      "purpose": "SIMULATED: a manufacturer service that reports usage statistics.",
+      "whatYouLose": "SIMULATED: nothing you would notice in normal use.",
+      "risk": "Optional",
+      "protected": false,
+      "dependsOn": [], "neededBy": [],
+      "evidence": [ { "id": "g1:demo-analytics:model", "claim": "SIMULATED evidence: disabled without side effects on the demo model.", "appliesToModel": "DD-Box S" } ]
+    },
+    {
+      "packageId": "com.demo.oem.screensaver",
+      "label": "Demo screensaver",
+      "purpose": "SIMULATED: a manufacturer screensaver.",
+      "whatYouLose": "SIMULATED: the manufacturer screensaver; the standard one remains.",
+      "risk": "Optional",
+      "protected": false,
+      "dependsOn": [], "neededBy": [],
+      "evidence": [ { "id": "g1:demo-saver:build", "claim": "SIMULATED evidence: disabled without side effects on one exact demo firmware.", "appliesToBuild": "doctordudu/ddbox/ddbox:9/PI.DEMO.A/0001:user/release-keys" } ]
+    },
+    {
+      "packageId": "com.demo.oem.appstore",
+      "label": "Demo manufacturer store",
+      "purpose": "SIMULATED: the manufacturer app store, also used to deliver system updates.",
+      "whatYouLose": "SIMULATED: manufacturer app installs and firmware update downloads.",
+      "risk": "Caution",
+      "protected": false,
+      "dependsOn": [],
+      "neededBy": [ { "packageId": "com.demo.oem.updater", "reason": "SIMULATED: downloads firmware updates through the store service." } ],
+      "evidence": [ { "id": "g1:demo-store:model", "claim": "SIMULATED evidence: the updater stopped working when this was disabled on the demo model.", "appliesToModel": "DD-Box S" } ]
+    },
+    {
+      "packageId": "com.demo.oem.updater",
+      "label": "Demo firmware updater",
+      "purpose": "SIMULATED: installs manufacturer firmware (OTA) updates.",
+      "whatYouLose": "SIMULATED: security and firmware updates.",
+      "risk": "Critical",
+      "protected": true,
+      "dependsOn": [ { "packageId": "com.demo.oem.appstore", "reason": "SIMULATED: downloads updates through the store service." } ],
+      "neededBy": [],
+      "evidence": [ { "id": "g1:demo-updater:role", "claim": "SIMULATED evidence: firmware updates depend on this.", "appliesToModel": "DD-Box S" } ]
+    }
+  ]
+}

@@ -1,0 +1,140 @@
+using System.Security.Cryptography;
+using DoctorDudu.Advisory;
+using DoctorDudu.Android.Read;
+using DoctorDudu.Domain;
+using DoctorDudu.Evidence.Fetch;
+using DoctorDudu.Knowledge;
+using DoctorDudu.Storage;
+
+namespace DoctorDudu.Application;
+
+/// <summary>A device the app can read from. G1 provides only simulated sources.</summary>
+public interface IDeviceSource
+{
+    Guid DeviceId { get; }
+    string Alias { get; }
+    bool IsSimulated { get; }
+    ConnectionKind Connection { get; }
+    IReadExecutor Reader { get; }
+    /// <summary>Keyed identity fingerprint (HMAC). Never a raw identifier.</summary>
+    ReadOnlyMemory<byte> IdentityFingerprint { get; }
+}
+
+public sealed record AppItem(
+    string PackageId,
+    string DisplayName,
+    ObservationStatus Status,
+    string? StatusProblem,
+    PackageObservation? State,
+    CatalogueEntry? Entry,
+    Recommendation Recommendation,
+    OwnerDecision Decision,
+    IReadOnlyList<ActionAvailability> Actions,
+    string DeviceModel,
+    string DeviceBuild);
+
+public sealed record DeviceView(
+    DeviceRecord Device,
+    DeviceSnapshot Snapshot,
+    IReadOnlyList<AppItem> Apps,
+    string IdentityExplanation);
+
+/// <summary>Application workflows: scan (read-only), recommend, record owner decisions, show history.</summary>
+public sealed class Workspace : IDisposable
+{
+    public const int UserId = 0;
+
+    private readonly IReadOnlyList<IDeviceSource> _sources;
+    private readonly MedicalRecordStore _store;
+    private readonly Catalogue _catalogue;
+    private readonly Recommender _recommender;
+    private readonly IAdvisor _advisor;
+    private readonly IEvidenceFetcher _fetcher;
+    private readonly TimeProvider _clock;
+
+    public UrlGate FetchGate { get; }
+    public FetchSettings FetchSettings { get; } = FetchSettings.Default;
+    public Catalogue Catalogue => _catalogue;
+
+    public Workspace(IReadOnlyList<IDeviceSource> sources, string databasePath, TimeProvider clock)
+    {
+        _sources = sources;
+        _clock = clock;
+        _store = new MedicalRecordStore(databasePath, clock);
+        _catalogue = Catalogue.LoadEmbeddedSeed();
+        _recommender = new Recommender(_catalogue);
+        _advisor = new CatalogueExplainer(_catalogue);
+        FetchGate = UrlGate.LoadEmbedded();
+        _fetcher = new DisabledEvidenceFetcher(FetchGate);
+    }
+
+    public IReadOnlyList<IDeviceSource> Sources => _sources;
+
+    public DurabilityCheck StorageDurability => _store.Durability;
+
+    /// <summary>Identity tiers across all enrolled devices; duplicates are quarantined to tier C.</summary>
+    public IdentityTier TierFor(IDeviceSource source, bool serialIsPlaceholder)
+    {
+        if (source.IdentityFingerprint.IsEmpty) return IdentityTier.C;
+        var duplicates = _sources.Count(s => s.IdentityFingerprint.Length == source.IdentityFingerprint.Length &&
+            CryptographicOperations.FixedTimeEquals(s.IdentityFingerprint.Span, source.IdentityFingerprint.Span));
+        if (duplicates > 1) return IdentityTier.C;
+        return serialIsPlaceholder ? IdentityTier.B : IdentityTier.A;
+    }
+
+    public async Task<DeviceView> ScanAsync(Guid deviceId, CancellationToken ct)
+    {
+        var source = _sources.Single(s => s.DeviceId == deviceId);
+        var inspector = new DeviceInspector(source.Reader, _clock);
+        var snap = await inspector.SnapshotAsync(UserId, ct).ConfigureAwait(false);
+
+        var firmware = new FirmwareEpoch(snap.Fingerprint.Value ?? "unknown", snap.AndroidRelease.Value ?? "?",
+            int.TryParse(snap.SdkLevel.Value, out var sdk) ? sdk : 0);
+        var tier = TierFor(source, snap.SerialIsPlaceholder);
+        var record = new DeviceRecord(source.DeviceId, source.Alias, snap.Manufacturer.Value ?? "Unknown",
+            snap.Model.Value ?? "Unknown", snap.SerialIsPlaceholder, tier, firmware, source.Connection, source.IsSimulated);
+
+        _store.EnsureDevice(record);
+        var unresolved = snap.Packages.Count(p => p.Status != ObservationStatus.Observed);
+        _store.RecordSnapshot(deviceId, firmware, snap.Packages.Count, unresolved);
+
+        return Build(record, snap);
+    }
+
+    /// <summary>Re-applies current decisions to an existing snapshot without rescanning or logging a scan.</summary>
+    public DeviceView Refresh(DeviceView view) => Build(view.Device, view.Snapshot);
+
+    private DeviceView Build(DeviceRecord record, DeviceSnapshot snap)
+    {
+        var decisions = _store.GetDecisions(record.DeviceId, UserId);
+        var installed = snap.Packages.Where(p => p.State is { Installed: true }).Select(p => p.PackageId).ToHashSet(StringComparer.Ordinal);
+        var apps = snap.Packages.Select(row =>
+        {
+            var entry = _catalogue.Find(row.PackageId);
+            var rec = _recommender.Recommend(row.PackageId, row.State, record.Model, record.Firmware.BuildFingerprint, installed);
+            var decision = decisions.TryGetValue(row.PackageId, out var d) ? d.Decision : OwnerDecision.None;
+            var actions = Enum.GetValues<DeviceAction>().Select(a => ActionGate.For(a, entry, row.State)).ToList();
+            return new AppItem(row.PackageId, entry?.Label ?? row.PackageId, row.Status, row.Problem, row.State, entry, rec, decision, actions,
+                record.Model, record.Firmware.BuildFingerprint);
+        }).ToList();
+
+        var identity = record.Tier switch
+        {
+            IdentityTier.A => "Unique fingerprint and a reliable serial number.",
+            IdentityTier.B => "Unique fingerprint, but the serial number is a placeholder shared with other boxes. Doctor Dudu tells your boxes apart by the fingerprint.",
+            _ => "Identity is weak or duplicated. This device stays read-only.",
+        };
+        return new DeviceView(record, snap, apps, identity);
+    }
+
+    public void SetDecision(Guid deviceId, string packageId, OwnerDecision decision) =>
+        _store.SetDecision(deviceId, UserId, packageId, decision);
+
+    public IReadOnlyList<RecordEvent> Timeline(Guid deviceId) => _store.Timeline(deviceId);
+
+    public Task<Explanation> ExplainAsync(AppItem item, CancellationToken ct) => _advisor.ExplainAsync(item.PackageId, item.Recommendation, ct);
+
+    public Task<FetchResult> PreviewFetchAsync(string url, CancellationToken ct) => _fetcher.FetchAsync(url, ct);
+
+    public void Dispose() => _store.Dispose();
+}

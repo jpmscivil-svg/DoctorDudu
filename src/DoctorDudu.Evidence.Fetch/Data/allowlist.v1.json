@@ -1,0 +1,13 @@
+{
+  "version": "od5-v1",
+  "note": "Owner decision OD-5 (doc 13): curated public HTTPS sources only. Reviewed changes only; no runtime additions.",
+  "sources": [
+    { "host": "developer.android.com", "pathPrefix": "/reference/", "description": "Android API reference" },
+    { "host": "developer.android.com", "pathPrefix": "/tools/", "description": "Android developer tools documentation" },
+    { "host": "developer.android.com", "pathPrefix": "/training/tv/", "description": "Android TV developer guides" },
+    { "host": "source.android.com", "pathPrefix": "/docs/", "description": "Android Open Source Project documentation" },
+    { "host": "raw.githubusercontent.com", "pathPrefix": "/jolabs40/TVSlim/c7a7f468b74ea5e0e03ddb3be25db556494b869d/TVSlim/core/src/main/assets/catalogue.json", "description": "TV Slim catalogue (Apache-2.0) at a pinned commit" },
+    { "host": "raw.githubusercontent.com", "pathPrefix": "/Gathin23/CleanYourTV/3de030ded68a046cd45a79aab9e53fb031ce639b/docs/devices/", "description": "CleanYourTV device notes (MIT) at a pinned commit" },
+    { "host": "www.nvidia.com", "pathPrefix": "/en-gb/shield/software-update/", "description": "NVIDIA Shield software update notes" }
+  ]
+}
