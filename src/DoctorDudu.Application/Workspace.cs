@@ -13,24 +13,36 @@ namespace DoctorDudu.Application;
 /// <summary>A confirmed bulk look-up: exactly these app ids, to these hosts, once, before it expires (DD-096).</summary>
 public sealed record ResearchPlan(string Token, Guid DeviceId, IReadOnlyList<string> Targets, IReadOnlyList<string> Hosts, DateTimeOffset ExpiresAt);
 
-public sealed record ScanStats(string Alias, TimeSpan Elapsed, int Reads, long StdoutChars);
+/// <summary>One scan's cost and whether it was complete: a full package list from an uninterrupted session (DD-111).</summary>
+public sealed record ScanStats(string Alias, TimeSpan Elapsed, int Reads, long StdoutChars)
+{
+    public bool Complete { get; init; }
+}
 
-/// <summary>One hardware qualification: a kind of change that passed its gate on this box and firmware (optionally only for one app).</summary>
-public sealed record Qualification(Guid DeviceId, string Build, QualifiedFeatures Features, string? PackageId = null);
+/// <summary>
+/// One hardware qualification (DD-106): exactly one kind of change, for one app at one version, on one box and firmware,
+/// with the lab evidence that passed. Records are exact: no wildcard app, no blanket feature, and one record never
+/// lends its app or feature to another. In this version only enabled-state changes can be qualified at all.
+/// </summary>
+public sealed record Qualification(Guid DeviceId, string Build, QualifiedFeatures Feature, string PackageId, long VersionCode, string EvidenceId);
 
-/// <summary>Which boxes may be changed, and which kinds of change passed qualification where (DD-065/083).</summary>
+/// <summary>Which boxes may be changed, and which exact changes passed qualification where (DD-065/083/106).</summary>
 public sealed class ChangePermissions
 {
     private readonly HashSet<Guid> _allowed = [];
     private readonly List<Qualification> _qualified = [];
     private readonly Lock _gate = new();
+    private long _revision;
 
     /// <summary>Raised when the owner allows or stops changes on a box (the desktop app saves the list).</summary>
     public Action<IReadOnlyList<Guid>>? Changed { get; set; }
 
+    /// <summary>Goes up whenever anything here changes; a pending confirmation is bound to it (DD-105).</summary>
+    public long Revision => Interlocked.Read(ref _revision);
+
     public bool Allows(Guid deviceId) { lock (_gate) return _allowed.Contains(deviceId); }
 
-    public void Load(IEnumerable<Guid> ids) { lock (_gate) { _allowed.Clear(); _allowed.UnionWith(ids); } }
+    public void Load(IEnumerable<Guid> ids) { lock (_gate) { _allowed.Clear(); _allowed.UnionWith(ids); } Interlocked.Increment(ref _revision); }
 
     public void Set(Guid deviceId, bool allowed)
     {
@@ -40,21 +52,39 @@ public sealed class ChangePermissions
             if (allowed) _allowed.Add(deviceId); else _allowed.Remove(deviceId);
             now = [.. _allowed];
         }
+        Interlocked.Increment(ref _revision);
         Changed?.Invoke(now);
     }
 
-    /// <summary>Records a passed qualification (from a reviewed G4c run). Nothing in the app adds these by itself.</summary>
-    public void Qualify(Qualification q) { lock (_gate) _qualified.Add(q); }
+    /// <summary>The only feature that can be qualified in this version (GPT review 23: one reversible change first).</summary>
+    public const QualifiedFeatures Qualifiable = QualifiedFeatures.SwitchOffOn;
 
-    /// <summary>What is qualified for this box and firmware; a new firmware starts with nothing (expires on OTA).</summary>
-    public (QualifiedFeatures Features, bool PackageQualified) For(Guid deviceId, string? build, string packageId)
+    /// <summary>Records a passed qualification (from a reviewed G4c run). Nothing in the app adds these by itself.</summary>
+    public void Qualify(Qualification q)
     {
-        lock (_gate)
-        {
-            var matching = _qualified.Where(q => q.DeviceId == deviceId && q.Build == build && (q.PackageId is null || q.PackageId == packageId)).ToList();
-            return (matching.Aggregate(QualifiedFeatures.None, (f, q) => f | q.Features), matching.Any(q => q.PackageId == packageId));
-        }
+        ArgumentNullException.ThrowIfNull(q);
+        if (q.Feature != Qualifiable) throw new ArgumentException("Only switching an app off and on can be qualified in this version, one feature per record.", nameof(q));
+        PackageId.Require(q.PackageId);
+        if (string.IsNullOrWhiteSpace(q.Build) || string.IsNullOrWhiteSpace(q.EvidenceId) || q.VersionCode < 0 || q.DeviceId == Guid.Empty)
+            throw new ArgumentException("A qualification names the box, firmware, app version and the lab evidence.", nameof(q));
+        lock (_gate) _qualified.Add(q);
+        Interlocked.Increment(ref _revision);
     }
+
+    /// <summary>
+    /// What is qualified for exactly this app and version on this box and firmware. A new firmware or app version starts
+    /// with nothing; an unknown version matches nothing.
+    /// </summary>
+    public QualifiedFeatures For(Guid deviceId, string? build, string packageId, long? versionCode)
+    {
+        if (build is null || versionCode is null) return QualifiedFeatures.None;
+        lock (_gate)
+            return _qualified.Where(q => q.DeviceId == deviceId && q.Build == build && q.PackageId == packageId && q.VersionCode == versionCode)
+                .Aggregate(QualifiedFeatures.None, (f, q) => f | q.Feature);
+    }
+
+    /// <summary>Box-wide maintenance (cache trimming) cannot be qualified in this version.</summary>
+    public static bool BoxWideQualified(QualifiedFeatures feature) => false;
 }
 
 public interface IDeviceSource
@@ -66,6 +96,10 @@ public interface IDeviceSource
     IReadExecutor Reader { get; }
     /// <summary>Keyed identity fingerprint (HMAC). Never a raw identifier.</summary>
     ReadOnlyMemory<byte> IdentityFingerprint { get; }
+    /// <summary>The boot of the box this session reads from: null before the first read, "" if the box hides it.</summary>
+    string? BootId => null;
+    /// <summary>False once a read came from a different box or a different boot: nothing more is used from this session (DD-109).</summary>
+    bool SessionValid => true;
 }
 
 public sealed record AppItem(
@@ -96,7 +130,14 @@ public sealed record DeviceView(
 {
     /// <summary>Set when a scan in this session found different firmware from the previous scan.</summary>
     public FirmwareChange? FirmwareChanged { get; init; }
+    /// <summary>A read came from a different box or after a restart: this session is over and nothing more is changed (DD-109).</summary>
+    public bool SessionEnded { get; init; }
+    /// <summary>Whether the box lets Doctor Dudu notice a restart (its boot id). Without it the box stays read-only.</summary>
+    public BootCheck BootCheck { get; init; }
 }
+
+/// <summary>Whether a box shows its boot id to the shell (DD-109; never the id itself).</summary>
+public enum BootCheck { NotApplicable, NotYetRead, Available, Unavailable }
 
 /// <summary>
 /// The box's firmware changed since the last scan (e.g. a system update). <see cref="Undone"/> lists apps whose
@@ -184,7 +225,8 @@ public sealed partial class Workspace : IDisposable
         var inspector = new DeviceInspector(counter, _clock);
         // Demo boxes answer instantly, so they read everything; real boxes read per-app memory when it is asked for.
         var snap = await inspector.SnapshotAsync(UserId, ct, includeProcesses: source.IsSimulated).ConfigureAwait(false);
-        ScanCompleted?.Invoke(new ScanStats(source.Alias, System.Diagnostics.Stopwatch.GetElapsedTime(started), counter.Reads, counter.Bytes));
+        var complete = snap.InventoryComplete && source.SessionValid && snap.Fingerprint.Value is not null;
+        ScanCompleted?.Invoke(new ScanStats(source.Alias, System.Diagnostics.Stopwatch.GetElapsedTime(started), counter.Reads, counter.Bytes) { Complete = complete });
 
         var firmware = new FirmwareEpoch(snap.Fingerprint.Value ?? "unknown", snap.AndroidRelease.Value ?? "?",
             int.TryParse(snap.SdkLevel.Value, out var sdk) ? sdk : 0);
@@ -193,7 +235,9 @@ public sealed partial class Workspace : IDisposable
             snap.Model.Value ?? "Unknown", snap.SerialIsPlaceholder, tier, firmware, source.Connection, source.IsSimulated);
 
         _store.EnsureDevice(record);
-        ResolvePending(record.DeviceId, snap);
+        ResolvePending(record.DeviceId, snap, source.SessionValid);
+        // A new scan replaces what any pending confirmation was based on (DD-105).
+        BumpRevision();
         var unresolved = snap.Packages.Count(p => p.Status != ObservationStatus.Observed);
         var changedFrom = _store.RecordSnapshot(deviceId, firmware, snap.Packages.Count, unresolved);
         if (changedFrom is not null)
@@ -266,7 +310,13 @@ public sealed partial class Workspace : IDisposable
             IdentityTier.B => "Unique fingerprint, but the serial number is a placeholder shared with other boxes. Doctor Dudu tells your boxes apart by the fingerprint.",
             _ => "Identity is weak or duplicated. Doctor Dudu will read this box but never change it.",
         };
-        return new DeviceView(record, snap, apps, identity) { FirmwareChanged = _firmwareChanges.GetValueOrDefault(record.DeviceId) };
+        var src = _sources.FirstOrDefault(x => x.DeviceId == record.DeviceId);
+        return new DeviceView(record, snap, apps, identity)
+        {
+            FirmwareChanged = _firmwareChanges.GetValueOrDefault(record.DeviceId),
+            SessionEnded = src is not null && !src.SessionValid,
+            BootCheck = src is null || src.IsSimulated ? BootCheck.NotApplicable : src.BootId switch { null => BootCheck.NotYetRead, "" => BootCheck.Unavailable, _ => BootCheck.Available },
+        };
     }
 
     /// <summary>Boxes the owner has allowed changes on. Every other live box is read-only (DD-065).</summary>
@@ -277,12 +327,11 @@ public sealed partial class Workspace : IDisposable
         IReadOnlySet<string> installed, OwnerDecision? decision = null, IReadOnlySet<string>? roles = null, bool rolesChecked = false)
     {
         var entry = _catalogue.Find(packageId);
-        var (features, packageQualified) = Permissions.For(record.DeviceId, build, packageId);
+        var features = Permissions.For(record.DeviceId, build, packageId, state?.VersionCode);
         return new ChangeContext
         {
             InProtectedRole = roles?.Contains(packageId) == true,
             RolesKnown = rolesChecked || roles is not null ? roles is not null : null,
-            PackageQualified = packageQualified,
             Decision = decision ?? (_store.GetDecisions(record.DeviceId, UserId).TryGetValue(packageId, out var d) ? d.Decision : OwnerDecision.None),
             DeviceAllowsChanges = Permissions.Allows(record.DeviceId),
             HasUnresolvedChange = _store.HasUnresolvedChange(record.DeviceId, packageId),
@@ -300,16 +349,28 @@ public sealed partial class Workspace : IDisposable
     /// <summary>The target from the live source now, not from a possibly stale view (DD-085).</summary>
     private ChangeTarget TargetFor(IDeviceSource source, DeviceRecord record) =>
         source.IsSimulated || _changes is null ? ChangeTarget.Demo
-        : source.IdentityFingerprint.IsEmpty || record.Tier == IdentityTier.C ? ChangeTarget.LiveWithoutIdentity
+        : source.IdentityFingerprint.IsEmpty || record.Tier == IdentityTier.C || !source.SessionValid ? ChangeTarget.LiveWithoutIdentity
         : ChangeTarget.Live;
 
     private ChangeTarget TargetFor(DeviceRecord record) =>
         record.IsSimulated || _changes is null ? ChangeTarget.Demo
-        : record.Tier == IdentityTier.C ? ChangeTarget.LiveWithoutIdentity
+        : record.Tier == IdentityTier.C || _sources.FirstOrDefault(s => s.DeviceId == record.DeviceId) is { SessionValid: false } ? ChangeTarget.LiveWithoutIdentity
         : ChangeTarget.Live;
 
-    public void SetDecision(Guid deviceId, string packageId, OwnerDecision decision) =>
+    public void SetDecision(Guid deviceId, string packageId, OwnerDecision decision)
+    {
         _store.SetDecision(deviceId, UserId, packageId, decision);
+        BumpRevision();
+    }
+
+    private long _revision;
+    private void BumpRevision() => Interlocked.Increment(ref _revision);
+
+    /// <summary>
+    /// Everything a pending confirmation depends on besides the box: owner decisions, scans, allowed boxes and
+    /// qualifications. Any change cancels confirmations issued before it (DD-105).
+    /// </summary>
+    public long PolicyRevision => Interlocked.Read(ref _revision) + Permissions.Revision;
 
     public IReadOnlyList<RecordEvent> Timeline(Guid deviceId) => _store.Timeline(deviceId);
 
@@ -379,48 +440,45 @@ public sealed partial class Workspace : IDisposable
     public static readonly TimeSpan SettleAfter = TimeSpan.FromMinutes(2);
 
     /// <summary>
-    /// Settles unfinished or UNKNOWN changes from what a later scan shows, only when that read can speak for them:
-    /// same firmware as the attempt, at least <see cref="SettleAfter"/> later, a clean read of the app (or, for a
-    /// removal, a complete list), and an app version the approval matches. The record says what was observed, not
-    /// that Doctor Dudu caused it. Anything else stays pending (DD-089).
+    /// Records what a later scan shows about unfinished or UNKNOWN changes, only when that read can speak for them:
+    /// a complete scan of a session that was not interrupted, the same firmware as the attempt, at least
+    /// <see cref="SettleAfter"/> later, a clean read of the app with its version, and the same version and install as
+    /// the approval. What is recorded is an observation (target, before, or conflict), never a verified change, so it
+    /// never becomes the record an exact switch-back-on relies on (DD-089, DD-108). A conflict stays unresolved.
     /// </summary>
-    private void ResolvePending(Guid deviceId, DeviceSnapshot snap)
+    private void ResolvePending(Guid deviceId, DeviceSnapshot snap, bool sessionValid)
     {
+        if (!sessionValid || !snap.InventoryComplete) return;
         var now = _clock.GetUtcNow();
         foreach (var p in _store.PendingChanges(deviceId))
         {
             if (now - p.RequestedAt < SettleAfter) continue;
-            if (p.Build is not null && p.Build != snap.Fingerprint.Value) continue;
+            if (p.Build is null || p.Build != snap.Fingerprint.Value) continue;
             var row = snap.Packages.FirstOrDefault(r => r.PackageId == p.PackageId);
-            if (p.Detail?.VersionCode is { } v && row?.State is { } st && st.VersionCode != v) continue; // a different install of the app
             const string Note = " (observed later; not proof that Doctor Dudu's command caused it)";
             if (p.Kind == ChangeKind.Background)
             {
-                if (snap.BackgroundBlocked?.Value is not { } set) continue;
-                var blockedNow = set.Contains(p.PackageId);
-                var wanted = (BackgroundMode)(int)p.To == BackgroundMode.Ignore;
-                if (blockedNow != wanted && blockedNow != ((BackgroundMode)(int)p.From == BackgroundMode.Ignore)) continue;
-                _store.RecordChangeOutcome(p.Nonce, blockedNow == wanted ? ChangeOutcomeKind.Done : ChangeOutcomeKind.NotMade, null,
-                    (blockedNow == wanted ? $"{p.PackageId} is in the requested background state" : $"{p.PackageId} is as it was before") + Note + ".");
+                // Held back in this version: background changes are not reconciled from a yes/no view of the mode (DD-108).
                 continue;
             }
-            // An app missing from the list proves nothing unless the list was read cleanly in full (DD-068/087).
-            if (row is null && !snap.InventoryComplete) continue;
-            if (row is not null && row.Status != ObservationStatus.Observed) continue;
             if (p.Kind != ChangeKind.State)
             {
                 var installed = row?.State?.Installed;
-                var done = p.Kind == ChangeKind.Remove ? row is null || installed == false : installed == true;
-                var notMade = p.Kind == ChangeKind.Remove ? installed == true : installed == false;
-                if (done) _store.RecordChangeOutcome(p.Nonce, ChangeOutcomeKind.Done, row?.State?.EnabledState, $"{p.PackageId} is {(p.Kind == ChangeKind.Remove ? "removed" : "back")}{Note}.");
-                else if (notMade) _store.RecordChangeOutcome(p.Nonce, ChangeOutcomeKind.NotMade, row?.State?.EnabledState, $"{p.PackageId} is as it was before{Note}.");
+                if (row is not null && row.Status != ObservationStatus.Observed) continue;
+                var reached = p.Kind == ChangeKind.Remove ? row is null || installed == false : installed == true;
+                var before = p.Kind == ChangeKind.Remove ? installed == true : installed == false;
+                if (reached) _store.RecordChangeOutcome(p.Nonce, ChangeOutcomeKind.ObservedTarget, row?.State?.EnabledState, $"{p.PackageId} is {(p.Kind == ChangeKind.Remove ? "removed" : "back")}{Note}.");
+                else if (before) _store.RecordChangeOutcome(p.Nonce, ChangeOutcomeKind.ObservedBefore, row?.State?.EnabledState, $"{p.PackageId} is as it was before{Note}.");
                 continue;
             }
-            if (row is null) continue; // a state change cannot be settled by an app that is gone
-            var state = row.State?.EnabledState;
-            // A third state (neither before nor requested) is a conflict: left pending for the owner, never guessed.
-            if (state == p.To) _store.RecordChangeOutcome(p.Nonce, ChangeOutcomeKind.Done, state, $"{p.PackageId} is {EnabledStateText.Describe(state.Value).ToLowerInvariant()}{Note}.");
-            else if (state == p.From) _store.RecordChangeOutcome(p.Nonce, ChangeOutcomeKind.NotMade, state, $"{p.PackageId} is as it was before{Note}.");
+            // A state change is settled only by the same install of the app: present, installed, version known and unchanged.
+            if (row is not { Status: ObservationStatus.Observed, State: { Installed: true, VersionCode: { } version } st }) continue;
+            if (p.Detail?.VersionCode is not { } approvedVersion || approvedVersion != version) continue;
+            var state = st.EnabledState;
+            if (state == p.To) _store.RecordChangeOutcome(p.Nonce, ChangeOutcomeKind.ObservedTarget, state, $"{p.PackageId} is {EnabledStateText.Describe(state).ToLowerInvariant()}{Note}.");
+            else if (state == p.From) _store.RecordChangeOutcome(p.Nonce, ChangeOutcomeKind.ObservedBefore, state, $"{p.PackageId} is as it was before{Note}.");
+            else _store.RecordChangeOutcome(p.Nonce, ChangeOutcomeKind.Conflict, state,
+                $"{p.PackageId} is {EnabledStateText.Describe(state).ToLowerInvariant()}, which is neither the state before nor the one requested. Left unresolved: check it on the box.");
         }
     }
 }

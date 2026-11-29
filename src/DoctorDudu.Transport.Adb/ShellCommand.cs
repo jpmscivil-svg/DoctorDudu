@@ -13,6 +13,9 @@ public sealed partial record ShellCommand
 {
     public const int MaxLength = 1024;
 
+    /// <summary>The fixed change templates are longer than any read; this still fits one legacy (v1, 4 KB) adb request.</summary>
+    public const int MaxTemplateLength = 4000;
+
     public string TemplateId { get; }
     public string Text { get; }
 
@@ -91,7 +94,7 @@ public sealed partial record ShellCommand
     /// </summary>
     internal static ShellCommand FromVerifiedTemplate(string templateId, string text, Func<string, bool> templateMatches)
     {
-        if (string.IsNullOrEmpty(text) || text.Length > MaxLength || !templateMatches(text) || text.Contains('\n') || text.Contains('\0'))
+        if (string.IsNullOrEmpty(text) || text.Length > MaxTemplateLength || !templateMatches(text) || text.Contains('\n') || text.Contains('\0'))
             throw new ArgumentException("Command does not match its template.", nameof(text));
         return new ShellCommand(templateId, text, verified: true);
     }

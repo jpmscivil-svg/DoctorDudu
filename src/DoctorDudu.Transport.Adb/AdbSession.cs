@@ -91,8 +91,11 @@ public sealed class AdbSession(Stream stream) : IAsyncDisposable
     /// is closed). If the host never answers (cancelled, timed out, connection lost) the box's read gets end-of-file
     /// and changes nothing. Never retried.
     /// </summary>
+    /// <param name="decide">Given stdout and stderr so far (stdout ends with the ready line), returns the one reply line.</param>
+    /// <param name="endLine">False only in lab tests: send the reply without its newline (a partial line, DD-104).</param>
+    /// <param name="answered">Lab tests: called once the reply has been written (e.g. to drop the connection right after COMMIT).</param>
     public async ValueTask<ShellResult> RunWithReplyAsync(ShellCommand command, ShellLimits limits, string readyMarker,
-        Func<byte[], string> decide, CancellationToken ct)
+        Func<byte[], byte[], string> decide, CancellationToken ct, bool endLine = true, Action? onAnswered = null)
     {
         ArgumentNullException.ThrowIfNull(command);
         ArgumentNullException.ThrowIfNull(decide);
@@ -131,10 +134,12 @@ public sealed class AdbSession(Stream stream) : IAsyncDisposable
                     if (at >= 0)
                     {
                         answered = true;
-                        var reply = decide(so[..(at + 1)]);
-                        await stream.WriteAsync(ShellV2.Encode(ShellPacketId.Stdin, System.Text.Encoding.ASCII.GetBytes(reply + "\n")), timeout.Token).ConfigureAwait(false);
+                        // Exactly up to the end of the ready line: the host decides on what the box printed before it waited.
+                        var reply = decide(so[..(at + marker.Length)], decoder.Stderr);
+                        await stream.WriteAsync(ShellV2.Encode(ShellPacketId.Stdin, System.Text.Encoding.ASCII.GetBytes(endLine ? reply + "\n" : reply)), timeout.Token).ConfigureAwait(false);
                         await stream.WriteAsync(ShellV2.Encode(ShellPacketId.CloseStdin, []), timeout.Token).ConfigureAwait(false);
                         await stream.FlushAsync(timeout.Token).ConfigureAwait(false);
+                        onAnswered?.Invoke();
                     }
                 }
             }

@@ -25,7 +25,20 @@ public sealed class LiveReadExecutor(AdbHostClient client, long transportId, Rea
     public LiveReadExecutor BoundTo(string saltHex, string digestHex) =>
         new(client, TransportId, log) { _saltHex = saltHex, _digestHex = digestHex };
 
+    /// <summary>The adb client this session reads through (for the write module's guarded session on the same server).</summary>
+    internal AdbHostClient Client => client;
+
     private string? _bootId;
+    private int _ended;
+
+    /// <summary>
+    /// Set for good when a read proves a different box or a different boot answered (DD-109). From then on every read
+    /// is refused without being sent: a session that was disturbed once is never stitched back together.
+    /// </summary>
+    public bool SessionEnded => Volatile.Read(ref _ended) == 1;
+
+    /// <summary>Message for any read after the session ended.</summary>
+    public const string Ended = "The connection to this box was interrupted (a restart or a different box answered). Use Find boxes, then scan again.";
     /// <summary>The boot id seen by the first identity-bound read ("" if the box does not let the shell read it).</summary>
     public string? SessionBootId => _bootId;
 
@@ -43,6 +56,7 @@ public sealed class LiveReadExecutor(AdbHostClient client, long transportId, Rea
     public async Task<ReadOutput> ExecuteAsync(ShellCommand command, CancellationToken ct)
     {
         var request = ReadRegistry.Recognise(command);
+        if (SessionEnded) return new ReadOutput(ShellOutcome.ProtocolError, "", "", null, Ended);
         var bound = _saltHex is not null && _digestHex is not null && request is not ReadRequest.IdentityDigest
             ? ReadRegistry.Build(new ReadRequest.Bound(_saltHex, Application.Workspace.UserId, request))
             : null;
@@ -56,10 +70,16 @@ public sealed class LiveReadExecutor(AdbHostClient client, long transportId, Rea
             {
                 var (status, digest, boot, data) = IdentityDigestParser.ParseBound(stdout, _saltHex!, Application.Workspace.UserId);
                 if (status != IdentityDigestStatus.Usable || digest is null || Convert.ToHexStringLower(digest) != _digestHex)
+                {
+                    Volatile.Write(ref _ended, 1);
                     return new ReadOutput(ShellOutcome.ProtocolError, "", "", null, DifferentBox);
+                }
                 // Every read belongs to one boot of the box: the first read fixes it, any other boot ends the session.
                 if (Interlocked.CompareExchange(ref _bootId, boot, null) is { } first && first != boot)
+                {
+                    Volatile.Write(ref _ended, 1);
                     return new ReadOutput(ShellOutcome.ProtocolError, "", "", null, Restarted);
+                }
                 stdout = data!;
             }
             else if (bound is not null)

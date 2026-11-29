@@ -39,6 +39,8 @@ public enum SendVerdict
     NotSent,
     /// <summary>Sent, but the result is not known (connection lost, timeout, unexpected reply).</summary>
     Uncertain,
+    /// <summary>The box ran the command, Android refused it, and the same session read the app back exactly as approved.</summary>
+    Declined,
 }
 
 /// <summary>What the box read back in the same session after a change: the app's block (null if it has none) and whether it is still listed.</summary>
@@ -50,16 +52,27 @@ public sealed record SendResult(SendVerdict Verdict, string Detail)
 }
 
 /// <summary>
-/// The owner's one-shot approval (DD-082): minted when the question is shown, consumed once by the executor.
-/// <see cref="Seen"/> is the exact state the owner was looking at; the change happens only if the box still shows it.
+/// One exact change plan the owner is asked about (DD-082, DD-105). Issued as an offer; it becomes executable only
+/// when <see cref="Workspace.Confirm"/> records the owner's Yes. It binds the box and its identity, the boot of this
+/// session, the user, the app at its exact state and version, the action with its exact verb and target (including
+/// whether switching back on restores a recorded state), the policy revision and a two-minute expiry.
 /// </summary>
 public sealed record ChangeApproval(string Nonce, Guid DeviceId, string IdentityFingerprintHex, int UserId, string PackageId, DeviceAction Action,
-    PackageObservation Seen, string Build, DateTimeOffset IssuedAt, DateTimeOffset ExpiresAt);
+    PackageObservation Seen, string Build, DateTimeOffset IssuedAt, DateTimeOffset ExpiresAt)
+{
+    public string BootId { get; init; } = "";
+    public long PolicyRevision { get; init; }
+    public ChangeVerb Verb { get; init; }
+    public EnabledState Target { get; init; }
+    /// <summary>Switching back on restores the state Doctor Dudu verified before switching it off on this firmware.</summary>
+    public bool ExactRestore { get; init; }
+}
 
-/// <summary>One guarded change for the sender: the exact approved state, the approval nonce for COMMIT, and a last-moment validity check.</summary>
-public sealed record ChangeOrder(string PackageId, ChangeVerb Verb, PackageObservation Expected, string Build, string Nonce, Func<bool> StillApproved);
-
-
+/// <summary>
+/// One guarded change for the sender: the exact approved state, the approval nonce for COMMIT, and the last-moment
+/// check (null while the confirmation is still valid, otherwise why not).
+/// </summary>
+public sealed record ChangeOrder(string PackageId, ChangeVerb Verb, PackageObservation Expected, string Build, string Nonce, Func<string?> StillApproved);
 
 /// <summary>Sends exactly one guarded change to one live box. Implemented only by the write module; never retries.</summary>
 public interface IChangeSender
@@ -128,12 +141,36 @@ public sealed partial class Workspace
     public static readonly TimeSpan ApprovalLifetime = TimeSpan.FromMinutes(2);
 
     private readonly System.Collections.Concurrent.ConcurrentDictionary<Guid, SemaphoreSlim> _deviceLocks = new();
-    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, ChangeApproval> _approvals = new(StringComparer.Ordinal);
+
+    private sealed class Pending(ChangeApproval approval, IDeviceSource source)
+    {
+        public ChangeApproval Approval { get; } = approval;
+        public IDeviceSource Source { get; } = source;
+        public volatile bool Confirmed;
+        public volatile bool Revoked;
+        private int _used;
+        /// <summary>True for the one caller that takes this plan; false for every later attempt.</summary>
+        public bool TryUse() => Interlocked.Exchange(ref _used, 1) == 0;
+    }
+
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, Pending> _offers = new(StringComparer.Ordinal);
+
+    /// <summary>The exact verb and target for an enabled-state action now, or why it cannot be planned.</summary>
+    private (ChangeVerb Verb, EnabledState Target, bool Exact, string? Refusal) PlanFor(Guid deviceId, DeviceAction action, PackageObservation state, string build)
+    {
+        if (action is not (DeviceAction.Disable or DeviceAction.Restore) || !state.Installed)
+            return (default, default, false, "This kind of change is not available until it has its own lab qualification.");
+        var recorded = action == DeviceAction.Restore ? _store.StateBeforeSwitchOff(deviceId, UserId, state.PackageId, build) : null;
+        var to = action == DeviceAction.Disable ? EnabledState.DisabledUser : recorded ?? EnabledState.Default;
+        if (TransitionPolicy.Evaluate(state.EnabledState, to) != TransitionVerdict.Allowed)
+            return (default, default, false, "This change is not one Doctor Dudu allows.");
+        var verb = to switch { EnabledState.DisabledUser => ChangeVerb.SwitchOff, EnabledState.Enabled => ChangeVerb.SwitchOnEnabled, _ => ChangeVerb.SwitchOnDefault };
+        return (verb, to, recorded is not null, null);
+    }
 
     /// <summary>
-    /// Mints the one-shot approval the owner is asked about (DD-082). It binds the box and its identity, the user,
-    /// the app, the action and the exact state the owner is looking at, with a random nonce and a two-minute
-    /// expiry. Returns null with a reason if the change is not offered. An approval can be used once only.
+    /// Issues the plan the owner is asked about (DD-105): an offer, not yet executable. Returns null with a reason if the
+    /// change is not offered. Call <see cref="Confirm"/> when the owner says Yes, <see cref="Revoke"/> otherwise.
     /// </summary>
     public (ChangeApproval? Approval, string Reason) RequestApproval(DeviceView view, string packageId, DeviceAction action)
     {
@@ -141,69 +178,122 @@ public sealed partial class Workspace
         var app = view.Apps.FirstOrDefault(a => a.PackageId == packageId);
         if (app is null || app.Status != ObservationStatus.Observed || app.State is null)
             return (null, "The app's state on screen was not read cleanly. Rescan first.");
+        if (app.State.VersionCode is null) return (null, "The app's version was not read, so nothing is changed. Rescan first.");
         var offered = app.Actions.FirstOrDefault(a => a.Action == action);
         if (offered is not { Available: true }) return (null, offered?.Reason ?? "That change is not offered.");
         var source = _sources.FirstOrDefault(s => s.DeviceId == view.Device.DeviceId);
         if (source is null || source.IdentityFingerprint.IsEmpty) return (null, "That box is no longer connected with a confirmed identity. Use Find boxes.");
+        if (!source.SessionValid) return (null, "The connection to that box was interrupted (a restart or a different box answered). Use Find boxes.");
+        if (string.IsNullOrEmpty(source.BootId)) return (null, "This box does not show its boot id, so a restart could not be noticed. It stays read-only.");
+        var plan = PlanFor(view.Device.DeviceId, action, app.State, view.Device.Firmware.BuildFingerprint);
+        if (plan.Refusal is not null) return (null, plan.Refusal);
         var now = _clock.GetUtcNow();
+        foreach (var old in _offers.Values.Where(o => o.Approval.ExpiresAt < now && !o.Confirmed).ToList()) _offers.TryRemove(old.Approval.Nonce, out _);
         var approval = new ChangeApproval(Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(16)), view.Device.DeviceId,
-            Convert.ToHexStringLower(source.IdentityFingerprint.Span), UserId, packageId, action, app.State, view.Device.Firmware.BuildFingerprint, now, now + ApprovalLifetime);
-        _approvals[approval.Nonce] = approval;
+            Convert.ToHexStringLower(source.IdentityFingerprint.Span), UserId, packageId, action, app.State, view.Device.Firmware.BuildFingerprint, now, now + ApprovalLifetime)
+        {
+            BootId = source.BootId,
+            PolicyRevision = PolicyRevision,
+            Verb = plan.Verb,
+            Target = plan.Target,
+            ExactRestore = plan.Exact,
+        };
+        _offers[approval.Nonce] = new Pending(approval, source);
         return (approval, "");
     }
 
-    /// <summary>The owner said No (or closed the question): the approval can never be used.</summary>
-    public void Revoke(ChangeApproval approval) => _approvals.TryRemove(approval.Nonce, out _);
+    /// <summary>
+    /// The owner said Yes to exactly this plan (the confirmation boundary). Only a confirmed plan can be applied.
+    /// False if it was revoked, expired, or anything it depends on changed since it was issued.
+    /// </summary>
+    public bool Confirm(ChangeApproval approval)
+    {
+        ArgumentNullException.ThrowIfNull(approval);
+        if (!_offers.TryGetValue(approval.Nonce, out var p) || p.Approval != approval || p.Revoked) return false;
+        if (Invalid(p) is not null) { Revoke(approval); return false; }
+        p.Confirmed = true;
+        return true;
+    }
+
+    /// <summary>The owner said No, closed the question, or the plan must not be used any more: it can never be used, even mid-change.</summary>
+    public void Revoke(ChangeApproval approval)
+    {
+        ArgumentNullException.ThrowIfNull(approval);
+        // The entry stays reachable while a change is in flight, so withdrawing reaches it before COMMIT (DD-105).
+        if (_offers.TryGetValue(approval.Nonce, out var p) && p.Approval == approval) p.Revoked = true;
+    }
+
+    /// <summary>Null while a plan is still valid; otherwise why not. Checked at confirmation, before sending, and again just before COMMIT.</summary>
+    private string? Invalid(Pending p)
+    {
+        var a = p.Approval;
+        if (p.Revoked) return "the confirmation was withdrawn";
+        var now = _clock.GetUtcNow();
+        if (a.IssuedAt > now || now > a.ExpiresAt) return "the confirmation is more than two minutes old";
+        if (!_sources.Contains(p.Source)) return "the box's connection was replaced since you confirmed";
+        if (!p.Source.SessionValid) return "the box restarted or a different box answered since you confirmed";
+        if (p.Source.BootId != a.BootId) return "the box restarted since you confirmed";
+        if (PolicyRevision != a.PolicyRevision) return "something changed since you confirmed (a scan, a decision, or which changes are allowed)";
+        return null;
+    }
 
     /// <summary>
-    /// The guarded change workflow (ADR-T2c): consume the owner's one-shot approval, fresh identity-bound reads,
-    /// policy with fresh context, a durable intent, then ONE guarded command. On the box the command re-checks
-    /// identity, firmware and boot, prints the app's exact state and waits; Doctor Dudu compares that with the
-    /// approved state and the approval's validity and only then sends COMMIT with the approval's nonce. The box
-    /// reads the app back in the same stream. Anything uncertain is UNKNOWN and never retried (DD-081/082).
+    /// The guarded change workflow (ADR-T2c): consume the owner's confirmed plan, fresh identity-bound reads, policy
+    /// with fresh context, the same plan recomputed, a durable intent, then ONE guarded command. On the box the command
+    /// re-checks identity, firmware and boot, prints the app's exact state and waits; Doctor Dudu compares that with the
+    /// approved state and the plan's validity and only then sends COMMIT; the box re-checks once more before changing
+    /// anything and reads the app back in the same stream. Anything uncertain is UNKNOWN and never retried.
     /// </summary>
     public async Task<ChangeResult> ApplyChangeAsync(DeviceView view, ChangeApproval approval, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(view);
         ArgumentNullException.ThrowIfNull(approval);
-        // One use only, and only one this workspace issued: consumed before anything else happens.
-        if (!_approvals.TryRemove(approval.Nonce, out var issued) || issued != approval)
+        if (!_offers.TryGetValue(approval.Nonce, out var pending) || pending.Approval != approval)
             return new(ChangeResultKind.Blocked, "That confirmation was already used or is not valid. Nothing was changed.", view);
-        var now = _clock.GetUtcNow();
-        if (approval.IssuedAt > now || now > approval.ExpiresAt)
-            return new(ChangeResultKind.Blocked, "That confirmation is more than two minutes old, so nothing was changed. Try again.", view);
-        if (approval.DeviceId != view.Device.DeviceId || approval.UserId != UserId)
-            return new(ChangeResultKind.Blocked, "That confirmation was for a different box. Nothing was changed.", view);
+        if (!pending.Confirmed)
+            return new(ChangeResultKind.Blocked, "You have not confirmed this change. Nothing was changed.", view);
+        // One use only, decided before anything else happens.
+        if (!pending.TryUse())
+            return new(ChangeResultKind.Blocked, "That confirmation was already used. Nothing was changed.", view);
+        string? refusal = approval.DeviceId != view.Device.DeviceId || approval.UserId != UserId ? "That confirmation was for a different box. Nothing was changed."
+            : Invalid(pending) is { } why ? $"Nothing was changed: {why}. Try again." : null;
         // One change at a time per box; scans of the box wait for it too (DD-089).
         var gate = _deviceLocks.GetOrAdd(view.Device.DeviceId, _ => new SemaphoreSlim(1, 1));
-        if (!await gate.WaitAsync(0, ct).ConfigureAwait(false))
-            return new(ChangeResultKind.Blocked, "Something else is running on this box. Nothing was sent.", view);
+        if (refusal is null && !await gate.WaitAsync(0, ct).ConfigureAwait(false)) refusal = "Something else is running on this box. Nothing was sent.";
+        if (refusal is not null)
+        {
+            pending.Revoked = true;
+            _offers.TryRemove(approval.Nonce, out _);
+            return new(ChangeResultKind.Blocked, refusal, view);
+        }
         try
         {
-            return await ApplyChangeCoreAsync(view, approval, ct).ConfigureAwait(false);
+            return await ApplyChangeCoreAsync(view, pending, ct).ConfigureAwait(false);
         }
         finally
         {
+            pending.Revoked = true;
+            _offers.TryRemove(approval.Nonce, out _);
             gate.Release();
         }
     }
 
-    /// <summary>Exact state equality: installed, the explicit enabled value (0-4), system flag and version (DD-081).</summary>
+    /// <summary>Exact state equality for a change: installed, the explicit enabled value (0-4), system flag, and a known, equal version (DD-081/107).</summary>
     public static bool SameState(PackageObservation a, PackageObservation b) =>
-        a.Installed == b.Installed && a.EnabledState == b.EnabledState && a.IsSystem == b.IsSystem && a.VersionCode == b.VersionCode;
+        a.Installed == b.Installed && a.EnabledState == b.EnabledState && a.IsSystem == b.IsSystem && a.VersionCode is not null && a.VersionCode == b.VersionCode;
 
-    private async Task<ChangeResult> ApplyChangeCoreAsync(DeviceView view, ChangeApproval approval, CancellationToken ct)
+    private async Task<ChangeResult> ApplyChangeCoreAsync(DeviceView view, Pending pending, CancellationToken ct)
     {
+        var approval = pending.Approval;
         var packageId = approval.PackageId;
         var action = approval.Action;
-        var source = _sources.FirstOrDefault(s => s.DeviceId == view.Device.DeviceId);
-        if (source is null) return new(ChangeResultKind.Blocked, "That box is no longer connected. Use Find boxes.", view);
+        var source = pending.Source;
         if (_changes is null || source.IsSimulated) return new(ChangeResultKind.Blocked, "Demo boxes cannot be changed.", view);
         // The live source, not the view, decides the identity (DD-085).
         if (source.IdentityFingerprint.IsEmpty || Convert.ToHexStringLower(source.IdentityFingerprint.Span) != approval.IdentityFingerprintHex)
             return new(ChangeResultKind.Blocked, "Doctor Dudu cannot confirm this is the box you approved. Nothing was sent.", view);
 
-        // Fresh identity-bound reads: the app's exact state, the firmware, and the full package list (dependants).
+        // Fresh identity-bound reads: the app's exact state, the firmware, the full package list (dependants) and the roles.
         var inspector = new DeviceInspector(source.Reader, _clock);
         var row = await inspector.ReadPackageAsync(packageId, UserId, ct).ConfigureAwait(false);
         var fresh = UpdateRow(view, row);
@@ -218,66 +308,32 @@ public sealed partial class Workspace
         if (installed is null)
             return new(ChangeResultKind.Blocked, "The box's app list could not be read in full, so Doctor Dudu cannot check what depends on this app. Nothing was sent.", fresh);
         var roles = await inspector.ReadProtectedRolesAsync(UserId, ct).ConfigureAwait(false);
-
-        bool? bg = null;
-        BackgroundMode? mode = null;
-        if (action is DeviceAction.KeepOutOfBackground or DeviceAction.AllowBackground)
-        {
-            mode = BackgroundModeText.Parse(await inspector.ReadBackgroundModeAsync(packageId, UserId, ct).ConfigureAwait(false));
-            if (mode is null) return new(ChangeResultKind.Blocked, "Its background setting could not be read cleanly, so nothing was changed.", fresh);
-            bg = mode == BackgroundMode.Ignore;
-        }
+        if (Invalid(pending) is { } lapsed) return new(ChangeResultKind.Blocked, $"Nothing was changed: {lapsed}.", fresh);
 
         // Policy again, with fresh context (deny-first).
         var entry = _catalogue.Find(packageId);
         var context = ContextFor(view.Device, packageId, row.State, fingerprint, installed, roles: roles, rolesChecked: true);
-        var allowed = ActionGate.For(action, entry, row.State, TargetFor(source, view.Device), bg, context);
+        var allowed = ActionGate.For(action, entry, row.State, TargetFor(source, view.Device), null, context);
         if (!allowed.Available) return new(ChangeResultKind.Blocked, allowed.Reason, fresh);
+
+        // The same plan the owner confirmed, or nothing (e.g. the record a switch-back-on relies on changed meanwhile).
+        var plan = PlanFor(view.Device.DeviceId, action, row.State, fingerprint);
+        if (plan.Refusal is not null) return new(ChangeResultKind.Blocked, plan.Refusal, fresh);
+        if (plan.Verb != approval.Verb || plan.Target != approval.Target || plan.Exact != approval.ExactRestore)
+            return new(ChangeResultKind.Blocked, "What switching this app back on would restore changed since you confirmed, so nothing was sent. Decide again.", fresh);
 
         var label = entry?.Label ?? view.Apps.FirstOrDefault(a => a.PackageId == packageId)?.DisplayName ?? packageId;
         var from = row.State.EnabledState;
-        ChangeVerb verb;
-        ChangeKind kind;
-        EnabledState to;
-        string requested;
-        var exactRestore = false;
-        switch (action)
-        {
-            case DeviceAction.KeepOutOfBackground or DeviceAction.AllowBackground:
-                var block = action == DeviceAction.KeepOutOfBackground;
-                var target = block ? BackgroundMode.Ignore : _store.ModeBeforeBlock(view.Device.DeviceId, UserId, packageId, fingerprint) ?? BackgroundMode.Default;
-                verb = target switch { BackgroundMode.Ignore => ChangeVerb.BlockBackground, BackgroundMode.Allow => ChangeVerb.BackgroundAllow, _ => ChangeVerb.BackgroundDefault };
-                (kind, from, to) = (ChangeKind.Background, (EnabledState)(int)mode!.Value, (EnabledState)(int)target);
-                requested = $"Requested: {(block ? "restrict background activity" : "allow background activity")}: {label} ({packageId})";
-                break;
-            case DeviceAction.Remove:
-                (verb, kind, to) = (ChangeVerb.Remove, ChangeKind.Remove, from);
-                requested = $"Requested: remove {label} ({packageId}){(row.State.IsSystem ? "" : ", an app you installed")}";
-                break;
-            case DeviceAction.Restore when !row.State.Installed:
-                (verb, kind, to) = (ChangeVerb.PutBack, ChangeKind.PutBack, from);
-                requested = $"Requested: put back {label} ({packageId})";
-                break;
-            default:
-                var recorded = action == DeviceAction.Restore ? _store.StateBeforeSwitchOff(view.Device.DeviceId, UserId, packageId, fingerprint) : null;
-                exactRestore = recorded is not null;
-                to = action == DeviceAction.Disable ? EnabledState.DisabledUser : recorded ?? EnabledState.Default;
-                if (TransitionPolicy.Evaluate(from, to) != TransitionVerdict.Allowed)
-                    return new(ChangeResultKind.Blocked, "This change is not one Doctor Dudu allows.", fresh);
-                verb = to switch { EnabledState.DisabledUser => ChangeVerb.SwitchOff, EnabledState.Enabled => ChangeVerb.SwitchOnEnabled, _ => ChangeVerb.SwitchOnDefault };
-                kind = ChangeKind.State;
-                requested = action == DeviceAction.Disable ? $"Requested: switch off {label} ({packageId})"
-                    : exactRestore ? $"Requested: switch {label} ({packageId}) back to its recorded state"
-                    : $"Requested: switch {label} ({packageId}) on to Android's default state";
-                break;
-        }
+        var to = plan.Target;
+        var requested = action == DeviceAction.Disable ? $"Requested: switch off {label} ({packageId})"
+            : plan.Exact ? $"Requested: switch {label} ({packageId}) back to its recorded state"
+            : $"Requested: switch {label} ({packageId}) on to Android's default state";
 
-        // Durable intent first (WAL + FULL), keyed by the approval's nonce.
-        _store.RecordChangeIntent(approval.Nonce, view.Device.DeviceId, UserId, packageId, from, to, requested, kind, fingerprint,
+        // Durable intent first (WAL + FULL), keyed by the approval's nonce. Nothing is sent if this fails.
+        _store.RecordChangeIntent(approval.Nonce, view.Device.DeviceId, UserId, packageId, from, to, requested, ChangeKind.State, fingerprint,
             new IntentDetail(approval.Seen.VersionCode, approval.Seen.Installed, (int)approval.Seen.EnabledState, action.ToString()));
 
-        var order = new ChangeOrder(packageId, verb, approval.Seen, fingerprint, approval.Nonce,
-            () => _clock.GetUtcNow() <= approval.ExpiresAt && _sources.Any(s => s.DeviceId == view.Device.DeviceId && s == source));
+        var order = new ChangeOrder(packageId, plan.Verb, approval.Seen, fingerprint, approval.Nonce, () => Invalid(pending));
         var sent = await _changes.SendAsync(source, order, ct).ConfigureAwait(false);
         switch (sent.Verdict)
         {
@@ -285,100 +341,33 @@ public sealed partial class Workspace
                 _store.RecordChangeOutcome(approval.Nonce, ChangeOutcomeKind.NotMade, from, $"Not changed: the box's own check refused ({sent.Detail}).");
                 return new(ChangeResultKind.NotMade, "Nothing changed: the box did not match the one Doctor Dudu read (identity, firmware or a restart). Rescan and try again.", fresh);
             case SendVerdict.StateChanged:
-                _store.RecordChangeOutcome(approval.Nonce, ChangeOutcomeKind.NotMade, from, "Not changed: the app's state on the box was not the approved one when the box checked.");
-                return new(ChangeResultKind.NotMade, "Nothing changed: the app changed on the box just before the change. Rescan and decide again.", fresh);
+                _store.RecordChangeOutcome(approval.Nonce, ChangeOutcomeKind.NotMade, from, $"Not changed: {sent.Detail}.");
+                return new(ChangeResultKind.NotMade, "Nothing changed: the app or the box changed just before the change. Rescan and decide again.", fresh);
             case SendVerdict.NotSent:
                 _store.RecordChangeOutcome(approval.Nonce, ChangeOutcomeKind.NotMade, from, $"Not sent: {sent.Detail}");
                 return new(ChangeResultKind.NotMade, $"Nothing changed: {sent.Detail}", fresh);
         }
 
-        if (kind == ChangeKind.Background)
-            return await FinishBackgroundAsync(view, fresh, inspector, approval, packageId, label, from, to, sent, ct).ConfigureAwait(false);
-
-        // The read-back from the same stream (same identity, boot and firmware) when the box completed it;
-        // otherwise a separate identity-bound read, which can only say what it sees now.
-        PackageObservation? observed;
-        bool goneEntirely;
-        if (sent.Verdict == SendVerdict.Applied && sent.After is { } after)
+        var observed = sent.After?.Package;
+        var final = observed is not null ? UpdateRow(view, new PackageRow(packageId, ObservationStatus.Observed, observed, null) { Uid = row.Uid }) : fresh;
+        if (sent.Verdict == SendVerdict.Applied)
         {
-            observed = after.Package;
-            goneEntirely = after.Package is null && after.Listed == false;
-        }
-        else
-        {
-            var back = await inspector.ReadPackageAsync(packageId, UserId, ct).ConfigureAwait(false);
-            observed = back.Status == ObservationStatus.Observed ? back.State : null;
-            var listed = await inspector.ReadInstalledSetAsync(UserId, ct, includeRemoved: true).ConfigureAwait(false);
-            goneEntirely = observed is null && listed is not null && !listed.Contains(packageId);
-        }
-        var final = goneEntirely ? RemoveRow(view, packageId)
-            : observed is not null ? UpdateRow(view, new PackageRow(packageId, ObservationStatus.Observed, observed, null) { Uid = row.Uid })
-            : fresh;
-        bool? reached = kind switch
-        {
-            ChangeKind.Remove => goneEntirely || observed is { Installed: false } ? true : observed is { Installed: true } ? false : null,
-            ChangeKind.PutBack => observed is { Installed: true } ? true : observed is { Installed: false } ? false : null,
-            _ => observed is null ? null : observed.EnabledState == to ? true : observed.EnabledState == from ? false : null,
-        };
-        if (reached == true && sent.Verdict == SendVerdict.Applied)
-        {
-            var msg = kind switch
-            {
-                ChangeKind.Remove => row.State.IsSystem
-                    ? $"Removed: {label}. Doctor Dudu can put it back (fresh) from the Removed filter."
-                    : $"Uninstalled: {label}. Reinstall it from the Play Store if you want it back.",
-                ChangeKind.PutBack => $"Put back: {label} (fresh, without its old data). Confirmed in the same session.",
-                _ => action == DeviceAction.Disable
-                    ? $"Switched off: {label}. Confirmed in the same session."
-                    : exactRestore ? $"Switched back on: {label}, to its recorded state ({EnabledStateText.Describe(to).ToLowerInvariant()}). Confirmed in the same session."
-                    : $"Switched on: {label}, to Android's default state. Its earlier state was not recorded on this firmware. Confirmed in the same session.",
-            };
-            _store.RecordChangeOutcome(approval.Nonce, ChangeOutcomeKind.Done, observed?.EnabledState, msg);
+            var msg = action == DeviceAction.Disable
+                ? $"Switched off: {label}. Confirmed in the same session."
+                : plan.Exact ? $"Switched back on: {label}, to its recorded state ({EnabledStateText.Describe(to).ToLowerInvariant()}). Confirmed in the same session."
+                : $"Switched on: {label}, to Android's default state. Its earlier state was not recorded on this firmware. Confirmed in the same session.";
+            _store.RecordChangeOutcome(approval.Nonce, ChangeOutcomeKind.Done, observed!.EnabledState, msg);
             return new(ChangeResultKind.Done, msg, final);
         }
-        if (reached == true)
+        if (sent.Verdict == SendVerdict.Declined)
         {
-            // The connection broke after COMMIT, but a fresh identity-bound read shows the requested state.
-            var seen = $"{label} is now in the requested state (read back after the connection broke; not proof that this command did it).";
-            _store.RecordChangeOutcome(approval.Nonce, ChangeOutcomeKind.Done, observed?.EnabledState, seen);
-            return new(ChangeResultKind.Done, seen, final);
+            _store.RecordChangeOutcome(approval.Nonce, ChangeOutcomeKind.NotMade, observed?.EnabledState, $"Not changed: {sent.Detail}; read back unchanged in the same session.");
+            return new(ChangeResultKind.NotMade, $"Android refused the change ({sent.Detail}); the app is unchanged. Nothing else was sent.", final);
         }
-        if (reached == false && sent.Verdict == SendVerdict.Applied)
-        {
-            _store.RecordChangeOutcome(approval.Nonce, ChangeOutcomeKind.NotMade, observed?.EnabledState, $"Not changed: Android reported success but the app read back unchanged ({sent.Detail}).");
-            return new(ChangeResultKind.NotMade, "Android answered, but the app is unchanged. Nothing else was sent.", final);
-        }
-        // Uncertain: even an unchanged read-back can be overtaken by a late completion, so it stays UNKNOWN (DD-089).
-        var unknown = $"UNKNOWN: Doctor Dudu could not confirm whether {label} changed ({sent.Detail}). It will not retry. It stays UNKNOWN until a later scan, at least two minutes on, on the same firmware, shows the app's state.";
+        // Uncertain: no separate read can turn this into a confirmed change, and even an unchanged read can be overtaken
+        // by a late completion, so it stays UNKNOWN until a later complete scan observes it (DD-089, DD-108).
+        var unknown = $"UNKNOWN: Doctor Dudu could not confirm whether {label} changed ({sent.Detail}). It will not retry. It stays UNKNOWN until a later complete scan, at least two minutes on, on the same firmware, shows the app's state.";
         _store.RecordChangeOutcome(approval.Nonce, ChangeOutcomeKind.Unknown, observed?.EnabledState, unknown);
-        return new(ChangeResultKind.Unknown, unknown, final);
-    }
-
-    /// <summary>Background restriction (held back by default): exact mode read-back, never "anything but ignore" (DD-090).</summary>
-    private async Task<ChangeResult> FinishBackgroundAsync(DeviceView view, DeviceView fresh, DeviceInspector inspector, ChangeApproval approval,
-        string packageId, string label, EnabledState from, EnabledState to, SendResult sent, CancellationToken ct)
-    {
-        var after = BackgroundModeText.Parse(await inspector.ReadBackgroundModeAsync(packageId, UserId, ct).ConfigureAwait(false));
-        var target = (BackgroundMode)(int)to;
-        // "No operations." reads as default; asking for allow and seeing default is not the asked-for state.
-        bool? reached = after is null ? null : after == target;
-        var blockedNow = after is null ? (bool?)null : after == BackgroundMode.Ignore;
-        var set = view.Snapshot.BackgroundBlocked?.Value is { } old ? new HashSet<string>(old, StringComparer.Ordinal) : null;
-        if (set is not null && blockedNow is { } b) { if (b) set.Add(packageId); else set.Remove(packageId); }
-        var final = Build(fresh.Device, fresh.Snapshot with
-        {
-            BackgroundBlocked = set is null ? fresh.Snapshot.BackgroundBlocked : Observation<IReadOnlySet<string>>.Of("background-blocked", set, "cmd appops", _clock.GetUtcNow()),
-        });
-        if (reached == true && sent.Verdict == SendVerdict.Applied)
-        {
-            var msg = target == BackgroundMode.Ignore
-                ? $"Background activity restricted: {label}. How strictly Android applies this depends on the box. Confirmed by reading it back."
-                : $"Background activity allowed again: {label} ({BackgroundModeText.Word(target)}). Confirmed by reading it back.";
-            _store.RecordChangeOutcome(approval.Nonce, ChangeOutcomeKind.Done, (EnabledState)(int)after!.Value, msg);
-            return new(ChangeResultKind.Done, msg, final);
-        }
-        var unknown = $"UNKNOWN: Doctor Dudu could not confirm whether {label}'s background setting changed ({sent.Detail}). It will not retry.";
-        _store.RecordChangeOutcome(approval.Nonce, ChangeOutcomeKind.Unknown, after is null ? null : (EnabledState)(int)after.Value, unknown);
         return new(ChangeResultKind.Unknown, unknown, final);
     }
 
@@ -415,7 +404,7 @@ public sealed partial class Workspace
         if (TargetFor(view.Device) != ChangeTarget.Live) return "Doctor Dudu cannot confirm which box this is, so it will not send anything to it.";
         if (!Permissions.Allows(view.Device.DeviceId)) return "This box is read-only. Allow changes on it from the Devices page first.";
         // Box-wide maintenance is held back until it is qualified on a test box (DD-070). Per-app Clear cache on the TV stays available.
-        if (!Permissions.For(view.Device.DeviceId, view.Device.Firmware.BuildFingerprint, "-").Features.HasFlag(QualifiedFeatures.FreeCaches))
+        if (!ChangePermissions.BoxWideQualified(QualifiedFeatures.FreeCaches))
             return "Not qualified on this box and firmware: freeing every app's cache at once stays off. Use Open on TV for one app and choose Clear cache there.";
         var inspector = new DeviceInspector(source.Reader, _clock);
         var fingerprint = await inspector.ReadFingerprintAsync(ct).ConfigureAwait(false);

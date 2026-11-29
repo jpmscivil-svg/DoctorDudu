@@ -116,7 +116,7 @@ public sealed class AdbHostClient
 
     /// <summary>Runs one guarded change with a host decision mid-stream (see <see cref="AdbSession.RunWithReplyAsync"/>).</summary>
     public async Task<ShellResult> ShellWithReplyAsync(long transportId, ShellCommand command, ShellLimits limits, string readyMarker,
-        Func<byte[], string> decide, CancellationToken ct)
+        Func<byte[], byte[], string> decide, CancellationToken ct, bool endLine = true, Action? answered = null)
     {
         var stream = await _open(ct).ConfigureAwait(false);
         await using var session = new AdbSession(stream);
@@ -133,7 +133,7 @@ public sealed class AdbHostClient
         }
         if (status is SmartSocketStatus.Fail f)
             return new ShellResult(ShellOutcome.ProtocolError, [], [], null, "Device not available: " + f.Reason);
-        return await session.RunWithReplyAsync(command, limits, readyMarker, decide, ct).ConfigureAwait(false);
+        return await session.RunWithReplyAsync(command, limits, readyMarker, decide, ct, endLine, answered).ConfigureAwait(false);
     }
 
     private async Task<string> HostQueryAsync(string service, CancellationToken ct)

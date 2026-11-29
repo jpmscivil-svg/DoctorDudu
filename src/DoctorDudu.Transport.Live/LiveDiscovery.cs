@@ -18,7 +18,9 @@ public sealed record LiveDeviceSource(Guid DeviceId, string Alias, IReadExecutor
     internal string? SaltHex { get; init; }
     internal string? DeviceDigestHex { get; init; }
     /// <summary>The boot id of this session (null until the first read; "" if the box hides it, which keeps it read-only).</summary>
-    internal string? BootId => (Reader as LiveReadExecutor)?.SessionBootId;
+    public string? BootId => (Reader as LiveReadExecutor)?.SessionBootId;
+    /// <summary>False once any read came from a different box or a different boot (sticky, DD-109).</summary>
+    public bool SessionValid => Reader is not LiveReadExecutor { SessionEnded: true };
 }
 
 /// <summary>

@@ -35,10 +35,22 @@ public static class WriteTests
             rig.Ws = new Workspace(found.Sources, rig.Dir.File("live.db"), rig.Clock, null, sender ?? new ChangeSender());
             if (allow) rig.Ws.Permissions.Set(found.Sources[0].DeviceId, true);
             rig.View = await rig.Ws.ScanAsync(found.Sources[0].DeviceId, CancellationToken.None);
-            // The mechanics are tested with every kind of change qualified on this box and firmware (production default: none).
-            if (allow) rig.Ws.Permissions.Qualify(new Qualification(rig.View.Device.DeviceId, rig.View.Device.Firmware.BuildFingerprint, QualifiedFeatures.All));
-            rig.View = rig.Ws.Refresh(rig.View);
             return rig;
+        }
+
+        /// <summary>A lab qualification record for exactly this app at the version on screen (production default: none).</summary>
+        public void Qualify(string pkg)
+        {
+            var version = View.Apps.Single(a => a.PackageId == pkg).State!.VersionCode!.Value;
+            Ws.Permissions.Qualify(new Qualification(View.Device.DeviceId, View.Device.Firmware.BuildFingerprint, QualifiedFeatures.SwitchOffOn, pkg, version, "test"));
+            View = Ws.Refresh(View);
+        }
+
+        /// <summary>The owner's Yes to the plan on screen: issued, then confirmed.</summary>
+        public ChangeApproval? Approve(string pkg, DeviceAction action)
+        {
+            var (approval, _) = Ws.RequestApproval(View, pkg, action);
+            return approval is not null && Ws.Confirm(approval) ? approval : null;
         }
 
         public EnabledState DeviceState(string pkg) => Server.Transport(TransportId).Device.Packages.Single(p => p.PackageId == pkg).State;
@@ -46,10 +58,10 @@ public static class WriteTests
         /// <summary>The owner's path: qualify this app here (a G4c record), mint the one-shot approval, apply it.</summary>
         public async Task<ChangeResult> Do(string pkg, DeviceAction action)
         {
-            Ws.Permissions.Qualify(new Qualification(View.Device.DeviceId, View.Device.Firmware.BuildFingerprint, QualifiedFeatures.All, pkg));
-            View = Ws.Refresh(View);
+            if (View.Apps.FirstOrDefault(a => a.PackageId == pkg)?.State?.VersionCode is not null) Qualify(pkg);
             var (approval, why) = Ws.RequestApproval(View, pkg, action);
             if (approval is null) return new ChangeResult(ChangeResultKind.Blocked, why, View);
+            if (!Ws.Confirm(approval)) return new ChangeResult(ChangeResultKind.Blocked, "not confirmed", View);
             var r = await Ws.ApplyChangeAsync(View, approval, CancellationToken.None);
             View = r.View;
             return r;
@@ -64,47 +76,62 @@ public static class WriteTests
     private const string Fp = "doctordudu/ddbox/ddbox:9/PI.DEMO.A/0001:user/release-keys";
     private const string BootId = "5b1f0c2e-0d4a-4c9e-9f00-0123456789ab";
 
-    [Test("G3")]
+    [Test("DD-103")]
     public static void Guarded_command_is_one_exact_template_and_rejects_injection()
     {
         var fp = "doctordudu/ddbox/ddbox:9/PI.DEMO.A/0001:user/release-keys";
         const string Boot = "5b1f0c2e-0d4a-4c9e-9f00-0123456789ab";
         var nonce = Hex("n")[..32];
-        var cmd = GuardedCommand.Build(Hex("s"), Hex("d"), fp, Boot, ChangeVerb.SwitchOff, "com.demo.oem.analytics", nonce);
+        var tag = Hex("t")[..16];
+        var cmd = GuardedCommand.Build(Hex("s"), Hex("d"), fp, Boot, ChangeVerb.SwitchOff, "com.demo.oem.analytics", nonce, tag);
         Check.True(GuardedCommand.Matches(cmd.Text), "matches its own pattern");
-        Check.Contains($"[ \"$(cat /proc/sys/kernel/random/boot_id)\" = \"{Boot}\" ]; then echo DD_STATE; dumpsys package com.demo.oem.analytics; echo DD_READY; read -r c; " +
-                       $"if [ \"$c\" = \"COMMIT {nonce}\" ]; then pm disable-user --user 0 com.demo.oem.analytics; echo DD_POST $?; echo DD_AFTER; dumpsys package com.demo.oem.analytics; " +
-                       "echo DD_LISTED; pm list packages --user 0 -u | grep -cxF package:com.demo.oem.analytics; else echo DD_ABORTED; exit 5; fi; else echo DD_GUARD_MISMATCH; exit 3; fi", cmd.Text);
+        // The box re-checks identity, firmware, boot and the app's key AFTER the host's COMMIT, then changes one thing (DD-103).
+        Check.Contains($"if read -r -t 30 c && [ \"$c\" = \"COMMIT {nonce}\" ]; then if g && [ -n \"$k0\" ] && [ \"$(k)\" = \"$k0\" ]; then echo DD_GO_{tag}; " +
+                       $"pm disable-user --user 0 com.demo.oem.analytics; echo DD_POST_{tag} $?;", cmd.Text);
+        Check.Contains($"l=$(pm list packages --user 0); echo DD_LISTED_{tag} $? ", cmd.Text);
+        Check.Contains($"else echo DD_STALE_{tag}; exit 6; fi; else echo DD_ABORTED_{tag}; exit 5; fi; else echo DD_GUARD_MISMATCH_{tag}; exit 3; fi", cmd.Text);
+        Check.True(cmd.Text.Length < 4000, "fits a v1 adb service request: " + cmd.Text.Length);
         Check.False(ShellCommand.IsAcceptable(cmd.Text), "not acceptable as a read");
         Check.False(DoctorDudu.Android.Read.ReadRegistry.TryRecogniseText(cmd.Text, out _), "not a registered read");
 
-        Check.Throws<ArgumentException>(() => GuardedCommand.Build(Hex("s"), Hex("d"), fp, Boot, ChangeVerb.SwitchOff, "com.demo.a;reboot", nonce), "package injection");
-        Check.Throws<ArgumentException>(() => GuardedCommand.Build(Hex("s"), Hex("d"), fp + "\" ; reboot ; \"", Boot, ChangeVerb.SwitchOff, "com.demo.a", nonce), "fingerprint injection");
-        Check.Throws<ArgumentException>(() => GuardedCommand.Build(Hex("s").ToUpperInvariant(), Hex("d"), fp, Boot, ChangeVerb.SwitchOff, "com.demo.a", nonce), "salt");
-        Check.Throws<ArgumentException>(() => GuardedCommand.Build(Hex("s"), "$(id)", fp, Boot, ChangeVerb.SwitchOff, "com.demo.a", nonce), "digest");
-        Check.Throws<ArgumentException>(() => GuardedCommand.Build(Hex("s"), Hex("d"), fp, "$(reboot)", ChangeVerb.SwitchOff, "com.demo.a", nonce), "boot id");
-        Check.Throws<ArgumentException>(() => GuardedCommand.Build(Hex("s"), Hex("d"), fp, Boot, ChangeVerb.SwitchOff, "com.demo.a", "x\"; reboot"), "nonce");
+        Check.Throws<ArgumentException>(() => GuardedCommand.Build(Hex("s"), Hex("d"), fp, Boot, ChangeVerb.SwitchOff, "com.demo.a;reboot", nonce, tag), "package injection");
+        Check.Throws<ArgumentException>(() => GuardedCommand.Build(Hex("s"), Hex("d"), fp + "\" ; reboot ; \"", Boot, ChangeVerb.SwitchOff, "com.demo.a", nonce, tag), "fingerprint injection");
+        Check.Throws<ArgumentException>(() => GuardedCommand.Build(Hex("s").ToUpperInvariant(), Hex("d"), fp, Boot, ChangeVerb.SwitchOff, "com.demo.a", nonce, tag), "salt");
+        Check.Throws<ArgumentException>(() => GuardedCommand.Build(Hex("s"), "$(id)", fp, Boot, ChangeVerb.SwitchOff, "com.demo.a", nonce, tag), "digest");
+        Check.Throws<ArgumentException>(() => GuardedCommand.Build(Hex("s"), Hex("d"), fp, "$(reboot)", ChangeVerb.SwitchOff, "com.demo.a", nonce, tag), "boot id");
+        Check.Throws<ArgumentException>(() => GuardedCommand.Build(Hex("s"), Hex("d"), fp, Boot, ChangeVerb.SwitchOff, "com.demo.a", "x\"; reboot", tag), "nonce");
+        Check.Throws<ArgumentException>(() => GuardedCommand.Build(Hex("s"), Hex("d"), fp, Boot, ChangeVerb.SwitchOff, "com.demo.a", nonce, "DD_GO"), "tag");
+        // Only enabled-state changes run through the template in this version (GPT 23).
+        foreach (var held in new[] { ChangeVerb.Remove, ChangeVerb.PutBack, ChangeVerb.BlockBackground, ChangeVerb.BackgroundAllow, ChangeVerb.BackgroundDefault })
+            Check.Throws<ArgumentException>(() => GuardedCommand.Build(Hex("s"), Hex("d"), fp, Boot, held, "com.demo.a", nonce, tag), held.ToString());
 
         foreach (var bad in new[]
         {
             cmd.Text + "; reboot",
             cmd.Text.Replace("disable-user", "disable", StringComparison.Ordinal),
-            cmd.Text.Replace("disable-user --user 0", "uninstall -k --user 0", StringComparison.Ordinal),
-            cmd.Text.Replace("pm disable-user --user 0", "pm uninstall", StringComparison.Ordinal),
-            cmd.Text.Replace("disable-user --user 0", "uninstall --user all", StringComparison.Ordinal),
-            cmd.Text.Replace("pm disable-user", "pm install", StringComparison.Ordinal),
-            cmd.Text.Replace("disable-user", "clear", StringComparison.Ordinal),
+            cmd.Text.Replace("pm disable-user --user 0", "pm uninstall --user 0", StringComparison.Ordinal),
+            cmd.Text.Replace("pm disable-user --user 0", "pm uninstall -k --user 0", StringComparison.Ordinal),
+            cmd.Text.Replace("disable-user --user 0", "disable-user --user all", StringComparison.Ordinal),
             cmd.Text.Replace("disable-user --user 0", "disable-user --user 10", StringComparison.Ordinal),
-            cmd.Text.Replace("else echo DD_GUARD_MISMATCH; exit 3;", "else", StringComparison.Ordinal),
+            cmd.Text.Replace("pm disable-user --user 0 com.demo.oem.analytics", "cmd appops set --user 0 com.demo.oem.analytics RUN_ANY_IN_BACKGROUND ignore", StringComparison.Ordinal),
             cmd.Text.Replace("\" ] && [", "\" ] || [", StringComparison.Ordinal),
-            // The host decision must stay mandatory and exact (DD-081/082).
-            cmd.Text.Replace("read -r c; ", "", StringComparison.Ordinal),
+            // The bounded, complete-line host decision stays mandatory and exact (DD-104).
+            cmd.Text.Replace("read -r -t 30 c", "read -r c", StringComparison.Ordinal),
+            cmd.Text.Replace("read -r -t 30 c && ", "read -r -t 30 c; ", StringComparison.Ordinal),
+            cmd.Text.Replace("-t 30", "-t 3000", StringComparison.Ordinal),
             cmd.Text.Replace($"\"COMMIT {nonce}\"", "\"COMMIT\"", StringComparison.Ordinal),
-            cmd.Text.Replace($"[ \"$c\" = \"COMMIT {nonce}\" ]", "true", StringComparison.Ordinal),
-            cmd.Text.Replace("dumpsys package com.demo.oem.analytics; echo DD_READY", "dumpsys package com.demo.other; echo DD_READY", StringComparison.Ordinal),
-            cmd.Text.Replace("else echo DD_ABORTED; exit 5; ", "", StringComparison.Ordinal),
-            cmd.Text.Replace("; echo DD_POST $?", "", StringComparison.Ordinal),
-            cmd.Text.Replace($" && [ \"$(cat /proc/sys/kernel/random/boot_id)\" = \"{Boot}\" ]", "", StringComparison.Ordinal),
+            // The re-check after COMMIT (DD-103) cannot be dropped or weakened.
+            cmd.Text.Replace("if g && [ -n \"$k0\" ] && [ \"$(k)\" = \"$k0\" ]; then", "if true; then", StringComparison.Ordinal),
+            cmd.Text.Replace(" && [ \"$(k)\" = \"$k0\" ]", "", StringComparison.Ordinal),
+            cmd.Text.Replace("then if g && ", "then if ", StringComparison.Ordinal),
+            cmd.Text.Replace("lastUpdateTime)=", "lastUpdateTime|stopped)=", StringComparison.Ordinal),
+            cmd.Text.Replace("echo DD_A11Y_" + tag + "; settings get --user 0 secure enabled_accessibility_services; ", "", StringComparison.Ordinal),
+            // Frames keep one tag.
+            cmd.Text.Replace("echo DD_GO_" + tag, "echo DD_GO_" + Hex("other")[..16], StringComparison.Ordinal),
+            cmd.Text.Replace("dumpsys package com.demo.oem.analytics; echo DD_STATE_END", "dumpsys package com.demo.other; echo DD_STATE_END", StringComparison.Ordinal),
+            cmd.Text.Replace("else echo DD_ABORTED_" + tag + "; exit 5; ", "", StringComparison.Ordinal),
+            cmd.Text.Replace("; echo DD_POST_" + tag + " $?", "", StringComparison.Ordinal),
+            cmd.Text.Replace(" && [ \"$(cat /proc/sys/kernel/random/boot_id)\" = \"" + Boot + "\" ]", "", StringComparison.Ordinal),
         })
             Check.False(GuardedCommand.Matches(bad), "matched: " + bad);
     }
@@ -172,7 +199,7 @@ public static class WriteTests
         Check.Equal(1, rig.Server.ChangeCommands.Count, "sent once, refused on the box, not retried");
     }
 
-    [Test("DD-063")]
+    [Test("DD-109")]
     public static async Task A_different_box_before_the_fresh_reads_gets_nothing_sent()
     {
         using var rig = await Rig.StartAsync();
@@ -180,8 +207,13 @@ public static class WriteTests
         var r = await rig.Do("com.demo.oem.analytics", DeviceAction.Disable);
         Check.Equal(ChangeResultKind.Blocked, r.Kind, r.Message);
         Check.Equal(0, rig.Server.ChangeCommands.Count, "every read proves its box, so the change was never built");
+        // The session is over for good, even if the right box answers again (A -> B -> A).
+        rig.Server.ReplaceDeviceBehindTransport(rig.TransportId, DemoFleet.CreateBoxA());
         var scan = await rig.Ws.ScanAsync(rig.View.Device.DeviceId, CancellationToken.None);
-        Check.True(scan.Apps.Count == 0 || scan.Apps.All(a => a.Status != ObservationStatus.Observed), "a scan of the other box shows none of its data as this box's");
+        Check.True(scan.SessionEnded, "the view says the session ended");
+        Check.True(scan.Apps.Count == 0 || scan.Apps.All(a => a.Status != ObservationStatus.Observed), "nothing from the disturbed session is stitched into a scan");
+        Check.True(scan.Apps.SelectMany(a => a.Actions).All(a => !a.Available), "no change offered");
+        Check.Equal(null, rig.Ws.RequestApproval(scan, "com.demo.oem.analytics", DeviceAction.Disable).Approval, "no plan can be issued");
     }
 
     [Test("DD-063")]
@@ -206,9 +238,47 @@ public static class WriteTests
         };
         var r = await rig.Do("com.demo.oem.analytics", DeviceAction.Disable);
         Check.Equal(ChangeResultKind.NotMade, r.Kind, r.Message);
-        Check.Contains("changed on the box", r.Message);
+        Check.Contains("changed just before", r.Message);
         Check.Equal(1, rig.Server.ChangeCommands.Count, "one session; the host saw the drift and did not commit");
         Check.Equal("ABORT", rig.Server.GuardAnswers.Single());
+    }
+
+    private static void Mutate(FakeAdbServer.FakeTransport t, string pkg, Func<SimulatedPackage, SimulatedPackage> f) =>
+        t.Device = t.Device with { Packages = t.Device.Packages.Select(p => p.PackageId == pkg ? f(p) : p).ToList() };
+
+    [Test("DD-103")]
+    public static async Task A_change_after_the_box_showed_its_state_is_caught_by_the_box_after_COMMIT()
+    {
+        const string Pkg = "com.demo.oem.analytics";
+        // Each change happens after the box printed the state the host approved, so the host sends COMMIT;
+        // the box's own re-check after COMMIT sees the difference and changes nothing (exit 6).
+        foreach (var (what, change) in new (string, Action<FakeAdbServer.FakeTransport>)[]
+        {
+            ("state 0 -> 1", t => Mutate(t, Pkg, p => p with { State = EnabledState.Enabled })),
+            ("version update", t => Mutate(t, Pkg, p => p with { VersionCode = p.VersionCode + 1 })),
+            ("became the keyboard", t => t.InputMethod = Pkg + "/.Ime"),
+            ("restart", t => t.Device = t.Device with { BootId = "00000000-0000-4000-8000-000000000001" }),
+        })
+        {
+            using var rig = await Rig.StartAsync();
+            rig.Server.WhileWaitingForCommit = change;
+            var r = await rig.Do(Pkg, DeviceAction.Disable);
+            Check.Equal(ChangeResultKind.NotMade, r.Kind, what + ": " + r.Message);
+            Check.True(rig.Server.GuardAnswers.Single().StartsWith("COMMIT ", StringComparison.Ordinal), what + ": the host committed on what it was shown");
+            Check.True(rig.DeviceState(Pkg) != EnabledState.DisabledUser, what + ": the box did not change it");
+            Check.Contains("before", rig.Ws.Timeline(rig.View.Device.DeviceId).First(e => e.Kind == RecordEventKind.ChangeNotMade).Summary + " before");
+        }
+    }
+
+    [Test("DD-104")]
+    public static async Task A_partial_or_wrong_reply_line_changes_nothing()
+    {
+        const string Pkg = "com.demo.oem.analytics";
+        using var rig = await Rig.StartAsync(new ChangeSender { PartialReply = true });
+        var r = await rig.Do(Pkg, DeviceAction.Disable);
+        Check.Equal(ChangeResultKind.NotMade, r.Kind, r.Message);
+        Check.Contains("stopped waiting", r.Message);
+        Check.Equal(EnabledState.Default, rig.DeviceState(Pkg), "an unterminated COMMIT is not a COMMIT");
     }
 
     private static void SetState(Rig rig, string pkg, EnabledState state) =>
@@ -217,36 +287,88 @@ public static class WriteTests
             Packages = rig.Server.Transport(rig.TransportId).Device.Packages.Select(p => p.PackageId == pkg ? p with { State = state } : p).ToList(),
         });
 
-    [Test("DD-082")]
+    [Test("DD-105")]
     public static async Task Approvals_are_one_shot_bound_to_what_was_seen_and_expire()
     {
         using var rig = await Rig.StartAsync();
         const string Pkg = "com.demo.oem.analytics";
-        rig.Ws.Permissions.Qualify(new Qualification(rig.View.Device.DeviceId, rig.View.Device.Firmware.BuildFingerprint, QualifiedFeatures.All, Pkg));
-        rig.View = rig.Ws.Refresh(rig.View);
+        rig.Qualify(Pkg);
 
+        // An offer the owner has not said Yes to does nothing, even called directly.
+        var (offer, _) = rig.Ws.RequestApproval(rig.View, Pkg, DeviceAction.Disable);
+        Check.Equal(ChangeResultKind.Blocked, (await rig.Ws.ApplyChangeAsync(rig.View, offer!, CancellationToken.None)).Kind, "not confirmed");
         // Used once only, and never after the owner said No.
         var (a, _) = rig.Ws.RequestApproval(rig.View, Pkg, DeviceAction.Disable);
         rig.Ws.Revoke(a!);
+        Check.False(rig.Ws.Confirm(a!), "a revoked plan cannot be confirmed");
         Check.Equal(ChangeResultKind.Blocked, (await rig.Ws.ApplyChangeAsync(rig.View, a!, CancellationToken.None)).Kind, "revoked");
-        var (b, _) = rig.Ws.RequestApproval(rig.View, Pkg, DeviceAction.Disable);
-        var forged = b! with { Nonce = new string('a', 32) };
+        var b = rig.Approve(Pkg, DeviceAction.Disable)!;
+        var forged = b with { Nonce = new string('a', 32) };
         Check.Equal(ChangeResultKind.Blocked, (await rig.Ws.ApplyChangeAsync(rig.View, forged, CancellationToken.None)).Kind, "not issued by the workspace");
-        var altered = b! with { Action = DeviceAction.Remove };
+        var altered = b with { Action = DeviceAction.Remove };
         Check.Equal(ChangeResultKind.Blocked, (await rig.Ws.ApplyChangeAsync(rig.View, altered, CancellationToken.None)).Kind, "altered after issue");
+        var retargeted = b with { Target = EnabledState.Enabled };
+        Check.Equal(ChangeResultKind.Blocked, (await rig.Ws.ApplyChangeAsync(rig.View, retargeted, CancellationToken.None)).Kind, "target altered after issue");
 
         // Expired before the reads.
-        var (c, _) = rig.Ws.RequestApproval(rig.View, Pkg, DeviceAction.Disable);
+        var c = rig.Approve(Pkg, DeviceAction.Disable)!;
         rig.Clock.Now += Workspace.ApprovalLifetime + TimeSpan.FromSeconds(1);
-        Check.Equal(ChangeResultKind.Blocked, (await rig.Ws.ApplyChangeAsync(rig.View, c!, CancellationToken.None)).Kind, "expired");
+        Check.Equal(ChangeResultKind.Blocked, (await rig.Ws.ApplyChangeAsync(rig.View, c, CancellationToken.None)).Kind, "expired");
+        // A scan, a decision or the box's permission changing cancels plans issued before it.
+        var d1 = rig.Approve(Pkg, DeviceAction.Disable)!;
+        rig.View = await rig.Ws.ScanAsync(rig.View.Device.DeviceId, CancellationToken.None);
+        Check.Equal(ChangeResultKind.Blocked, (await rig.Ws.ApplyChangeAsync(rig.View, d1, CancellationToken.None)).Kind, "a scan happened since");
+        var (d2, _) = rig.Ws.RequestApproval(rig.View, Pkg, DeviceAction.Disable);
+        rig.Ws.SetDecision(rig.View.Device.DeviceId, "com.demo.oem.updater", OwnerDecision.Keep);
+        Check.False(rig.Ws.Confirm(d2!), "a decision changed while the question was open");
         Check.Equal(0, rig.Server.ChangeCommands.Count, "nothing sent for any of them");
 
-        // ABA: the app went 0 -> 3 -> 0 while the owner looked; the approval is still for the exact state seen, used once.
-        var (d, _) = rig.Ws.RequestApproval(rig.View, Pkg, DeviceAction.Disable);
-        var ok = await rig.Ws.ApplyChangeAsync(rig.View, d!, CancellationToken.None);
+        // The real one, used once.
+        rig.View = rig.Ws.Refresh(rig.View);
+        var d = rig.Approve(Pkg, DeviceAction.Disable)!;
+        var ok = await rig.Ws.ApplyChangeAsync(rig.View, d, CancellationToken.None);
         Check.Equal(ChangeResultKind.Done, ok.Kind, ok.Message);
-        Check.Equal(ChangeResultKind.Blocked, (await rig.Ws.ApplyChangeAsync(ok.View, d!, CancellationToken.None)).Kind, "a replay of a used approval");
+        Check.Equal(ChangeResultKind.Blocked, (await rig.Ws.ApplyChangeAsync(ok.View, d, CancellationToken.None)).Kind, "a replay of a used approval");
         Check.Equal(1, rig.Server.ChangeCommands.Count);
+    }
+
+    [Test("DD-105")]
+    public static async Task A_plan_confirmed_before_a_restart_or_revoked_mid_session_is_not_committed()
+    {
+        const string Pkg = "com.demo.oem.analytics";
+        // Revoked while the box is showing its state: the host withholds COMMIT.
+        using (var rig = await Rig.StartAsync())
+        {
+            rig.Qualify(Pkg);
+            var a = rig.Approve(Pkg, DeviceAction.Disable)!;
+            rig.Server.WhileWaitingForCommit = _ => rig.Ws.Revoke(a);
+            var r = await rig.Ws.ApplyChangeAsync(rig.View, a, CancellationToken.None);
+            Check.Equal(ChangeResultKind.NotMade, r.Kind, r.Message);
+            Check.Equal("ABORT", rig.Server.GuardAnswers.Single());
+        }
+        // Allow changes switched off while the box is showing its state.
+        using (var rig = await Rig.StartAsync())
+        {
+            rig.Qualify(Pkg);
+            var a = rig.Approve(Pkg, DeviceAction.Disable)!;
+            var hooked = 0;
+            rig.Server.WhileWaitingForCommit = _ => { hooked++; rig.Ws.Permissions.Set(rig.View.Device.DeviceId, false); };
+            var r = await rig.Ws.ApplyChangeAsync(rig.View, a, CancellationToken.None);
+            Check.Equal(1, hooked, "hook ran");
+            Check.Equal(ChangeResultKind.NotMade, r.Kind, r.Message);
+            Check.Equal("ABORT", rig.Server.GuardAnswers.Single());
+        }
+        // Confirmed on boot A, the box restarts (boot B) before the change: the fresh reads end the session.
+        using (var rig = await Rig.StartAsync())
+        {
+            rig.Qualify(Pkg);
+            var a = rig.Approve(Pkg, DeviceAction.Disable)!;
+            rig.Server.ReplaceDeviceBehindTransport(rig.TransportId, rig.Server.Transport(rig.TransportId).Device with { BootId = "00000000-0000-4000-8000-000000000002" });
+            var r = await rig.Ws.ApplyChangeAsync(rig.View, a, CancellationToken.None);
+            Check.Equal(ChangeResultKind.Blocked, r.Kind, r.Message);
+            Check.Equal(0, rig.Server.ChangeCommands.Count, "nothing sent");
+            Check.Equal(EnabledState.Default, rig.DeviceState(Pkg));
+        }
     }
 
     [Test("DD-082")]
@@ -267,21 +389,17 @@ public static class WriteTests
         using (var rig = await Rig.StartAsync())
         {
             const string Pkg = "com.demo.oem.analytics";
-            rig.Ws.Permissions.Qualify(new Qualification(rig.View.Device.DeviceId, rig.View.Device.Firmware.BuildFingerprint, QualifiedFeatures.All, Pkg));
-            rig.View = rig.Ws.Refresh(rig.View);
-            var (a, _) = rig.Ws.RequestApproval(rig.View, Pkg, DeviceAction.Disable);
+            rig.Qualify(Pkg);
+            var a = rig.Approve(Pkg, DeviceAction.Disable)!;
             SetState(rig, Pkg, EnabledState.Enabled);
-            var r = await rig.Ws.ApplyChangeAsync(rig.View, a!, CancellationToken.None);
+            var r = await rig.Ws.ApplyChangeAsync(rig.View, a, CancellationToken.None);
             Check.Equal(ChangeResultKind.Blocked, r.Kind, r.Message);
             Check.Equal(0, rig.Server.ChangeCommands.Count, "0 -> 1 before the fresh read");
         }
         // 0 -> 1 between the fresh read and the box showing its state: the host sees it in the session and sends ABORT.
         using (var rig = await Rig.StartAsync())
         {
-            rig.Server.BeforeGuardedChange = t => t.Device = t.Device with
-            {
-                Packages = t.Device.Packages.Select(p => p.PackageId == "com.demo.oem.analytics" ? p with { State = EnabledState.Enabled } : p).ToList(),
-            };
+            rig.Server.BeforeGuardedChange = t => Mutate(t, "com.demo.oem.analytics", p => p with { State = EnabledState.Enabled });
             var r = await rig.Do("com.demo.oem.analytics", DeviceAction.Disable);
             Check.Equal(ChangeResultKind.NotMade, r.Kind, r.Message);
             Check.Equal("ABORT", rig.Server.GuardAnswers.Single());
@@ -291,27 +409,25 @@ public static class WriteTests
         using (var rig = await Rig.StartAsync())
         {
             Check.Equal(ChangeResultKind.Done, (await rig.Do("com.demo.oem.analytics", DeviceAction.Disable)).Kind);
-            rig.Server.BeforeGuardedChange = t => t.Device = t.Device with
-            {
-                Packages = t.Device.Packages.Select(p => p.PackageId == "com.demo.oem.analytics" ? p with { State = EnabledState.Disabled } : p).ToList(),
-            };
+            rig.Server.BeforeGuardedChange = t => Mutate(t, "com.demo.oem.analytics", p => p with { State = EnabledState.Disabled });
             var r = await rig.Do("com.demo.oem.analytics", DeviceAction.Restore);
             Check.Equal(ChangeResultKind.NotMade, r.Kind, r.Message);
             Check.Equal("ABORT", rig.Server.GuardAnswers[^1]);
         }
     }
 
-    [Test("DD-081")]
-    public static async Task An_app_updated_or_reinstalled_after_approval_is_not_changed()
+    [Test("DD-106")]
+    public static async Task An_app_updated_after_approval_is_not_changed_and_loses_its_qualification()
     {
+        const string Pkg = "com.demo.oem.analytics";
         using var rig = await Rig.StartAsync();
-        rig.Server.BeforeGuardedChange = t => t.Device = t.Device with
-        {
-            Packages = t.Device.Packages.Select(p => p.PackageId == "com.example.demo.streamplayer" ? p with { VersionCode = p.VersionCode + 1 } : p).ToList(),
-        };
-        var r = await rig.Do("com.example.demo.streamplayer", DeviceAction.Remove);
+        rig.Server.BeforeGuardedChange = t => Mutate(t, Pkg, p => p with { VersionCode = p.VersionCode + 1 });
+        var r = await rig.Do(Pkg, DeviceAction.Disable);
         Check.Equal(ChangeResultKind.NotMade, r.Kind, r.Message);
-        Check.True(rig.Server.Transport(rig.TransportId).Device.Packages.Any(p => p.PackageId == "com.example.demo.streamplayer"), "still installed");
+        Check.Equal("ABORT", rig.Server.GuardAnswers.Single(), "the host saw a different version");
+        var rescan = await rig.Ws.ScanAsync(rig.View.Device.DeviceId, CancellationToken.None);
+        Check.False(rescan.Apps.Single(a => a.PackageId == Pkg).Actions.Single(a => a.Action == DeviceAction.Disable).Available,
+            "the qualification was for the old version");
     }
 
     [Test("G3")]
@@ -345,15 +461,24 @@ public static class WriteTests
         Check.False(rig.Ws.Timeline(rig.View.Device.DeviceId).Any(e => e.Kind == RecordEventKind.ChangeRequested), "no intents recorded");
     }
 
-    [Test("G3")]
-    public static async Task Lost_connection_after_the_change_is_confirmed_by_read_back_and_never_resent()
+    [Test("DD-108")]
+    public static async Task Lost_connection_after_the_change_is_unknown_then_only_observed_never_verified()
     {
+        const string Pkg = "com.demo.oem.analytics";
         using var rig = await Rig.StartAsync();
         rig.Server.Fault = FakeFault.DropAfterChange;
-        var r = await rig.Do("com.demo.oem.analytics", DeviceAction.Disable);
+        var r = await rig.Do(Pkg, DeviceAction.Disable);
         rig.Server.Fault = FakeFault.None;
-        Check.Equal(ChangeResultKind.Done, r.Kind, r.Message);
+        Check.Equal(ChangeResultKind.Unknown, r.Kind, "a separate read can never turn a broken session into a verified change: " + r.Message);
         Check.Equal(1, rig.Server.ChangeCommands.Count, "not resent");
+        rig.Later();
+        var later = await rig.Ws.ScanAsync(rig.View.Device.DeviceId, CancellationToken.None);
+        Check.Contains("observed later", rig.Ws.Timeline(later.Device.DeviceId).First(e => e.Kind == RecordEventKind.ChangeObserved).Summary);
+        var app = later.Apps.Single(a => a.PackageId == Pkg);
+        Check.False(app.ExactRestoreKnown, "an observation is never the record an exact switch-back-on relies on");
+        rig.View = later;
+        rig.Qualify(Pkg);
+        Check.False(rig.Ws.RequestApproval(rig.View, Pkg, DeviceAction.Restore).Approval!.ExactRestore, "switching back on uses Android's default and says so");
     }
 
     [Test("G3")]
@@ -380,7 +505,7 @@ public static class WriteTests
         }
     }
 
-    [Test("G3")]
+    [Test("DD-108")]
     public static async Task A_change_interrupted_by_a_crash_is_resolved_on_the_next_scan()
     {
         var sender = new CrashAfterApplying(null!);
@@ -388,11 +513,49 @@ public static class WriteTests
         await Check.ThrowsAsync<InvalidOperationException>(() => rig.Do("com.demo.oem.analytics", DeviceAction.Disable));
         Check.Equal(EnabledState.DisabledUser, rig.DeviceState("com.demo.oem.analytics"), "it did happen");
         var early = await rig.Ws.ScanAsync(rig.View.Device.DeviceId, CancellationToken.None);
-        Check.False(rig.Ws.Timeline(early.Device.DeviceId).Any(e => e.Kind == RecordEventKind.ChangeDone), "not settled right away: a late completion is still possible");
+        Check.False(rig.Ws.Timeline(early.Device.DeviceId).Any(e => e.Kind is RecordEventKind.ChangeDone or RecordEventKind.ChangeObserved), "not settled right away: a late completion is still possible");
         rig.Later();
         var rescan = await rig.Ws.ScanAsync(rig.View.Device.DeviceId, CancellationToken.None);
-        var done = rig.Ws.Timeline(rescan.Device.DeviceId).FirstOrDefault(e => e.Kind == RecordEventKind.ChangeDone);
-        Check.Contains("observed later", done?.Summary ?? "");
+        Check.False(rig.Ws.Timeline(rescan.Device.DeviceId).Any(e => e.Kind == RecordEventKind.ChangeDone), "never recorded as verified");
+        var seen = rig.Ws.Timeline(rescan.Device.DeviceId).FirstOrDefault(e => e.Kind == RecordEventKind.ChangeObserved);
+        Check.Contains("observed later", seen?.Summary ?? "");
+    }
+
+    [Test("DD-108")]
+    public static async Task A_third_state_seen_later_is_a_conflict_and_blocks_further_changes()
+    {
+        const string Pkg = "com.demo.oem.analytics";
+        using var rig = await Rig.StartAsync();
+        rig.Server.Fault = FakeFault.DropBeforeChange;
+        Check.Equal(ChangeResultKind.Unknown, (await rig.Do(Pkg, DeviceAction.Disable)).Kind);
+        rig.Server.Fault = FakeFault.None;
+        SetState(rig, Pkg, EnabledState.Disabled); // neither 0 (before) nor 3 (requested)
+        rig.Later();
+        var a = await rig.Ws.ScanAsync(rig.View.Device.DeviceId, CancellationToken.None);
+        var b = await rig.Ws.ScanAsync(rig.View.Device.DeviceId, CancellationToken.None);
+        Check.Equal(1, rig.Ws.Timeline(b.Device.DeviceId).Count(e => e.Kind == RecordEventKind.ChangeObserved), "recorded once as a conflict");
+        Check.Contains("Left unresolved", rig.Ws.Timeline(b.Device.DeviceId).First(e => e.Kind == RecordEventKind.ChangeObserved).Summary);
+        rig.View = b;
+        rig.Qualify(Pkg);
+        Check.False(b.Apps.Single(x => x.PackageId == Pkg).Actions.Any(x => x.Available), "no further change until the owner resolves it");
+    }
+
+    [Test("DD-108")]
+    public static async Task A_later_read_of_a_reinstalled_or_unversioned_app_settles_nothing()
+    {
+        const string Pkg = "com.demo.oem.analytics";
+        using var rig = await Rig.StartAsync();
+        rig.Server.Fault = FakeFault.DropAfterChange;
+        Check.Equal(ChangeResultKind.Unknown, (await rig.Do(Pkg, DeviceAction.Disable)).Kind);
+        rig.Server.Fault = FakeFault.None;
+        // Reinstalled at a new version (same enabled value): not the app the change was for.
+        rig.Server.ReplaceDeviceBehindTransport(rig.TransportId, rig.Server.Transport(rig.TransportId).Device with
+        {
+            Packages = rig.Server.Transport(rig.TransportId).Device.Packages.Select(p => p.PackageId == Pkg ? p with { VersionCode = p.VersionCode + 7 } : p).ToList(),
+        });
+        rig.Later();
+        var later = await rig.Ws.ScanAsync(rig.View.Device.DeviceId, CancellationToken.None);
+        Check.False(rig.Ws.Timeline(later.Device.DeviceId).Any(e => e.Kind is RecordEventKind.ChangeObserved or RecordEventKind.ChangeDone), "stays UNKNOWN");
     }
 
     [Test("G3")]
@@ -429,9 +592,9 @@ public static class WriteTests
         await vm.ChangeAsync(row, DeviceAction.Disable);
         Check.Equal(0, server.ChangeCommands.Count, "read-only box");
         answers = new Queue<bool>([true, false, true]);
-        // A G4c qualification record for this app on this box and firmware (the production default qualifies nothing).
+        // A G4c qualification record for this app and version on this box and firmware (the production default qualifies nothing).
         var card = vm.Devices.First(d => !d.IsLgTv);
-        ws.Permissions.Qualify(new Qualification(card.DeviceId, row.Item.DeviceBuild, QualifiedFeatures.SwitchOffOn, "com.demo.oem.analytics"));
+        ws.Permissions.Qualify(new Qualification(card.DeviceId, row.Item.DeviceBuild, QualifiedFeatures.SwitchOffOn, "com.demo.oem.analytics", row.Item.State!.VersionCode!.Value, "test"));
         Check.True(vm.SetChangesAllowed(card, true), "allowed after the owner confirms");
         row = apps.Rows.First(r => r.PackageId == "com.demo.oem.analytics");
 
@@ -447,30 +610,44 @@ public static class WriteTests
         Check.Contains("Switched off", vm.StatusText);
     }
 
-    [Test("G3")]
-    public static async Task Remove_then_put_back_a_built_in_app_and_uninstall_your_own_app()
+    [Test("DD-106")]
+    public static async Task Remove_put_back_background_and_cache_stay_held_until_their_own_lab_qualification()
     {
         using var rig = await Rig.StartAsync();
-        var gone = await rig.Do("com.demo.oem.analytics", DeviceAction.Remove);
-        Check.Equal(ChangeResultKind.Done, gone.Kind, gone.Message);
-        Check.False(rig.Server.Transport(rig.TransportId).Device.Packages.Single(p => p.PackageId == "com.demo.oem.analytics").Installed, "removed for the user");
-        Check.True(rig.View.Apps.Single(a => a.PackageId == "com.demo.oem.analytics").State is { Installed: false }, "still listed, as removed");
-        Check.False(rig.View.Apps.Single(a => a.PackageId == "com.demo.oem.analytics").Actions.Single(a => a.Action == DeviceAction.Disable).Available, "no switch off once removed");
+        var id = rig.View.Device.DeviceId;
+        var build = rig.View.Device.Firmware.BuildFingerprint;
+        foreach (var f in new[] { QualifiedFeatures.RemoveBuiltIn, QualifiedFeatures.UninstallOwnApps, QualifiedFeatures.Background, QualifiedFeatures.FreeCaches, QualifiedFeatures.All })
+            Check.Throws<ArgumentException>(() => rig.Ws.Permissions.Qualify(new Qualification(id, build, f, "com.demo.oem.analytics", 1, "lab")), f.ToString());
+        foreach (var (pkg, action) in new[]
+        {
+            ("com.demo.oem.analytics", DeviceAction.Remove),
+            ("com.example.demo.streamplayer", DeviceAction.Remove),
+            ("com.example.demo.streamplayer", DeviceAction.KeepOutOfBackground),
+        })
+            Check.Equal(ChangeResultKind.Blocked, (await rig.Do(pkg, action)).Kind, $"{pkg} {action}");
+        Check.Contains("Not qualified", await rig.Ws.FreeAppCachesAsync(rig.View, CancellationToken.None));
+        Check.Equal(0, rig.Server.ChangeCommands.Count, "nothing sent");
+    }
 
-        var back = await rig.Do("com.demo.oem.analytics", DeviceAction.Restore);
-        Check.Equal(ChangeResultKind.Done, back.Kind, back.Message);
-        Check.True(rig.Server.Transport(rig.TransportId).Device.Packages.Single(p => p.PackageId == "com.demo.oem.analytics").Installed, "put back");
-        Check.Contains("cmd package install-existing --user 0 com.demo.oem.analytics", rig.Server.ChangeCommands[^1]);
-
-        var mine = await rig.Do("com.example.demo.streamplayer", DeviceAction.Remove);
-        Check.Equal(ChangeResultKind.Done, mine.Kind, mine.Message);
-        Check.Contains("Play Store", mine.Message);
-        Check.False(rig.View.Apps.Any(a => a.PackageId == "com.example.demo.streamplayer"), "an uninstalled app of yours is gone from the list");
-        Check.Equal(3, rig.Server.ChangeCommands.Count, "one command each, never repeated");
-        Check.True(rig.Server.ChangeCommands.Take(1).Single().Contains("pm uninstall --user 0 com.demo.oem.analytics", StringComparison.Ordinal), "always for one user");
-
-        var rescan = await rig.Ws.ScanAsync(rig.View.Device.DeviceId, CancellationToken.None);
-        Check.True(rescan.Apps.Single(a => a.PackageId == "com.demo.oem.analytics").State is { Installed: true }, "rescan agrees");
+    [Test("DD-106")]
+    public static async Task Qualifications_are_exact_and_never_borrowed()
+    {
+        using var rig = await Rig.StartAsync();
+        var id = rig.View.Device.DeviceId;
+        var build = rig.View.Device.Firmware.BuildFingerprint;
+        const string Pkg = "com.demo.oem.analytics";
+        var v = rig.View.Apps.Single(a => a.PackageId == Pkg).State!.VersionCode!.Value;
+        bool Offered(DeviceView view, string pkg) => view.Apps.Single(a => a.PackageId == pkg).Actions.Single(a => a.Action == DeviceAction.Disable).Available;
+        // Another app, another version, another firmware, another box: none of them unlock this app.
+        rig.Ws.Permissions.Qualify(new Qualification(id, build, QualifiedFeatures.SwitchOffOn, "com.example.demo.streamplayer", 1, "lab"));
+        rig.Ws.Permissions.Qualify(new Qualification(id, build, QualifiedFeatures.SwitchOffOn, Pkg, v + 1, "lab"));
+        rig.Ws.Permissions.Qualify(new Qualification(id, build + ".2", QualifiedFeatures.SwitchOffOn, Pkg, v, "lab"));
+        rig.Ws.Permissions.Qualify(new Qualification(Guid.NewGuid(), build, QualifiedFeatures.SwitchOffOn, Pkg, v, "lab"));
+        Check.False(Offered(rig.Ws.Refresh(rig.View), Pkg), "nothing borrowed");
+        Check.Throws<ArgumentException>(() => rig.Ws.Permissions.Qualify(new Qualification(id, build, QualifiedFeatures.SwitchOffOn | QualifiedFeatures.Background, Pkg, v, "lab")), "one feature per record");
+        Check.Throws<ArgumentException>(() => rig.Ws.Permissions.Qualify(new Qualification(id, build, QualifiedFeatures.SwitchOffOn, Pkg, v, "")), "evidence required");
+        rig.Ws.Permissions.Qualify(new Qualification(id, build, QualifiedFeatures.SwitchOffOn, Pkg, v, "lab"));
+        Check.True(Offered(rig.Ws.Refresh(rig.View), Pkg), "the exact record");
     }
 
     [Test("G3")]
@@ -549,25 +726,8 @@ public static class WriteTests
     }
 
     [Test("G3")]
-    public static void Background_and_cache_commands_are_exact_templates()
+    public static void Cache_and_app_info_commands_are_exact_templates()
     {
-        var fp = "doctordudu/ddbox/ddbox:9/PI.DEMO.A/0001:user/release-keys";
-        const string Boot = "5b1f0c2e-0d4a-4c9e-9f00-0123456789ab";
-        var nonce = Hex("n")[..32];
-        var block = GuardedCommand.Build(Hex("s"), Hex("d"), fp, Boot, ChangeVerb.BlockBackground, "com.demo.player", nonce);
-        Check.Contains("then cmd appops set --user 0 com.demo.player RUN_ANY_IN_BACKGROUND ignore; echo DD_POST $?;", block.Text);
-        Check.DoesNotContain("force-stop", block.Text, "nothing is stopped (DD-069)");
-        Check.True(GuardedCommand.Matches(GuardedCommand.Build(Hex("s"), Hex("d"), fp, Boot, ChangeVerb.BackgroundDefault, "com.demo.player", nonce).Text));
-        foreach (var bad in new[]
-        {
-            block.Text.Replace("RUN_ANY_IN_BACKGROUND ignore;", "RUN_ANY_IN_BACKGROUND ignore && am force-stop --user 0 com.demo.player;", StringComparison.Ordinal),
-            block.Text.Replace("RUN_ANY_IN_BACKGROUND", "WAKE_LOCK", StringComparison.Ordinal),
-            block.Text.Replace(" ignore;", " deny;", StringComparison.Ordinal),
-            block.Text.Replace("ignore; echo", "ignore && reboot; echo", StringComparison.Ordinal),
-            block.Text.Replace("--user 0 com.demo.player RUN", "--user all com.demo.player RUN", StringComparison.Ordinal),
-        })
-            Check.False(GuardedCommand.Matches(bad), bad);
-
         var caches = ScreenCommand.FreeAppCaches(Hex("s"), Hex("d"), Fp, BootId);
         Check.Contains("then pm trim-caches 1000G; else", caches.Text);
         Check.False(ScreenCommand.MatchesFreeCaches(caches.Text.Replace("trim-caches 1000G", "clear com.demo.player", StringComparison.Ordinal)));
@@ -579,31 +739,14 @@ public static class WriteTests
         Check.Throws<ArgumentException>(() => ScreenCommand.Build(Hex("s"), Hex("d"), Fp, BootId, DeviceScreen.SystemUpdate, 0, "com.demo.player"));
     }
 
-    [Test("G3")]
-    public static async Task Keep_out_of_background_is_confirmed_by_read_back_and_undone_to_the_exact_previous_mode()
+    [Test("DD-108")]
+    public static async Task Keep_out_of_background_stays_held_back()
     {
         using var rig = await Rig.StartAsync();
         const string pkg = "com.example.demo.streamplayer";
         var app = rig.View.Apps.Single(a => a.PackageId == pkg);
-        Check.True(app.BackgroundBlocked == false, "read at scan");
-        Check.True(app.Actions.Single(a => a.Action == DeviceAction.KeepOutOfBackground).Available, app.Actions.Single(a => a.Action == DeviceAction.KeepOutOfBackground).Reason);
-
-        var r = await rig.Do(pkg, DeviceAction.KeepOutOfBackground);
-        Check.Equal(ChangeResultKind.Done, r.Kind, r.Message);
-        Check.True(rig.Server.Transport(rig.TransportId).Device.BackgroundBlocked.Contains(pkg), "on the box");
-        Check.True(rig.View.Apps.Single(a => a.PackageId == pkg).BackgroundBlocked == true, "shown at once");
-        Check.DoesNotContain("force-stop", rig.Server.ChangeCommands[^1], "only the setting changes (DD-069)");
-
-        var again = await rig.Ws.ScanAsync(rig.View.Device.DeviceId, CancellationToken.None);
-        Check.True(again.Apps.Single(a => a.PackageId == pkg).BackgroundBlocked == true, "a fresh scan agrees");
-        Check.Equal(ChangeResultKind.Blocked, (await rig.Do(pkg, DeviceAction.KeepOutOfBackground)).Kind, "not twice");
-
-        r = await rig.Do(pkg, DeviceAction.AllowBackground);
-        Check.Equal(ChangeResultKind.Done, r.Kind, r.Message);
-        Check.Contains("RUN_ANY_IN_BACKGROUND default", rig.Server.ChangeCommands[^1], "back to the mode it had before");
-        Check.False(rig.Server.Transport(rig.TransportId).Device.BackgroundBlocked.Contains(pkg));
-        var kinds = rig.Ws.Timeline(rig.View.Device.DeviceId).Select(e => e.Summary).ToList();
-        Check.True(kinds.Count(k => k.StartsWith("Requested: restrict background activity", StringComparison.Ordinal)) == 1, "intent on the record");
+        Check.True(app.BackgroundBlocked == false, "still read at scan");
+        Check.False(app.Actions.Single(a => a.Action == DeviceAction.KeepOutOfBackground).Available, "not offered until app-op mode and inverse are in the guarded session");
     }
 
     [Test("G3")]
@@ -615,16 +758,13 @@ public static class WriteTests
     }
 
     [Test("G3")]
-    public static async Task Free_up_app_cache_measures_free_space_and_is_recorded()
+    public static async Task Opening_an_apps_page_on_the_TV_still_works()
     {
         using var rig = await Rig.StartAsync();
-        var msg = await rig.Ws.FreeAppCachesAsync(rig.View, CancellationToken.None);
-        Check.Contains("Android accepted the request to trim app caches. Free space went up by 100 MB", msg);
-        Check.Equal(1, rig.Server.ChangeCommands.Count);
-        Check.True(rig.Ws.Timeline(rig.View.Device.DeviceId).Any(e => e.Kind == RecordEventKind.Maintenance), "on the record");
-
         var open = await rig.Ws.OpenAppInfoAsync(rig.View, "com.example.demo.streamplayer", CancellationToken.None);
         Check.Contains("Clear cache with the remote", open);
         Check.Contains("-d package:com.example.demo.streamplayer", rig.Server.ScreenCommands[^1]);
+        Check.Equal(0, rig.Server.ChangeCommands.Count);
     }
+
 }

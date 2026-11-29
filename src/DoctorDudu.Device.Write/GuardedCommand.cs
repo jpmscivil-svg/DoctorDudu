@@ -7,25 +7,33 @@ using DoctorDudu.Transport.Adb;
 namespace DoctorDudu.Device.Write;
 
 /// <summary>
-/// The only device-changing command in Doctor Dudu: one fixed shell template, run as a two-step session (DD-081/082).
-/// On the box it (1) recomputes the identity digest and checks the firmware fingerprint and the boot id of this
-/// session; (2) prints the app's full package block and a ready line, then waits for one line on stdin;
-/// (3) only if that line is exactly "COMMIT &lt;approval nonce&gt;" runs ONE change, prints its exit code, and prints
-/// the app's block and its listing again (the read-back, same session). Doctor Dudu sends COMMIT only after
-/// parsing step 2 with the same strict parser as the scans and finding the exact approved state; otherwise it
-/// sends ABORT. End-of-file (Doctor Dudu gone) also changes nothing. Exit 3: identity/firmware/boot mismatch;
-/// exit 5: not committed. The remaining race (another tool changing the app between step 2 and step 3, well
-/// under a second) is documented, not claimed away.
+/// The only device-changing command in Doctor Dudu: one fixed shell template, run as a two-step session
+/// (v0.4 COMMIT protocol; DD-081, DD-103, DD-104, DD-107).
+/// <list type="number">
+/// <item>On the box: check identity, firmware and boot (function <c>g</c>). Print the app's full package block and
+/// the "key" (function <c>k</c>: the app's stable package lines plus the keyboard, accessibility and Home settings),
+/// then a ready line, and wait at most <see cref="WaitSeconds"/> seconds for one complete line on stdin.</item>
+/// <item>On the host: parse what was printed with the strict scan parser; COMMIT only for the exact approved state,
+/// a still-valid confirmation and no protected role.</item>
+/// <item>On the box, only for exactly "COMMIT &lt;nonce&gt;": check identity, firmware and boot again and re-read the
+/// key; only if it is byte-for-byte unchanged run ONE change, then read the app back and list the user's packages
+/// with the exit code of each step. Otherwise print STALE and exit 6 (nothing changed).</item>
+/// </list>
+/// Every frame line carries a random per-session tag, so nothing the app or Android prints can imitate one.
+/// End of input, a partial line, a wrong line or the wait running out all end in ABORTED (exit 5) with nothing changed.
+/// What remains is the short gap between the box's last re-check and the change itself, which the public shell
+/// cannot close; it is documented, not claimed away.
+/// Only enabled-state changes run through this template in this version: removal, put-back and background changes
+/// need their own lab qualification first (GPT review 23).
 /// </summary>
 public static partial class GuardedCommand
 {
     public const string RefusedMarker = "DD_GUARD_MISMATCH";
-    public const string StateMarker = "DD_STATE";
-    public const string ReadyMarker = "DD_READY";
-    public const string AbortedMarker = "DD_ABORTED";
-    public const string DoneMarker = "DD_POST";
-    public const string AfterMarker = "DD_AFTER";
-    public const string ListedMarker = "DD_LISTED";
+
+    /// <summary>How long the box waits for the host's decision before giving up on its own (DD-104).</summary>
+    public const int WaitSeconds = 30;
+
+    public static string Frame(string name, string tag) => "DD_" + name + "_" + tag;
 
     public static string VerbText(ChangeVerb verb) => verb switch
     {
@@ -40,51 +48,62 @@ public static partial class GuardedCommand
         _ => throw new ArgumentOutOfRangeException(nameof(verb)),
     };
 
-    /// <summary>The one command line for each verb. Always for one user (never all users), never with -k or other options. Nothing is stopped or killed (DD-069).</summary>
-    private static string Action(ChangeVerb verb, string u, string packageId) => verb switch
-    {
-        ChangeVerb.PutBack => $"cmd package install-existing --user {u} {packageId}",
-        ChangeVerb.BlockBackground => $"cmd appops set --user {u} {packageId} RUN_ANY_IN_BACKGROUND ignore",
-        ChangeVerb.BackgroundDefault => $"cmd appops set --user {u} {packageId} RUN_ANY_IN_BACKGROUND default",
-        ChangeVerb.BackgroundAllow => $"cmd appops set --user {u} {packageId} RUN_ANY_IN_BACKGROUND allow",
-        _ => $"pm {VerbText(verb)} --user {u} {packageId}",
-    };
+    /// <summary>The verbs this template runs. Everything else is refused before anything is built.</summary>
+    public static bool Supports(ChangeVerb verb) => verb is ChangeVerb.SwitchOff or ChangeVerb.SwitchOnEnabled or ChangeVerb.SwitchOnDefault;
 
-    /// <summary>Android 9's exact success reply for each verb (PackageManagerShellCommand: runSetEnabledSetting, runUninstall, runInstallExisting).</summary>
-    public static string ExpectedReply(ChangeVerb verb, string packageId, int userId = 0) => verb switch
+    /// <summary>Android 9's exact success reply for each verb (PackageManagerShellCommand.runSetEnabledSetting).</summary>
+    public static string ExpectedReply(ChangeVerb verb, string packageId) => verb switch
     {
         ChangeVerb.SwitchOff => $"Package {packageId} new state: disabled-user",
         ChangeVerb.SwitchOnEnabled => $"Package {packageId} new state: enabled",
         ChangeVerb.SwitchOnDefault => $"Package {packageId} new state: default",
-        ChangeVerb.Remove => "Success",
-        ChangeVerb.PutBack => $"Package {packageId} installed for user: {userId.ToString(CultureInfo.InvariantCulture)}",
-        ChangeVerb.BlockBackground or ChangeVerb.BackgroundDefault or ChangeVerb.BackgroundAllow => "",
+        _ => throw new ArgumentOutOfRangeException(nameof(verb)),
+    };
+
+    /// <summary>The enabled state each verb leads to.</summary>
+    public static EnabledState TargetOf(ChangeVerb verb) => verb switch
+    {
+        ChangeVerb.SwitchOff => EnabledState.DisabledUser,
+        ChangeVerb.SwitchOnEnabled => EnabledState.Enabled,
+        ChangeVerb.SwitchOnDefault => EnabledState.Default,
         _ => throw new ArgumentOutOfRangeException(nameof(verb)),
     };
 
     public static ShellCommand Build(string saltHex, string deviceDigestHex, string buildFingerprint, string bootId, ChangeVerb verb, string packageId,
-        string nonce, int userId = 0)
+        string nonce, string tag, int userId = 0)
     {
-        if (!Hex64(saltHex) || !Hex64(deviceDigestHex)) throw new ArgumentException("Bad identity values.");
+        if (!Hex(saltHex, 64) || !Hex(deviceDigestHex, 64)) throw new ArgumentException("Bad identity values.");
         if (!Fingerprint().IsMatch(buildFingerprint)) throw new ArgumentException("Unexpected characters in the firmware fingerprint.", nameof(buildFingerprint));
         if (!BootId().IsMatch(bootId)) throw new ArgumentException("Bad boot id.", nameof(bootId));
-        if (nonce is not { Length: 32 } || !nonce.All(c => c is (>= '0' and <= '9') or (>= 'a' and <= 'f'))) throw new ArgumentException("Bad nonce.", nameof(nonce));
+        if (!Hex(nonce, 32)) throw new ArgumentException("Bad nonce.", nameof(nonce));
+        if (!Hex(tag, 16)) throw new ArgumentException("Bad frame tag.", nameof(tag));
+        if (!Supports(verb)) throw new ArgumentException("This kind of change is not available until it has its own lab qualification.", nameof(verb));
         PackageId.Require(packageId);
         if (userId is < 0 or > 1000) throw new ArgumentOutOfRangeException(nameof(userId));
         var u = userId.ToString(CultureInfo.InvariantCulture);
+        var p = packageId;
+        string F(string name) => Frame(name, tag);
         var text =
-            $"d=$(printf %s \"{ShellCommand.IdentityPrefix}|user={u}|salt={saltHex}|id=$(settings get --user {u} secure android_id)\" | sha256sum); " +
-            $"if [ \"${{d%% *}}\" = \"{deviceDigestHex}\" ] && [ \"$(getprop ro.build.fingerprint)\" = \"{buildFingerprint}\" ] && [ \"$(cat /proc/sys/kernel/random/boot_id)\" = \"{bootId}\" ]; " +
-            $"then echo {StateMarker}; dumpsys package {packageId}; echo {ReadyMarker}; read -r c; " +
-            $"if [ \"$c\" = \"COMMIT {nonce}\" ]; then {Action(verb, u, packageId)}; echo {DoneMarker} $?; echo {AfterMarker}; dumpsys package {packageId}; " +
-            $"echo {ListedMarker}; pm list packages --user {u} -u | grep -cxF package:{packageId}; " +
-            $"else echo {AbortedMarker}; exit 5; fi; else echo {RefusedMarker}; exit 3; fi";
+            $"g(){{ d=$(printf %s \"{ShellCommand.IdentityPrefix}|user={u}|salt={saltHex}|id=$(settings get --user {u} secure android_id)\" | sha256sum); " +
+            $"[ \"${{d%% *}}\" = \"{deviceDigestHex}\" ] && [ \"$(getprop ro.build.fingerprint)\" = \"{buildFingerprint}\" ] && [ \"$(cat /proc/sys/kernel/random/boot_id)\" = \"{bootId}\" ]; }}; " +
+            $"k(){{ dumpsys package {p} | grep -E '^ *(versionCode|codePath|pkgFlags|firstInstallTime|lastUpdateTime)=|^ *User {u}: '; " +
+            $"echo {F("IME")}; settings get --user {u} secure default_input_method; " +
+            $"echo {F("A11Y")}; settings get --user {u} secure enabled_accessibility_services; " +
+            $"echo {F("HOME")}; cmd package resolve-activity --brief --user {u} -a android.intent.action.MAIN -c android.intent.category.HOME; }}; " +
+            $"if g; then echo {F("STATE")}; dumpsys package {p}; echo {F("STATE_END")} $?; k0=$(k); echo {F("KEY")}; printf '%s\\n' \"$k0\"; echo {F("READY")}; " +
+            $"if read -r -t {WaitSeconds.ToString(CultureInfo.InvariantCulture)} c && [ \"$c\" = \"COMMIT {nonce}\" ]; then " +
+            $"if g && [ -n \"$k0\" ] && [ \"$(k)\" = \"$k0\" ]; then echo {F("GO")}; pm {VerbText(verb)} --user {u} {p}; echo {F("POST")} $?; " +
+            $"echo {F("AFTER")}; dumpsys package {p}; echo {F("AFTER_END")} $?; " +
+            $"l=$(pm list packages --user {u}); echo {F("LISTED")} $? $(printf '%s\\n' \"$l\" | grep -c .) $(printf '%s\\n' \"$l\" | grep -cxF package:{p}); echo {F("END")}; " +
+            $"else echo {F("STALE")}; exit 6; fi; " +
+            $"else echo {F("ABORTED")}; exit 5; fi; " +
+            $"else echo {RefusedMarker}_{tag}; exit 3; fi";
         return ShellCommand.FromVerifiedTemplate("guarded-change", text, t => Pattern().IsMatch(t));
     }
 
     public static bool Matches(string text) => Pattern().IsMatch(text);
 
-    private static bool Hex64(string s) => s is { Length: 64 } && s.All(c => c is (>= '0' and <= '9') or (>= 'a' and <= 'f'));
+    private static bool Hex(string s, int length) => s is not null && s.Length == length && s.All(c => c is (>= '0' and <= '9') or (>= 'a' and <= 'f'));
 
     [GeneratedRegex(@"\A[A-Za-z0-9._/:-]{1,160}\z", RegexOptions.CultureInvariant)]
     private static partial Regex Fingerprint();
@@ -94,14 +113,22 @@ public static partial class GuardedCommand
 
     private const string Pkg = @"[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z0-9_]+)+";
 
-    [GeneratedRegex(@"\Ad=\$\(printf %s ""DoctorDudu/identity/v2\|user=(?<u>0|[1-9][0-9]{0,3})\|salt=[0-9a-f]{64}\|id=\$\(settings get --user \k<u> secure android_id\)"" \| sha256sum\); " +
-                    @"if \[ ""\$\{d%% \*\}"" = ""[0-9a-f]{64}"" \] && \[ ""\$\(getprop ro\.build\.fingerprint\)"" = ""[A-Za-z0-9._/:-]{1,160}"" \] && \[ ""\$\(cat /proc/sys/kernel/random/boot_id\)"" = ""[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"" \]; " +
-                    @"then echo DD_STATE; dumpsys package (?<p>" + Pkg + @"); echo DD_READY; read -r c; " +
-                    @"if \[ ""\$c"" = ""COMMIT [0-9a-f]{32}"" \]; then " +
-                    @"(?:(?:pm (?:disable-user|enable|default-state|uninstall)|cmd package install-existing) --user \k<u> \k<p>" +
-                    @"|cmd appops set --user \k<u> \k<p> RUN_ANY_IN_BACKGROUND (?:allow|default|ignore)); echo DD_POST \$\?; echo DD_AFTER; dumpsys package \k<p>; " +
-                    @"echo DD_LISTED; pm list packages --user \k<u> -u \| grep -cxF package:\k<p>; " +
-                    @"else echo DD_ABORTED; exit 5; fi; else echo DD_GUARD_MISMATCH; exit 3; fi\z",
+    // The exact template, with every variable part constrained. Back-references keep user, app and tag the same throughout.
+    [GeneratedRegex(
+        @"\Ag\(\)\{ d=\$\(printf %s ""DoctorDudu/identity/v2\|user=(?<u>0|[1-9][0-9]{0,3})\|salt=[0-9a-f]{64}\|id=\$\(settings get --user \k<u> secure android_id\)"" \| sha256sum\); " +
+        @"\[ ""\$\{d%% \*\}"" = ""[0-9a-f]{64}"" \] && \[ ""\$\(getprop ro\.build\.fingerprint\)"" = ""[A-Za-z0-9._/:-]{1,160}"" \] && \[ ""\$\(cat /proc/sys/kernel/random/boot_id\)"" = ""[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"" \]; \}; " +
+        @"k\(\)\{ dumpsys package (?<p>" + Pkg + @") \| grep -E '\^ \*\(versionCode\|codePath\|pkgFlags\|firstInstallTime\|lastUpdateTime\)=\|\^ \*User \k<u>: '; " +
+        @"echo DD_IME_(?<t>[0-9a-f]{16}); settings get --user \k<u> secure default_input_method; " +
+        @"echo DD_A11Y_\k<t>; settings get --user \k<u> secure enabled_accessibility_services; " +
+        @"echo DD_HOME_\k<t>; cmd package resolve-activity --brief --user \k<u> -a android\.intent\.action\.MAIN -c android\.intent\.category\.HOME; \}; " +
+        @"if g; then echo DD_STATE_\k<t>; dumpsys package \k<p>; echo DD_STATE_END_\k<t> \$\?; k0=\$\(k\); echo DD_KEY_\k<t>; printf '%s\\n' ""\$k0""; echo DD_READY_\k<t>; " +
+        @"if read -r -t 30 c && \[ ""\$c"" = ""COMMIT [0-9a-f]{32}"" \]; then " +
+        @"if g && \[ -n ""\$k0"" \] && \[ ""\$\(k\)"" = ""\$k0"" \]; then echo DD_GO_\k<t>; pm (?:disable-user|enable|default-state) --user \k<u> \k<p>; echo DD_POST_\k<t> \$\?; " +
+        @"echo DD_AFTER_\k<t>; dumpsys package \k<p>; echo DD_AFTER_END_\k<t> \$\?; " +
+        @"l=\$\(pm list packages --user \k<u>\); echo DD_LISTED_\k<t> \$\? \$\(printf '%s\\n' ""\$l"" \| grep -c \.\) \$\(printf '%s\\n' ""\$l"" \| grep -cxF package:\k<p>\); echo DD_END_\k<t>; " +
+        @"else echo DD_STALE_\k<t>; exit 6; fi; " +
+        @"else echo DD_ABORTED_\k<t>; exit 5; fi; " +
+        @"else echo DD_GUARD_MISMATCH_\k<t>; exit 3; fi\z",
         RegexOptions.CultureInvariant)]
     private static partial Regex Pattern();
 }

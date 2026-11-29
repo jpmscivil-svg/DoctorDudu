@@ -17,6 +17,8 @@ public enum RecordEventKind
     ChangeUnknown,
     /// <summary>Box-wide maintenance such as freeing app caches.</summary>
     Maintenance,
+    /// <summary>What a later read showed about an unsettled change (observed, not verified).</summary>
+    ChangeObserved,
 }
 
 public enum ChangeOutcomeKind
@@ -27,6 +29,12 @@ public enum ChangeOutcomeKind
     NotMade,
     /// <summary>Could not be confirmed either way. Never retried automatically.</summary>
     Unknown,
+    /// <summary>A later read shows the requested state. Not proof that Doctor Dudu's command caused it, so never an exact-restore record (DD-108).</summary>
+    ObservedTarget,
+    /// <summary>A later read shows the state from before the attempt.</summary>
+    ObservedBefore,
+    /// <summary>A later read shows neither: left unresolved for the owner, never guessed.</summary>
+    Conflict,
 }
 
 /// <summary>What a change was. For Background, from/to hold a <see cref="BackgroundMode"/> value (stored as an integer).</summary>
@@ -331,9 +339,12 @@ public sealed class MedicalRecordStore : IDisposable
             var device = _db.Scalar("SELECT device_id FROM change_intents WHERE nonce = ?;", nonce) as string
                 ?? throw new StorageException("No such change.");
             var existing = _db.Scalar("SELECT outcome FROM change_outcomes WHERE nonce = ?;", nonce) as string;
+            if (outcome == ChangeOutcomeKind.Conflict && (existing == nameof(ChangeOutcomeKind.Conflict) ||
+                _db.Scalar("SELECT COUNT(*) FROM change_reconciliations WHERE nonce = ? AND outcome = 'Conflict';", nonce) is long n && n > 0))
+                return 0; // already recorded once; it stays unresolved
             if (existing is null)
                 _db.Execute("INSERT INTO change_outcomes VALUES (?, ?, ?, ?, ?);", nonce, outcome.ToString(), observed is null ? null : (int)observed, message, Now());
-            else if (existing == nameof(ChangeOutcomeKind.Unknown) && outcome != ChangeOutcomeKind.Unknown)
+            else if (existing is nameof(ChangeOutcomeKind.Unknown) or nameof(ChangeOutcomeKind.Conflict) && outcome != ChangeOutcomeKind.Unknown)
                 // The UNKNOWN stays on the record; what a later read showed is added beside it (DD-068).
                 _db.Execute("INSERT INTO change_reconciliations (nonce, outcome, observed_state, message, recorded_at) VALUES (?, ?, ?, ?, ?);",
                     nonce, outcome.ToString(), observed is null ? null : (int)observed, message, Now());
@@ -343,6 +354,7 @@ public sealed class MedicalRecordStore : IDisposable
             {
                 ChangeOutcomeKind.Done => RecordEventKind.ChangeDone,
                 ChangeOutcomeKind.NotMade => RecordEventKind.ChangeNotMade,
+                ChangeOutcomeKind.ObservedTarget or ChangeOutcomeKind.ObservedBefore or ChangeOutcomeKind.Conflict => RecordEventKind.ChangeObserved,
                 _ => RecordEventKind.ChangeUnknown,
             }, message, nonce);
             return 0;
@@ -357,7 +369,7 @@ public sealed class MedicalRecordStore : IDisposable
         _db.Query("""
                 SELECT i.nonce, i.user_id, i.package_id, i.from_state, i.to_state, i.requested_at, i.action, i.build, i.detail FROM change_intents i
                 LEFT JOIN change_outcomes o ON o.nonce = i.nonce
-                WHERE i.device_id = ? AND (o.nonce IS NULL OR (o.outcome = 'Unknown' AND NOT EXISTS (SELECT 1 FROM change_reconciliations r WHERE r.nonce = i.nonce)))
+                WHERE i.device_id = ? AND (o.nonce IS NULL OR (o.outcome IN ('Unknown', 'Conflict') AND NOT EXISTS (SELECT 1 FROM change_reconciliations r WHERE r.nonce = i.nonce AND r.outcome <> 'Conflict')))
                 ORDER BY i.requested_at;
                 """, deviceId.ToString("D"))
             .Select(r => new PendingChange((string)r[0]!, deviceId, (int)(long)r[1]!, (string)r[2]!, (EnabledState)(long)r[3]!, (EnabledState)(long)r[4]!,

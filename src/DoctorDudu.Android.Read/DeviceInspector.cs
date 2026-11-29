@@ -201,22 +201,16 @@ public sealed class DeviceInspector(IReadExecutor executor, TimeProvider clock)
     /// </summary>
     public async Task<IReadOnlySet<string>?> ReadProtectedRolesAsync(int userId, CancellationToken ct)
     {
-        var roles = new HashSet<string>(StringComparer.Ordinal);
+        var values = new List<string>();
         foreach (var key in ReadRegistry.RoleKeys.Order(StringComparer.Ordinal))
         {
             var o = await Run(new ReadRequest.SecureRole(key, userId), ct).ConfigureAwait(false);
             if (!o.Usable) return null;
-            var value = o.Stdout.Trim();
-            if (value is "null" or "") continue;
-            foreach (var component in value.Split(':', StringSplitOptions.RemoveEmptyEntries))
-                if (component.Split('/')[0] is var pkg && PackageId.IsValid(pkg)) roles.Add(pkg);
+            values.Add(o.Stdout);
         }
         var home = await Run(new ReadRequest.HomeActivity(userId), ct).ConfigureAwait(false);
         if (!home.Usable) return null;
-        var last = home.Stdout.Replace("\r", "", StringComparison.Ordinal).Split('\n', StringSplitOptions.RemoveEmptyEntries).LastOrDefault()?.Trim();
-        if (last is null || !last.Contains('/', StringComparison.Ordinal)) return null;
-        if (last.Split('/')[0] is var homePkg && PackageId.IsValid(homePkg)) roles.Add(homePkg);
-        return roles;
+        return ProtectedRoles.Parse(values, home.Stdout);
     }
 
     /// <summary>Per-app memory now ("dumpsys meminfo"): slow on a TV box, so read when the Memory panel opens.</summary>

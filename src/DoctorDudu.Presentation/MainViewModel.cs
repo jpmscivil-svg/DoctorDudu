@@ -639,6 +639,9 @@ public sealed class MainViewModel : ObservableObject
             StatusText = row.Item.Actions.FirstOrDefault(a => a.Action == action)?.Reason ?? "That change is not offered.";
             return;
         }
+        // The exact plan first (DD-105): the question describes what this plan will do, not what the row showed earlier.
+        var (approval, refusal) = _workspace.RequestApproval(view, row.PackageId, action);
+        if (approval is null) { StatusText = refusal; return; }
         var entry = row.Item.Entry;
         var label = row.DisplayName;
         var system = row.Item.State?.IsSystem ?? true;
@@ -665,20 +668,23 @@ public sealed class MainViewModel : ObservableObject
             _ when row.Item.State is { Installed: false } => new ChangeConfirmation($"Put {label} back?",
                 $"On {_device.Alias}, {label} will be put back. It comes back fresh, without the data it had before.", false),
             // Honest about what "back on" means (DD-088): the recorded state only when it is known on this firmware.
-            _ when row.Item.ExactRestoreKnown => new ChangeConfirmation($"Switch {label} back on?",
+            _ when approval.ExactRestore => new ChangeConfirmation($"Switch {label} back on?",
                 $"On {_device.Alias}, {label} will be switched back on, to the state Doctor Dudu recorded before switching it off on this firmware.\n\n" +
                 "The app's settings are as it left them; anything it was doing when switched off is not restored.", false),
             _ => new ChangeConfirmation($"Switch {label} on (Android's default)?",
                 $"On {_device.Alias}, {label} will be switched on to Android's default state. Doctor Dudu has no confirmed record of its earlier state " +
                 "on this firmware, so this is not a restore of how it was before.", false),
         };
-        // A one-shot approval for exactly what is on screen now (DD-082). Saying No revokes it.
-        var (approval, refusal) = _workspace.RequestApproval(view, row.PackageId, action);
-        if (approval is null) { StatusText = refusal; return; }
+        // Saying No (or closing the question) revokes the plan; Yes confirms exactly this plan, once (DD-082/105).
         if (ConfirmChange is null || !ConfirmChange(question))
         {
             _workspace.Revoke(approval);
             StatusText = "Nothing was changed.";
+            return;
+        }
+        if (!_workspace.Confirm(approval))
+        {
+            StatusText = "Nothing was changed: something changed while the question was open (a scan, a decision, or the box). Try again.";
             return;
         }
 

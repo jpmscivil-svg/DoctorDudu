@@ -130,9 +130,7 @@ public sealed record ChangeContext
     public bool InProtectedRole { get; init; }
     /// <summary>Whether the protected roles were read: null when not checked (buttons), false when they could not be read (deny).</summary>
     public bool? RolesKnown { get; init; }
-    /// <summary>A qualification record names this very app on this box and firmware (the G4c test app).</summary>
-    public bool PackageQualified { get; init; }
-    /// <summary>Kinds of change qualified for this box and firmware (never global, DD-083).</summary>
+    /// <summary>Kinds of change qualified for exactly this app and version on this box and firmware (never global or borrowed, DD-083/106).</summary>
     public QualifiedFeatures Qualified { get; init; } = QualifiedFeatures.None;
 }
 
@@ -170,8 +168,8 @@ public static class ActionGate
         {
             case DeviceAction.Disable or DeviceAction.Restore when state.Installed && !context.Qualified.HasFlag(QualifiedFeatures.SwitchOffOn):
                 return new(action, false, held);
-            case DeviceAction.Disable when state.IsSystem && context.Evidence != EvidenceScope.ExactBuild && !context.PackageQualified:
-                return new(action, false, "Switching off a built-in app needs evidence for this exact firmware, or this app qualified on this box. Same-model evidence can only suggest it.");
+            case DeviceAction.Disable or DeviceAction.Restore when state.VersionCode is null:
+                return new(action, false, "The app's version was not read, so nothing is changed. Rescan first.");
             case DeviceAction.Remove when state.IsSystem && !context.Qualified.HasFlag(QualifiedFeatures.RemoveBuiltIn):
                 return new(action, false, held + " Switch off does the same job without deleting anything.");
             case DeviceAction.Remove when !state.IsSystem && !context.Qualified.HasFlag(QualifiedFeatures.UninstallOwnApps):
