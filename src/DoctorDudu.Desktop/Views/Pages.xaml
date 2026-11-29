@@ -345,8 +345,11 @@
                 <ItemsControl ItemsSource="{Binding List}">
                   <ItemsControl.ItemTemplate>
                     <DataTemplate>
-                      <StackPanel Margin="0,0,0,9">
+                      <Button Style="{StaticResource LinkRow}" Command="{Binding Open}" IsEnabled="{Binding CanOpen}" AutomationProperties.Name="{Binding Label}"
+                              ToolTip="Open in Apps &amp; Services" ToolTipService.ShowOnDisabled="False">
+                      <StackPanel Margin="0,0,0,2">
                         <DockPanel>
+                          <TextBlock DockPanel.Dock="Right" Text="›" Style="{StaticResource Muted}" FontSize="15" Margin="8,-2,0,0" Visibility="{Binding CanOpen, Converter={StaticResource Visible}}" />
                           <TextBlock DockPanel.Dock="Right" Text="{Binding Value}" Style="{StaticResource Body}" FontSize="13" FontWeight="SemiBold" />
                           <TextBlock Text="{Binding Label}" Style="{StaticResource Body}" FontSize="13" TextTrimming="CharacterEllipsis" Margin="0,0,10,0" />
                         </DockPanel>
@@ -355,6 +358,7 @@
                         <TextBlock Text="{Binding Note}" Style="{StaticResource Mono}" Margin="0,3,0,0" TextTrimming="CharacterEllipsis"
                                    Visibility="{Binding HasNote, Converter={StaticResource Visible}}" />
                       </StackPanel>
+                      </Button>
                     </DataTemplate>
                   </ItemsControl.ItemTemplate>
                 </ItemsControl>

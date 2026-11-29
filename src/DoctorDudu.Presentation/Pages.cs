@@ -28,10 +28,11 @@ public sealed class DevicesPageViewModel(MainViewModel main) : PageViewModel
     public MainViewModel Main => main;
 }
 
-public sealed record DetailRow(string Label, string Value, string Note = "", double Percent = -1)
+public sealed record DetailRow(string Label, string Value, string Note = "", double Percent = -1, System.Windows.Input.ICommand? Open = null)
 {
     public bool HasBar => Percent >= 0;
     public bool HasNote => Note.Length > 0;
+    public bool CanOpen => Open is not null;
 }
 
 public sealed record DetailNote(string Text, string Source);
@@ -58,6 +59,8 @@ public sealed class HealthPageViewModel : PageViewModel
     private HealthDetail? _detail;
 
     public override string Title => "Health";
+    /// <summary>Opens an app on the Apps &amp; Services page (set by the main view model).</summary>
+    public Action<string>? OpenApp { get; set; }
     public override string Subtitle => "Facts read from the box, each with its status. Click a card for details. There is no overall health score.";
     public ObservableCollection<HealthCard> Cards { get; } = [];
 
@@ -95,7 +98,11 @@ public sealed class HealthPageViewModel : PageViewModel
                     Summary = $"{Formatting.Kb(m.AvailableKb)} of {Formatting.Kb(m.TotalKb)} is available. Android fills spare memory with recently used apps on purpose, so a low number is normal and not a problem by itself.",
                     Facts = [new("Total memory", Formatting.Kb(m.TotalKb)), new("Available now", Formatting.Kb(m.AvailableKb), "", m.TotalKb == 0 ? -1 : 100.0 * (m.TotalKb - m.AvailableKb) / m.TotalKb)],
                     ListHeading = "USING THE MOST MEMORY RIGHT NOW",
-                    List = s.MemoryByProcess?.Value?.Select(p => new DetailRow(Label(p.Name.Split(':')[0]), Formatting.Kb(p.Kb), p.Name)).ToList() ?? [],
+                    List = s.MemoryByProcess?.Value?.Select(p =>
+                    {
+                        var id = p.Name.Split(':')[0];
+                        return new DetailRow(Label(id), Formatting.Kb(p.Kb), p.Name, -1, OpenApp is not null && labels.ContainsKey(id) ? new RelayCommand(() => OpenApp(id)) : null);
+                    }).ToList() ?? [],
                     Footnote = s.MemoryByProcess?.Value is null ? "Per-app memory could not be read on this box." : "From the box's own memory report (dumpsys meminfo). Figures change from minute to minute.",
                 });
         else
@@ -106,7 +113,7 @@ public sealed class HealthPageViewModel : PageViewModel
         {
             var pct = st.SizeKb == 0 ? 0 : st.UsedKb * 100 / st.SizeKb;
             Add(new("App storage free", Formatting.Kb(st.AvailableKb), $"of {Formatting.Kb(st.SizeKb)} ({pct}% used)", "Observed", pct >= 85 ? Tone.Caution : Tone.Neutral),
-                () => StorageDetail(st, s.StorageBreakdown?.Value, Label));
+                () => StorageDetail(st, s.StorageBreakdown?.Value, Label, v.Apps.ToDictionary(a => a.PackageId, StringComparer.Ordinal), OpenApp));
         }
         else Add(new("App storage free", "-", "", ObservationStatusText.Describe(s.Storage.Status), Tone.Warning), () => new HealthDetail { Title = "Storage", Summary = "Storage could not be read on this scan." });
 
@@ -190,7 +197,8 @@ public sealed class HealthPageViewModel : PageViewModel
         SelectedCard = keep is null ? null : Cards.FirstOrDefault(c => c.Title == keep);
     }
 
-    private static HealthDetail StorageDetail(StorageSnapshot st, StorageBreakdown? b, Func<string, string> label)
+    private static HealthDetail StorageDetail(StorageSnapshot st, StorageBreakdown? b, Func<string, string> label,
+        IReadOnlyDictionary<string, Application.AppItem> apps, Action<string>? open)
     {
         var usedPct = st.SizeKb == 0 ? 0 : 100.0 * st.UsedKb / st.SizeKb;
         var facts = new List<DetailRow> { new("Used", $"{Formatting.Kb(st.UsedKb)} of {Formatting.Kb(st.SizeKb)}", "", usedPct), new("Free", Formatting.Kb(st.AvailableKb)) };
@@ -206,15 +214,28 @@ public sealed class HealthPageViewModel : PageViewModel
             Part("Videos", b.VideosBytes), Part("Photos", b.PhotosBytes), Part("Music and audio", b.AudioBytes), Part("Downloads", b.DownloadsBytes),
             Part("Other", b.OtherBytes),
         ]);
+        // Android's per-app sizes come from a cached snapshot it refreshes in the background. Check each app
+        // against the list just read from the box, so an app that has gone since is not shown as using space.
+        var gone = b.Apps.Where(a => !apps.ContainsKey(a.PackageId)).OrderByDescending(a => a.Total).ToList();
+        DetailRow Row(AppStorage a)
+        {
+            var removed = apps[a.PackageId].State is { Installed: false };
+            var note = removed ? $"removed for you; the built-in copy stays · app {Formatting.Bytes(a.AppBytes)} at the last count"
+                : $"app {Formatting.Bytes(a.AppBytes)} · data {Formatting.Bytes(a.DataBytes)} · cache {Formatting.Bytes(a.CacheBytes)}";
+            var id = a.PackageId;
+            return new DetailRow(label(id), Formatting.Bytes(a.Total), note, 100.0 * a.Total / total, open is null ? null : new RelayCommand(() => open(id)));
+        }
+        var footnote = "Free and used space are read live. The breakdown and per-app sizes are Android's own snapshot, which it refreshes in the background now and then, so they can be a few days old."
+            + (gone.Count == 0 ? "" : $" Not shown because they are no longer on the box: {string.Join(", ", gone.Take(5).Select(a => $"{a.PackageId} ({Formatting.Bytes(a.Total)} at the last count)"))}{(gone.Count > 5 ? $" and {gone.Count - 5} more" : "")}. Their space is already free.")
+            + (open is null ? "" : " Click an app to open it in Apps & Services.");
         return new HealthDetail
         {
             Title = "Storage",
             Summary = $"{Formatting.Kb(st.AvailableKb)} free of {Formatting.Kb(st.SizeKb)}. The biggest apps are listed below; app data and cache are where space usually goes.",
             Facts = facts.Where(f => f.Label is "Used" or "Free" || f.Percent > 0.05).ToList(),
             ListHeading = "BIGGEST APPS (APP + DATA + CACHE)",
-            List = b.Apps.OrderByDescending(a => a.Total).Take(10)
-                .Select(a => new DetailRow(label(a.PackageId), Formatting.Bytes(a.Total), $"app {Formatting.Bytes(a.AppBytes)} · data {Formatting.Bytes(a.DataBytes)} · cache {Formatting.Bytes(a.CacheBytes)}", 100.0 * a.Total / total)).ToList(),
-            Footnote = "Android's own figures. It refreshes them in the background now and then, so they can be a few days old.",
+            List = b.Apps.Where(a => apps.ContainsKey(a.PackageId)).OrderByDescending(a => a.Total).Take(10).Select(Row).ToList(),
+            Footnote = footnote,
         };
     }
 

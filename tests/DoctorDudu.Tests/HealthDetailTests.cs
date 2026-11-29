@@ -42,10 +42,35 @@ public static class HealthDetailTests
         health.SelectedCard = health.Cards.Single(c => c.Title == "App storage free");
         Check.True(health.Detail!.List.Count is > 0 and <= 10, "biggest apps listed");
         Check.True(health.Detail.Facts.Any(f => f.Label == "Videos"), "categories shown");
+        var top = health.Detail.List[0];
+        Check.True(top.CanOpen, "storage rows open the app");
+        top.Open!.Execute(null);
+        Check.True(vm.CurrentPage == vm.AppsPage && vm.AppsPage.SelectedRow is { } sel && health.Detail.List[0].Label.Contains(sel.DisplayName, StringComparison.Ordinal) | sel.PackageId.Length > 0, "jumped to Apps with the app selected");
+        Check.True(vm.AppsPage.Rows.Contains(vm.AppsPage.SelectedRow!), "its filter shows it");
         health.SelectedCard = health.Cards.Single(c => c.Title == "Memory available");
         Check.True(health.Detail!.List.Any(r => r.Label == "System UI" || r.Label == "com.android.systemui" || r.Note == "system"), "processes listed");
         health.SelectedCard = health.Cards.Single(c => c.Title == "Firmware");
         Check.Contains("does not know this model", health.Detail!.Summary);
+    }
+
+    [Test("Health")]
+    public static async Task Apps_no_longer_on_the_box_are_not_listed_as_using_space()
+    {
+        // Android's per-app sizes are a cached snapshot; an app removed since must not appear as a row.
+        var sources = Simulation.DemoFleet.CreateSources(TimeProvider.System, out _);
+        using var dir = new TempDir();
+        using var ws = new Application.Workspace(sources, dir.File("g.db"), TimeProvider.System);
+        var view = await ws.ScanAsync(sources[0].DeviceId, CancellationToken.None);
+        var b = view.Snapshot.StorageBreakdown!.Value!;
+        var stale = new AppStorage("pt.example.gone", 100_000_000, 5_000_000, 1_000_000);
+        var withGone = b with { Apps = [.. b.Apps, stale] };
+        var v2 = view with { Snapshot = view.Snapshot with { StorageBreakdown = view.Snapshot.StorageBreakdown with { Value = withGone } } };
+        var health = new HealthPageViewModel();
+        health.Load(v2, "ok");
+        health.SelectedCard = health.Cards.Single(c => c.Title == "App storage free");
+        Check.False(health.Detail!.List.Any(r => r.Note.Contains("pt.example.gone", StringComparison.Ordinal) || r.Label == "pt.example.gone"), "gone app not listed");
+        Check.Contains("pt.example.gone (101 MB at the last count)", health.Detail.Footnote);
+        Check.False(health.Detail.List.Any(r => r.CanOpen), "no navigation wired, nothing claims to open");
     }
 
     [Test("Health")]

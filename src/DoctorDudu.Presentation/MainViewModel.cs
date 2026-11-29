@@ -46,6 +46,11 @@ public sealed class MainViewModel : ObservableObject
         HealthPage = new HealthPageViewModel();
         AppsPage = new AppsPageViewModel(Decide, row => _ = InvestigateAsync(row), (row, action) => _ = ChangeAsync(row, action));
         AppsPage.InvestigateAllCommand = new RelayCommand(async () => await InvestigateAllAsync());
+        HealthPage.OpenApp = id =>
+        {
+            SelectedSection = Sections.First(x => x.Key == "apps");
+            AppsPage.ShowApp(id);
+        };
         SettingsPage = new SettingsPageViewModel();
         InvestigatePage = new InvestigatePageViewModel(workspace);
         RecordPage = new RecordPageViewModel();

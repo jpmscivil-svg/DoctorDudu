@@ -160,6 +160,20 @@ public sealed class AppsPageViewModel : PageViewModel
         SelectedRow = keepSelection is null ? null : Rows.FirstOrDefault(r => r.PackageId == keepSelection) ?? _all.FirstOrDefault(r => r.PackageId == keepSelection);
     }
 
+    /// <summary>Shows one app: clears the search, switches to a filter that contains it, and selects it.</summary>
+    public bool ShowApp(string packageId)
+    {
+        var row = _all.FirstOrDefault(r => r.PackageId == packageId);
+        if (row is null) return false;
+        _search = "";
+        OnPropertyChanged(nameof(SearchText));
+        if (!Passes(row, _selectedFilter.Filter))
+            SelectedFilter = Filters.First(f => Passes(row, f.Filter));
+        else ApplyFilter();
+        SelectedRow = row;
+        return true;
+    }
+
     private void ApplyFilter()
     {
         Rows.Clear();
