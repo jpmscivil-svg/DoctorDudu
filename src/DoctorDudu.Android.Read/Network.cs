@@ -47,7 +47,8 @@ public static class NetStatsParser
             if (!acc.TryGetValue(uid.Value, out var a)) acc[uid.Value] = a = new long[4];
             a[0] += rb; a[1] += tb;
             if (st >= dayAgo) { a[2] += rb; a[3] += tb; }
-            if (rb + tb > 0) earliest = earliest is null ? st : Math.Min(earliest.Value, st);
+            // A box whose clock was wrong before it synced can log buckets dated years back; those do not set the start date.
+            if (rb + tb > 0 && st >= now.ToUnixTimeSeconds() - 400L * 86_400) earliest = earliest is null ? st : Math.Min(earliest.Value, st);
         }
         if (acc.Count == 0 && !lines.Skip(start).Any(l => l.Contains("ident=", StringComparison.Ordinal))) return new NetworkTraffic([], null);
         return new NetworkTraffic(acc.Select(kv => new UidTraffic(kv.Key, kv.Value[0], kv.Value[1], kv.Value[2], kv.Value[3]))

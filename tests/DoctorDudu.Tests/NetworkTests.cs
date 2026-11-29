@@ -28,6 +28,9 @@ public static class NetworkTests
         Check.Equal(505L, u.RxLastDay);
         Check.Equal(DateTimeOffset.FromUnixTimeSeconds(old), t.Since);
         Check.True(NetStatsParser.Parse("Dev stats:\n", now) is null, "no UID section");
+        var clockWrong = NetStatsParser.Parse("UID stats:\n  ident=[{}] uid=10002 set=DEFAULT tag=0x0\n    NetworkStatsHistory: bucketDuration=7200\n      st=1483228800 rb=10 rp=1 tb=10 tp=1 op=0\n      st=" + recent + " rb=1 rp=1 tb=1 tp=1 op=0\n", now)!;
+        Check.Equal(DateTimeOffset.FromUnixTimeSeconds(recent), clockWrong.Since, "a 2017 bucket from a wrong clock does not set the start");
+        Check.Equal(11L, clockWrong.ByUid[0].RxBytes, "but its bytes still count");
     }
 
     [Test("Network")]
@@ -76,6 +79,8 @@ public static class NetworkTests
         var vm = new MainViewModel(ws);
         await vm.InitializeAsync();
         var page = vm.NetworkPage;
+        vm.SelectedSection = vm.Sections.Single(x => x.Key == "network");
+        Check.True(vm.CurrentPage == page, "Network is in the sidebar");
         Check.True(page.Rows.Count >= 3, "apps with traffic listed");
         var online = page.Rows.Where(r => r.IsOnlineNow).ToList();
         Check.Equal(3, online.Count, "three apps connected now");

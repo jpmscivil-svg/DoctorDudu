@@ -33,6 +33,7 @@ public sealed class MainViewModel : ObservableObject
             new("devices", "Devices", ""),
             new("health", "Health", ""),
             new("apps", "Apps & Services", ""),
+            new("network", "Network", "\uE968"),
             new("config", "Configurations", ""),
             new("investigate", "Investigate", ""),
             new("record", "Medical Record", ""),
@@ -61,7 +62,7 @@ public sealed class MainViewModel : ObservableObject
         SettingsPage = new SettingsPageViewModel();
         InvestigatePage = new InvestigatePageViewModel(workspace);
         RecordPage = new RecordPageViewModel();
-        _section = Sections[2];
+        _section = Sections.First(x => x.Key == "apps");
         _page = AppsPage;
     }
 
