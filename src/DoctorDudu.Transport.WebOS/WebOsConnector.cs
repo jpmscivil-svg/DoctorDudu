@@ -100,6 +100,22 @@ public sealed class WebOsConnector(IWebOsChannelFactory channels, IWebOsPairingS
 
     public Task<string> OpenSoftwareUpdateAsync(string address, CancellationToken ct) => OpenAppAsync(address, WebOsProtocol.SoftwareUpdateAppId, "Software Update", ct);
 
+    /// <summary>
+    /// The TV's record key: derived from its pinned certificate once paired, so a different TV that takes over the
+    /// address never inherits this one's checklist (DD-094). Before pairing, the address.
+    /// </summary>
+    public string RecordKey(string address)
+    {
+        try
+        {
+            return pairings.Load(address)?.CertificateSha256 is { Length: >= 16 } pin ? "tv-" + pin[..16] : address;
+        }
+        catch (LgTvConnectionException)
+        {
+            return address;
+        }
+    }
+
     public Task<string> OpenSettingsAsync(string address, CancellationToken ct) => OpenAppAsync(address, WebOsProtocol.SettingsAppId, "Settings", ct);
 
     private async Task<string> OpenAppAsync(string address, string appId, string name, CancellationToken ct)
@@ -233,19 +249,19 @@ public sealed class WebOsConnector(IWebOsChannelFactory channels, IWebOsPairingS
 /// <summary>A real WebSocket to the TV. TLS uses the TV's own self-signed certificate, pinned the first time it pairs.</summary>
 public sealed class WebSocketChannel : IWebOsChannel
 {
-    private readonly ClientWebSocket _ws;
+    private readonly WebSocket _ws;
     /// <summary>At most this many unread messages wait; a TV that floods simply waits for Doctor Dudu (DD-074).</summary>
     public const int InboxLimit = 256;
     /// <summary>Total bytes one connection may deliver before Doctor Dudu closes it.</summary>
     public const long SessionByteLimit = 32L * 1024 * 1024;
 
     private readonly System.Threading.Channels.Channel<string?> _inbox = System.Threading.Channels.Channel.CreateBounded<string?>(
-        new System.Threading.Channels.BoundedChannelOptions(InboxLimit) { FullMode = System.Threading.Channels.BoundedChannelFullMode.Wait, SingleReader = true, SingleWriter = true });
+        new System.Threading.Channels.BoundedChannelOptions(InboxLimit) { FullMode = System.Threading.Channels.BoundedChannelFullMode.Wait, SingleReader = false, SingleWriter = true });
     private long _received;
     private readonly CancellationTokenSource _stop = new();
     private readonly Task _reader;
 
-    private WebSocketChannel(ClientWebSocket ws, bool encrypted, string? cert)
+    private WebSocketChannel(WebSocket ws, bool encrypted, string? cert)
     {
         _ws = ws;
         Encrypted = encrypted;
@@ -255,6 +271,12 @@ public sealed class WebSocketChannel : IWebOsChannel
 
     public bool Encrypted { get; }
     public string? CertificateSha256 { get; }
+
+    /// <summary>Tests: the same channel over any WebSocket (an in-memory pair), to qualify flooding and shutdown (DD-095).</summary>
+    internal static WebSocketChannel Over(WebSocket ws) => new(ws, true, null);
+
+    /// <summary>Messages waiting to be read (bounded by <see cref="InboxLimit"/>).</summary>
+    internal int Waiting => _inbox.Reader.Count;
 
     public static async Task<WebSocketChannel> ConnectAsync(Uri uri, string? pinned, CancellationToken ct)
     {
@@ -371,13 +393,31 @@ public sealed class WebSocketChannelFactory(Func<string, bool>? plainAllowed = n
 }
 
 /// <summary>Pairings kept in a small JSON file next to the medical record (never in the repository).</summary>
-public sealed class FilePairingStore(string path) : IWebOsPairingStore
+/// <remarks>
+/// With <paramref name="protect"/>/<paramref name="unprotect"/> (Windows DPAPI for this user, from the desktop app) the
+/// TV's client key is stored only as an OS-protected blob; an older plain key is protected on its next save (DD-094).
+/// </remarks>
+public sealed class FilePairingStore(string path, Func<byte[], byte[]>? protect = null, Func<byte[], byte[]>? unprotect = null) : IWebOsPairingStore
 {
     private readonly object _gate = new();
+    private const string Protected = "dpapi:";
 
     public WebOsPairing? Load(string address)
     {
-        lock (_gate) return Read().GetValueOrDefault(address);
+        lock (_gate)
+        {
+            var stored = Read().GetValueOrDefault(address);
+            if (stored is null || !stored.ClientKey.StartsWith(Protected, StringComparison.Ordinal)) return stored;
+            if (unprotect is null) throw new LgTvConnectionException(Locked);
+            try
+            {
+                return stored with { ClientKey = Encoding.UTF8.GetString(unprotect(Convert.FromBase64String(stored.ClientKey[Protected.Length..]))) };
+            }
+            catch (Exception ex) when (ex is CryptographicException or FormatException)
+            {
+                throw new LgTvConnectionException(Locked);
+            }
+        }
     }
 
     public void Save(string address, WebOsPairing pairing)
@@ -385,7 +425,8 @@ public sealed class FilePairingStore(string path) : IWebOsPairingStore
         lock (_gate)
         {
             var all = Read();
-            all[address] = pairing;
+            all[address] = protect is null ? pairing
+                : pairing with { ClientKey = Protected + Convert.ToBase64String(protect(Encoding.UTF8.GetBytes(pairing.ClientKey))) };
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
             // Written beside the old file, then swapped in, so a crash never leaves half a file (DD-073).
             var temp = path + ".new";
@@ -412,5 +453,6 @@ public sealed class FilePairingStore(string path) : IWebOsPairingStore
         }
     }
 
+    private const string Locked = "The LG pairing is locked to another Windows user (or Windows was reinstalled), so Doctor Dudu will not use it. Pair the TV again.";
     private const string Damaged = "Doctor Dudu's LG pairing file is damaged, so it will not connect to any LG TV (it could not tell your TVs from others). Close Doctor Dudu and rename lg-tv-pairings.json in its live folder to pair again.";
 }

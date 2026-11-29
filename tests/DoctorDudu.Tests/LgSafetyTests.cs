@@ -24,6 +24,20 @@ public static class LgSafetyTests
         Check.False(File.Exists(dir.File("ok.json") + ".new"), "saved atomically");
     }
 
+    [Test("DD-094")]
+    public static void The_client_key_is_stored_os_protected_and_a_locked_store_is_refused()
+    {
+        using var dir = new TempDir();
+        var path = dir.File("p.json");
+        static byte[] Flip(byte[] b) => b.Select(x => (byte)(x ^ 0x5A)).ToArray();
+        var store = new FilePairingStore(path, Flip, Flip);
+        store.Save("tv", new WebOsPairing("secret-client-key", new string('a', 64)));
+        Check.DoesNotContain("secret-client-key", File.ReadAllText(path), "never in plain text");
+        Check.Equal("secret-client-key", store.Load("tv")!.ClientKey);
+        Check.Throws<LgTvConnectionException>(() => new FilePairingStore(path, Flip, _ => throw new System.Security.Cryptography.CryptographicException()).Load("tv"), "locked");
+        Check.Equal("tv-" + new string('a', 16), new WebOsConnector(new NeverOpened(), store).RecordKey("tv"), "record keyed by the pin");
+    }
+
     [Test("DD-073")]
     public static async Task Launching_needs_a_tv_already_paired_with_a_pinned_certificate()
     {
@@ -73,5 +87,65 @@ public static class SecretTests
         Check.Equal(plain.SaltHex, Transport.Live.InstallationSecret.LoadOrCreate(path, Flip, Flip).SaltHex, "reads back");
         Check.Throws<InvalidDataException>(() => Transport.Live.InstallationSecret.LoadOrCreate(path, Flip, _ => throw new System.Security.Cryptography.CryptographicException()));
         Check.Throws<InvalidDataException>(() => Transport.Live.InstallationSecret.LoadOrCreate(path), "not readable without the protection");
+    }
+}
+
+/// <summary>DD-095: the LG receive path under a hostile or chatty TV, over a real WebSocket on an in-memory pipe.</summary>
+public static class LgStressTests
+{
+    private static (DoctorDudu.Transport.WebOS.WebSocketChannel Client, System.Net.WebSockets.WebSocket Tv) Pair()
+    {
+        var (a, b) = Fakes.Duplex.Create();
+        var tv = System.Net.WebSockets.WebSocket.CreateFromStream(a, isServer: true, subProtocol: null, keepAliveInterval: TimeSpan.Zero);
+        var client = DoctorDudu.Transport.WebOS.WebSocketChannel.Over(System.Net.WebSockets.WebSocket.CreateFromStream(b, isServer: false, subProtocol: null, keepAliveInterval: TimeSpan.Zero));
+        return (client, tv);
+    }
+
+    private static Task Send(System.Net.WebSockets.WebSocket tv, string text) =>
+        tv.SendAsync(System.Text.Encoding.UTF8.GetBytes(text), System.Net.WebSockets.WebSocketMessageType.Text, true, CancellationToken.None);
+
+    [Test("DD-095")]
+    public static async Task A_flood_of_unsolicited_messages_stays_bounded_and_the_reply_still_arrives()
+    {
+        var (client, tv) = Pair();
+        await using (client)
+        {
+            for (var i = 0; i < 2000; i++) await Send(tv, "{\"type\":\"response\",\"id\":\"push\",\"payload\":{}}");
+            await Send(tv, "{\"type\":\"response\",\"id\":\"dd9\",\"payload\":{\"returnValue\":true}}");
+            await Task.Delay(300);
+            Check.True(client.Waiting <= DoctorDudu.Transport.WebOS.WebSocketChannel.InboxLimit, "inbox bounded: " + client.Waiting);
+            string? got = null;
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            while (got is null || !got.Contains("dd9", StringComparison.Ordinal)) got = await client.ReceiveAsync(cts.Token);
+            Check.Contains("returnValue", got, "the awaited reply gets through the flood");
+        }
+    }
+
+    [Test("DD-095")]
+    public static async Task Closing_with_a_full_queue_does_not_hang_and_malformed_messages_never_throw()
+    {
+        var (client, tv) = Pair();
+        for (var i = 0; i < 600; i++) await Send(tv, i % 3 == 0 ? "[1,2,3]" : i % 3 == 1 ? "{not json" : "{\"type\":7,\"id\":[1]}");
+        await Task.Delay(300);
+        var dispose = client.DisposeAsync().AsTask();
+        Check.True(await Task.WhenAny(dispose, Task.Delay(5000)) == dispose, "disposal completes with a full queue");
+    }
+
+    [Test("DD-095")]
+    public static async Task More_than_the_session_byte_limit_closes_the_connection()
+    {
+        var (client, tv) = Pair();
+        await using (client)
+        {
+            var big = "{\"type\":\"x\",\"pad\":\"" + new string('a', 1024 * 1024) + "\"}";
+            _ = Task.Run(async () =>
+            {
+                for (var i = 0; i < 40; i++) { try { await Send(tv, big); } catch (Exception) { return; } }
+            });
+            var seen = 0;
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+            while (await client.ReceiveAsync(cts.Token) is not null) seen++;
+            Check.True(seen <= 33, "stopped near 32 MB: " + seen);
+        }
     }
 }

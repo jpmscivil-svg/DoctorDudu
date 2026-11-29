@@ -223,7 +223,8 @@ public static class LgTvTests
         vm.SelectedSection = vm.Sections.Single(x => x.Key == "privacy");
         vm.LgPrivacyPage.Steps.Single(x => x.Setting == "Live Plus").ToggleCommand!.Execute(null);
         Check.Equal("1 of 5 done", vm.LgPrivacyPage.Progress);
-        Check.True(privacy is { } p && p.Item1 == Lan() && p.Item2.SequenceEqual(["Live Plus"]), "remembered for this TV");
+        // Kept under the TV's pinned certificate, not its address, so another TV at the address never inherits it (DD-094).
+        Check.True(privacy is { } p && p.Item1 == "tv-" + new string('c', 16) && p.Item2.SequenceEqual(["Live Plus"]), "remembered for this TV: " + privacy?.Item1);
         Check.True(vm.HealthPage.Cards.Any(c => c.Title == "Privacy settings" && c.Value == "1 of 5 done"), "Health follows");
         vm.LgPrivacyPage.OpenSettingsCommand!.Execute(null);
         for (var i = 0; i < 50 && !vm.StatusText.Contains("Settings is open", StringComparison.Ordinal); i++) await Task.Delay(20);

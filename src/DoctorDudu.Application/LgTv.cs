@@ -29,6 +29,9 @@ public interface ILgTvConnector
     /// <summary>Opens the Settings app on the TV for the owner to use with the remote. Changes nothing by itself.</summary>
     Task<string> OpenSettingsAsync(string address, CancellationToken ct);
 
+    /// <summary>The key the TV's checklist and record are kept under: tied to its pinned certificate when known (DD-094).</summary>
+    string RecordKey(string address) => address;
+
     /// <summary>Opens Software Update on the TV, so the owner can check with the remote. Changes nothing by itself.</summary>
     Task<string> OpenSoftwareUpdateAsync(string address, CancellationToken ct) => Task.FromResult("Not available.");
 }
