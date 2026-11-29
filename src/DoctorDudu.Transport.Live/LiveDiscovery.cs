@@ -106,6 +106,23 @@ public interface IEnrolment
     void Remove(string serialKey) { }
 }
 
+/// <summary>
+/// The owner's enrolment narrowed to ONE box (the consented read-only boot check, L6): every other box reads as not added,
+/// and nothing about any other box is changed.
+/// </summary>
+public sealed class OneBoxEnrolment(IEnrolment inner, string serialKey) : IEnrolment
+{
+    public bool TryGet(string key, out Guid? identity)
+    {
+        identity = null;
+        return key == serialKey && inner.TryGet(key, out identity);
+    }
+
+    public void Set(string key, Guid? identity) { if (key == serialKey) inner.Set(key, identity); }
+    public string? KeyFor(Guid identity, string except) => null;
+    public void Remove(string key) { }
+}
+
 /// <summary>In-memory enrolment (tests; the desktop app persists the same data in its settings).</summary>
 public sealed class MemoryEnrolment : IEnrolment
 {
@@ -156,6 +173,9 @@ public sealed class LiveDiscovery(AdbHostClient client, InstallationSecret secre
     }
 
     private static string Detail(Exception ex) => ex.GetType().Name + ": " + (ex.Message.Length > 160 ? ex.Message[..160] : ex.Message);
+
+    /// <summary>The enrolment key for a LAN address (host:port), or null if it is not one.</summary>
+    public string? KeyForAddress(string address) => LanAddress.TryNormalise(address, out var hostPort, out _) ? SerialKey(hostPort) : null;
 
     public async Task<string> ConnectAsync(string address, CancellationToken ct)
     {

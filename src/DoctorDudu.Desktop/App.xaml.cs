@@ -112,6 +112,15 @@ public partial class App : System.Windows.Application
             // Doctor Dudu starts and owns its adb server (DD-101): files verified and pinned before anything runs,
             // a child process in a job object on the private port, every connection bound to it (DD-102).
             _adbClient = AdbHostClient.Loopback(StartOwnAdb(e.Args, settingsFile));
+            // G4c gate L6 (Run Boot Check.cmd only): a read-only check of the one box the owner named, then close.
+            var probeAt = Array.IndexOf(e.Args, "--probe-boot");
+            if (probeAt >= 0 && probeAt + 1 < e.Args.Length && PathArg(e.Args, "--bench-out") is { } probeOut)
+            {
+                var saved = await BootProbe.RunAsync(_adbClient, secret, new Settings.Enrolment(settingsFile), e.Args[probeAt + 1], probeOut, Path.Combine(folder, "boot-check"));
+                MessageBox.Show("Boot check finished. Nothing on the box was changed.\n\nThe result (capabilities and timings only) is in:\n" + saved, "Doctor Dudu", MessageBoxButton.OK, MessageBoxImage.Information);
+                Shutdown();
+                return;
+            }
             vm = new MainViewModel(_workspace, new LiveDiscovery(_adbClient, secret, new Settings.Enrolment(settingsFile), log), lg,
                 Settings.LoadLgTvAddresses(settingsFile), Settings.LoadLgPrivacyDone(settingsFile))
             {
@@ -186,6 +195,12 @@ public partial class App : System.Windows.Application
         var (toolset, problem) = AdbToolset.Open(folder);
         if (toolset is null) return new NoAdb(problem!);
         var known = Settings.LoadAdbHash(settingsFile);
+        // The same three files the owner already approved, recorded in the older format: carried over, not asked again.
+        if (known is not null && known == string.Join(",", toolset.Pin.Split(';').Select(p => p[(p.IndexOf('=') + 1)..])))
+        {
+            Settings.SaveAdbHash(settingsFile, toolset.Pin);
+            known = toolset.Pin;
+        }
         if (known != toolset.Pin)
         {
             var text = (known is null
