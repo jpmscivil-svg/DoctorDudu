@@ -16,10 +16,15 @@ public static class ListBehavior
     {
         if (d is not ListBox list) return;
         list.SelectionChanged -= Scroll;
-        if (e.NewValue is true) list.SelectionChanged += Scroll;
+        list.Loaded -= ScrollOnLoad;
+        if (e.NewValue is not true) return;
+        list.SelectionChanged += Scroll;
+        list.Loaded += ScrollOnLoad; // a page opened with an app already selected (e.g. from Health)
     }
 
-    private static void Scroll(object sender, SelectionChangedEventArgs e)
+    private static void ScrollOnLoad(object sender, RoutedEventArgs e) => Scroll(sender, null);
+
+    private static void Scroll(object sender, SelectionChangedEventArgs? e)
     {
         if (sender is ListBox { SelectedItem: { } item } list)
             list.Dispatcher.BeginInvoke(() => list.ScrollIntoView(item), System.Windows.Threading.DispatcherPriority.Loaded);
